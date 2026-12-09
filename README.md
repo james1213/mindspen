@@ -1,0 +1,33 @@
+# Notatki
+
+Szybka aplikacja do notatek dla mnie i rodziny — alternatywa dla Evernote.
+Najważniejsze założenia:
+
+- **Błyskawiczny zapis**, zwłaszcza na telefonie: zero decyzji, zero czekania, autozapis.
+- **Local-first**: każda notatka zapisuje się najpierw na urządzeniu, synchronizacja działa w tle i offline.
+- **Prosty, intuicyjny interfejs.**
+- Tekst z formatowaniem, listy zadań, obrazy i załączniki; synchronizacja między urządzeniami i wspólne notatniki rodzinne.
+- Dane na własnym serwerze (VPS), z możliwością przeniesienia do chmury i upublicznienia w przyszłości.
+
+## Struktura repozytorium
+
+| Katalog | Zawartość | Technologia | Status |
+|---|---|---|---|
+| [`api/`](api/README.md) | **Kontrakt**: model danych, protokół synchronizacji, `openapi.yaml`, wspólne przypadki testowe | OpenAPI 3.0, JSON | ✅ wersja 0.1 |
+| `server/` | API, logowanie, synchronizacja, pliki | Java 21, Spring Boot 3, PostgreSQL | ⏳ |
+| `android/` | Aplikacja na Androida z szybkim zapisem (widżet, kafelek, „Udostępnij”) | Java 17, natywne widoki | ⏳ |
+| `web/` | Aplikacja webowa (PWA), wspólna z wersją na Windows | TypeScript, React, Vite | ⏳ |
+| `desktop/` | Aplikacja na Windows opakowująca `web/` | Tauri 2 | ⏳ |
+| `deploy/` | Wdrożenie na VPS | Docker Compose, Caddy, MinIO, restic | ⏳ |
+
+## Kolejność prac
+
+1. Kontrakt API (`api/`)
+2. Serwer
+3. Android
+4. Web
+5. Wdrożenie na VPS
+6. Obrazy i załączniki, import z Evernote, OCR
+7. Windows
+
+Szczegóły modelu danych i synchronizacji: [api/README.md](api/README.md).

@@ -1,0 +1,1516 @@
+openapi: 3.0.3
+info:
+  title: Notatki API
+  version: 0.1.0
+  description: |
+    API aplikacji do notatek (serwer w Javie, klienci: Android, web, Windows).
+    Model danych i reguły synchronizacji są opisane w `api/README.md` — ten plik definiuje
+    endpointy i struktury danych.
+
+    Konwencje:
+    - Wszystkie czasy w UTC, ISO 8601.
+    - Błędy: `application/problem+json` (RFC 9457) z polem `code`.
+    - W łatkach (`*Patch`) pole nieobecne = bez zmian, `null` = ustaw null.
+servers:
+  - url: http://localhost:8080/api/v1
+    description: Lokalny serwer deweloperski
+  - url: https://notatki.example.com/api/v1
+    description: Serwer produkcyjny (VPS)
+
+security:
+  - bearerAuth: []
+
+tags:
+  - name: system
+  - name: auth
+    description: Logowanie, rejestracja, sesje urządzeń
+  - name: users
+  - name: invites
+    description: Zaproszenia (rejestracja tylko na zaproszenie)
+  - name: notebooks
+    description: Udostępnianie notatników
+  - name: sync
+    description: Synchronizacja danych
+  - name: blobs
+    description: Pliki (załączniki, obrazy, miniatury)
+
+paths:
+  /health:
+    get:
+      tags: [system]
+      operationId: getHealth
+      summary: Stan serwera
+      security: []
+      responses:
+        '200':
+          description: Serwer działa
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Health'
+
+  # ---------------------------------------------------------------- auth
+  /auth/login:
+    post:
+      tags: [auth]
+      operationId: login
+      summary: Logowanie e-mailem i hasłem (tworzy nową sesję urządzenia)
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LoginRequest'
+      responses:
+        '200':
+          description: Zalogowano. Dla `client = web` refresh token jest tylko w ciasteczku.
+          headers:
+            Set-Cookie:
+              $ref: '#/components/headers/RefreshCookie'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TokenResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+
+  /auth/refresh:
+    post:
+      tags: [auth]
+      operationId: refreshTokens
+      summary: Wymiana refresh tokenu na nową parę tokenów (refresh token jest jednorazowy)
+      security: []
+      requestBody:
+        description: Android/Windows wysyłają token w treści; web — pustą treść, token jest w ciasteczku.
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RefreshRequest'
+      responses:
+        '200':
+          description: Nowa para tokenów
+          headers:
+            Set-Cookie:
+              $ref: '#/components/headers/RefreshCookie'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TokenResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /auth/logout:
+    post:
+      tags: [auth]
+      operationId: logout
+      summary: Wylogowanie — kończy bieżącą sesję urządzenia
+      responses:
+        '204':
+          description: Wylogowano
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /auth/register:
+    post:
+      tags: [auth]
+      operationId: register
+      summary: Rejestracja z zaproszeniem (od razu loguje)
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RegisterRequest'
+      responses:
+        '201':
+          description: Konto utworzone, użytkownik zalogowany
+          headers:
+            Set-Cookie:
+              $ref: '#/components/headers/RefreshCookie'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TokenResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+
+  /auth/sessions:
+    get:
+      tags: [auth]
+      operationId: listSessions
+      summary: Sesje (urządzenia) zalogowanego użytkownika
+      responses:
+        '200':
+          description: Lista sesji
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Session'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /auth/sessions/{sessionId}:
+    parameters:
+      - $ref: '#/components/parameters/SessionId'
+    delete:
+      tags: [auth]
+      operationId: revokeSession
+      summary: Zdalne wylogowanie urządzenia
+      responses:
+        '204':
+          description: Sesja zakończona
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  # ---------------------------------------------------------------- users
+  /me:
+    get:
+      tags: [users]
+      operationId: getMe
+      summary: Zalogowany użytkownik
+      responses:
+        '200':
+          description: Dane użytkownika
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/User'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+    patch:
+      tags: [users]
+      operationId: updateMe
+      summary: Zmiana danych profilu
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateMeRequest'
+      responses:
+        '200':
+          description: Zaktualizowany użytkownik
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/User'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /me/password:
+    post:
+      tags: [users]
+      operationId: changePassword
+      summary: Zmiana hasła (kończy wszystkie inne sesje)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ChangePasswordRequest'
+      responses:
+        '204':
+          description: Hasło zmienione
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  # ---------------------------------------------------------------- invites
+  /invites:
+    get:
+      tags: [invites]
+      operationId: listInvites
+      summary: Lista zaproszeń (tylko administrator)
+      responses:
+        '200':
+          description: Zaproszenia
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Invite'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+    post:
+      tags: [invites]
+      operationId: createInvite
+      summary: Nowe zaproszenie (tylko administrator)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateInviteRequest'
+      responses:
+        '201':
+          description: Zaproszenie utworzone. Token jest pokazywany tylko raz.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InviteCreated'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /invites/{inviteId}:
+    parameters:
+      - name: inviteId
+        in: path
+        required: true
+        schema:
+          $ref: '#/components/schemas/Uuid'
+    delete:
+      tags: [invites]
+      operationId: deleteInvite
+      summary: Anulowanie zaproszenia (tylko administrator)
+      responses:
+        '204':
+          description: Zaproszenie anulowane
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /invites/check/{token}:
+    parameters:
+      - name: token
+        in: path
+        required: true
+        schema:
+          type: string
+          minLength: 16
+          maxLength: 128
+    get:
+      tags: [invites]
+      operationId: checkInvite
+      summary: Sprawdzenie, czy zaproszenie jest ważne (ekran rejestracji)
+      security: []
+      responses:
+        '200':
+          description: Wynik sprawdzenia
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InviteCheck'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+
+  # ---------------------------------------------------------------- notebooks
+  /notebooks/{notebookId}/members:
+    parameters:
+      - $ref: '#/components/parameters/NotebookId'
+    get:
+      tags: [notebooks]
+      operationId: listNotebookMembers
+      summary: Członkowie notatnika (każdy członek)
+      responses:
+        '200':
+          description: Członkowie
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Member'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    post:
+      tags: [notebooks]
+      operationId: addNotebookMember
+      summary: Udostępnienie notatnika innemu użytkownikowi (tylko właściciel; nie dotyczy Skrzynki)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AddMemberRequest'
+      responses:
+        '201':
+          description: Członek dodany
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Member'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /notebooks/{notebookId}/members/{userId}:
+    parameters:
+      - $ref: '#/components/parameters/NotebookId'
+      - $ref: '#/components/parameters/UserId'
+    patch:
+      tags: [notebooks]
+      operationId: updateNotebookMember
+      summary: Zmiana roli członka (tylko właściciel)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateMemberRequest'
+      responses:
+        '200':
+          description: Zaktualizowany członek
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Member'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    delete:
+      tags: [notebooks]
+      operationId: removeNotebookMember
+      summary: Usunięcie członka (właściciel) albo opuszczenie notatnika (sam członek)
+      responses:
+        '204':
+          description: Członek usunięty
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  # ---------------------------------------------------------------- sync
+  /sync/changes:
+    get:
+      tags: [sync]
+      operationId: getChanges
+      summary: Rekordy zmienione po kursorze (pull)
+      parameters:
+        - name: cursor
+          in: query
+          description: Ostatni otrzymany `cursor`; 0 = od początku.
+          required: false
+          schema:
+            type: integer
+            format: int64
+            minimum: 0
+            default: 0
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            format: int32
+            minimum: 1
+            maximum: 1000
+            default: 500
+        - name: notebookId
+          in: query
+          description: Tylko rekordy jednego notatnika — do pobrania zaległych danych po otrzymaniu nowego członkostwa.
+          required: false
+          schema:
+            $ref: '#/components/schemas/Uuid'
+      responses:
+        '200':
+          description: Paczka zmian
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ChangesResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '410':
+          $ref: '#/components/responses/Gone'
+
+  /sync/push:
+    post:
+      tags: [sync]
+      operationId: pushChanges
+      summary: Wysłanie lokalnych zmian (push)
+      description: |
+        Zmiany są przetwarzane po kolei według reguł z `api/README.md`, rozdział 6.1.
+        Odrzucenie pojedynczej zmiany nie jest błędem HTTP — to wynik `rejected` w odpowiedzi 200.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PushRequest'
+      responses:
+        '200':
+          description: Wynik dla każdej zmiany, w tej samej kolejności
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PushResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+
+  # ---------------------------------------------------------------- blobs
+  /blobs/{sha256}:
+    parameters:
+      - $ref: '#/components/parameters/Sha256'
+    head:
+      tags: [blobs]
+      operationId: blobExists
+      summary: Czy plik o tym skrócie jest już na serwerze
+      responses:
+        '200':
+          description: Plik istnieje i użytkownik ma do niego dostęp
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          description: Brak pliku (albo brak dostępu)
+    get:
+      tags: [blobs]
+      operationId: getBlob
+      summary: Pobranie pliku
+      responses:
+        '200':
+          description: Zawartość pliku
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+              example: private, max-age=31536000, immutable
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    put:
+      tags: [blobs]
+      operationId: putBlob
+      summary: Wysłanie pliku; serwer sprawdza zgodność SHA-256
+      requestBody:
+        required: true
+        content:
+          application/octet-stream:
+            schema:
+              type: string
+              format: binary
+      responses:
+        '200':
+          description: Plik już istniał
+        '201':
+          description: Plik zapisany
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+
+  headers:
+    RefreshCookie:
+      description: |
+        Tylko dla `client = web`: `refresh_token=…; HttpOnly; Secure; SameSite=Strict; Path=/api/v1/auth; Max-Age=7776000`
+      schema:
+        type: string
+
+  parameters:
+    NotebookId:
+      name: notebookId
+      in: path
+      required: true
+      schema:
+        $ref: '#/components/schemas/Uuid'
+    UserId:
+      name: userId
+      in: path
+      required: true
+      schema:
+        $ref: '#/components/schemas/Uuid'
+    SessionId:
+      name: sessionId
+      in: path
+      required: true
+      schema:
+        $ref: '#/components/schemas/Uuid'
+    Sha256:
+      name: sha256
+      in: path
+      required: true
+      description: Skrót SHA-256 pliku, 64 znaki hex małymi literami
+      schema:
+        $ref: '#/components/schemas/Sha256'
+
+  responses:
+    BadRequest:
+      description: Niepoprawne żądanie (`validation_failed`, `invite_invalid`, `hash_mismatch`)
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    Unauthorized:
+      description: Brak lub nieważne uwierzytelnienie (`invalid_credentials`, `token_expired`, `session_revoked`)
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    Forbidden:
+      description: Brak uprawnień (`forbidden`)
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    NotFound:
+      description: Nie znaleziono (`not_found`)
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    Conflict:
+      description: Konflikt (`email_taken`, członek już istnieje)
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    Gone:
+      description: Kursor zbyt stary (`cursor_expired`) — klient musi zsynchronizować się od zera
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    PayloadTooLarge:
+      description: Za duży plik lub paczka zmian (`payload_too_large`)
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    TooManyRequests:
+      description: Za dużo prób (`rate_limited`)
+      headers:
+        Retry-After:
+          schema:
+            type: integer
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+
+  schemas:
+    # ------------------------------------------------------------ podstawowe
+    Uuid:
+      type: string
+      format: uuid
+      example: 0193a7c1-2b3c-7d4e-8f50-6a7b8c9d0e1f
+    Sha256:
+      type: string
+      pattern: '^[0-9a-f]{64}$'
+    OrderKey:
+      description: Indeks ułamkowy (base62), porównywany bajt po bajcie. Patrz `api/README.md`, rozdział 4.
+      type: string
+      pattern: '^[0-9A-Za-z]+$'
+      minLength: 2
+      maxLength: 128
+      example: a0
+    Email:
+      type: string
+      format: email
+      maxLength: 254
+    Password:
+      type: string
+      format: password
+      minLength: 10
+      maxLength: 200
+    ClientType:
+      type: string
+      enum: [web, android, desktop]
+    DeviceName:
+      type: string
+      minLength: 1
+      maxLength: 100
+      example: Pixel 8
+
+    Problem:
+      type: object
+      required: [type, title, status, code]
+      properties:
+        type:
+          type: string
+          example: about:blank
+        title:
+          type: string
+        status:
+          type: integer
+        detail:
+          type: string
+        instance:
+          type: string
+        code:
+          type: string
+          enum:
+            - validation_failed
+            - invalid_credentials
+            - token_expired
+            - session_revoked
+            - forbidden
+            - not_found
+            - invite_invalid
+            - email_taken
+            - member_exists
+            - cursor_expired
+            - hash_mismatch
+            - payload_too_large
+            - rate_limited
+            - internal_error
+        errors:
+          description: Szczegóły dla `validation_failed`
+          type: array
+          items:
+            type: object
+            required: [field, message]
+            properties:
+              field:
+                type: string
+              message:
+                type: string
+
+    Health:
+      type: object
+      required: [status, version]
+      properties:
+        status:
+          type: string
+          enum: [ok]
+        version:
+          type: string
+
+    # ------------------------------------------------------------ auth i użytkownicy
+    LoginRequest:
+      type: object
+      required: [email, password, client, deviceName]
+      properties:
+        email:
+          $ref: '#/components/schemas/Email'
+        password:
+          type: string
+          format: password
+          maxLength: 200
+        client:
+          $ref: '#/components/schemas/ClientType'
+        deviceName:
+          $ref: '#/components/schemas/DeviceName'
+    RegisterRequest:
+      type: object
+      required: [inviteToken, email, password, displayName, client, deviceName]
+      properties:
+        inviteToken:
+          type: string
+          minLength: 16
+          maxLength: 128
+        email:
+          $ref: '#/components/schemas/Email'
+        password:
+          $ref: '#/components/schemas/Password'
+        displayName:
+          type: string
+          minLength: 1
+          maxLength: 100
+        client:
+          $ref: '#/components/schemas/ClientType'
+        deviceName:
+          $ref: '#/components/schemas/DeviceName'
+    RefreshRequest:
+      type: object
+      properties:
+        refreshToken:
+          description: Wymagany dla Androida/Windows; web wysyła token w ciasteczku.
+          type: string
+    TokenResponse:
+      type: object
+      required: [accessToken, accessTokenExpiresAt, refreshTokenExpiresAt, sessionId, user]
+      properties:
+        accessToken:
+          type: string
+        accessTokenExpiresAt:
+          type: string
+          format: date-time
+        refreshToken:
+          description: Brak dla `client = web` (token jest w ciasteczku HttpOnly).
+          type: string
+          nullable: true
+        refreshTokenExpiresAt:
+          type: string
+          format: date-time
+        sessionId:
+          $ref: '#/components/schemas/Uuid'
+        user:
+          $ref: '#/components/schemas/User'
+    Session:
+      type: object
+      required: [id, client, deviceName, createdAt, lastUsedAt, current]
+      properties:
+        id:
+          $ref: '#/components/schemas/Uuid'
+        client:
+          $ref: '#/components/schemas/ClientType'
+        deviceName:
+          $ref: '#/components/schemas/DeviceName'
+        createdAt:
+          type: string
+          format: date-time
+        lastUsedAt:
+          type: string
+          format: date-time
+        current:
+          description: Czy to sesja, z której wysłano żądanie
+          type: boolean
+    UserRole:
+      type: string
+      enum: [admin, member]
+    User:
+      type: object
+      required: [id, email, displayName, role, inboxNotebookId, createdAt]
+      properties:
+        id:
+          $ref: '#/components/schemas/Uuid'
+        email:
+          $ref: '#/components/schemas/Email'
+        displayName:
+          type: string
+        role:
+          $ref: '#/components/schemas/UserRole'
+        inboxNotebookId:
+          $ref: '#/components/schemas/Uuid'
+        createdAt:
+          type: string
+          format: date-time
+    UpdateMeRequest:
+      type: object
+      properties:
+        displayName:
+          type: string
+          minLength: 1
+          maxLength: 100
+    ChangePasswordRequest:
+      type: object
+      required: [currentPassword, newPassword]
+      properties:
+        currentPassword:
+          type: string
+          format: password
+          maxLength: 200
+        newPassword:
+          $ref: '#/components/schemas/Password'
+
+    Invite:
+      type: object
+      required: [id, createdAt, expiresAt]
+      properties:
+        id:
+          $ref: '#/components/schemas/Uuid'
+        email:
+          description: Jeśli podany — rejestracja możliwa tylko na ten adres
+          allOf:
+            - $ref: '#/components/schemas/Email'
+          nullable: true
+        createdAt:
+          type: string
+          format: date-time
+        expiresAt:
+          type: string
+          format: date-time
+        usedAt:
+          type: string
+          format: date-time
+          nullable: true
+        usedBy:
+          allOf:
+            - $ref: '#/components/schemas/Uuid'
+          nullable: true
+    CreateInviteRequest:
+      type: object
+      properties:
+        email:
+          allOf:
+            - $ref: '#/components/schemas/Email'
+          nullable: true
+        expiresInDays:
+          type: integer
+          minimum: 1
+          maximum: 30
+          default: 7
+    InviteCreated:
+      type: object
+      required: [invite, token, url]
+      properties:
+        invite:
+          $ref: '#/components/schemas/Invite'
+        token:
+          type: string
+        url:
+          description: Link do wysłania zaproszonej osobie
+          type: string
+          format: uri
+    InviteCheck:
+      type: object
+      required: [valid]
+      properties:
+        valid:
+          type: boolean
+        email:
+          allOf:
+            - $ref: '#/components/schemas/Email'
+          nullable: true
+        expiresAt:
+          type: string
+          format: date-time
+          nullable: true
+
+    # ------------------------------------------------------------ notatniki
+    MemberRole:
+      type: string
+      enum: [owner, editor, viewer]
+    Member:
+      type: object
+      required: [userId, displayName, email, role]
+      properties:
+        userId:
+          $ref: '#/components/schemas/Uuid'
+        displayName:
+          type: string
+        email:
+          $ref: '#/components/schemas/Email'
+        role:
+          $ref: '#/components/schemas/MemberRole'
+    AddMemberRequest:
+      type: object
+      required: [email, role]
+      properties:
+        email:
+          $ref: '#/components/schemas/Email'
+        role:
+          type: string
+          enum: [editor, viewer]
+    UpdateMemberRequest:
+      type: object
+      required: [role]
+      properties:
+        role:
+          type: string
+          enum: [editor, viewer]
+
+    # ------------------------------------------------------------ rekordy synchronizacji
+    EntityType:
+      type: string
+      enum: [notebook, notebookMember, note, block, tag, noteTag, attachment]
+
+    RecordMeta:
+      description: Pola wspólne dla wszystkich synchronizowanych rekordów
+      type: object
+      required: [id, entity, version, seq, createdAt, createdBy, updatedAt, updatedBy, deleted]
+      properties:
+        id:
+          $ref: '#/components/schemas/Uuid'
+        entity:
+          $ref: '#/components/schemas/EntityType'
+        version:
+          description: 1 po utworzeniu, +1 przy każdej zmianie (nadaje serwer)
+          type: integer
+          format: int64
+          minimum: 1
+        seq:
+          description: Pozycja w dzienniku zmian serwera (kursor)
+          type: integer
+          format: int64
+          minimum: 1
+        createdAt:
+          description: Czas utworzenia na urządzeniu (niezmienny)
+          type: string
+          format: date-time
+        createdBy:
+          $ref: '#/components/schemas/Uuid'
+        updatedAt:
+          description: Czas ostatniej zmiany na serwerze
+          type: string
+          format: date-time
+        updatedBy:
+          $ref: '#/components/schemas/Uuid'
+        deleted:
+          type: boolean
+
+    NotebookRecord:
+      allOf:
+        - $ref: '#/components/schemas/RecordMeta'
+        - type: object
+          required: [kind, name, icon, ownerId]
+          properties:
+            kind:
+              type: string
+              enum: [inbox, regular]
+            name:
+              type: string
+              minLength: 1
+              maxLength: 200
+            icon:
+              description: Emoji
+              type: string
+              maxLength: 16
+              nullable: true
+            ownerId:
+              $ref: '#/components/schemas/Uuid'
+
+    NotebookMemberRecord:
+      allOf:
+        - $ref: '#/components/schemas/RecordMeta'
+        - type: object
+          required: [notebookId, userId, role, displayName]
+          properties:
+            notebookId:
+              $ref: '#/components/schemas/Uuid'
+            userId:
+              $ref: '#/components/schemas/Uuid'
+            role:
+              $ref: '#/components/schemas/MemberRole'
+            displayName:
+              type: string
+
+    NoteRecord:
+      allOf:
+        - $ref: '#/components/schemas/RecordMeta'
+        - type: object
+          required: [notebookId, pinned, trashedAt, editedAt]
+          properties:
+            notebookId:
+              $ref: '#/components/schemas/Uuid'
+            pinned:
+              type: boolean
+            trashedAt:
+              description: Kiedy przeniesiono do kosza; null = poza koszem
+              type: string
+              format: date-time
+              nullable: true
+            editedAt:
+              description: Ostatnia edycja treści na urządzeniu (sortowanie listy)
+              type: string
+              format: date-time
+
+    BlockType:
+      type: string
+      enum: [paragraph, heading, bullet, numbered, checkbox, quote, code, divider, image, file]
+
+    Mark:
+      type: object
+      required: [type, start, end]
+      properties:
+        type:
+          type: string
+          enum: [bold, italic, underline, strike, code, highlight, link]
+        start:
+          description: Indeks w jednostkach UTF-16, włącznie
+          type: integer
+          format: int32
+          minimum: 0
+        end:
+          description: Indeks w jednostkach UTF-16, wyłącznie; end > start
+          type: integer
+          format: int32
+          minimum: 1
+        href:
+          description: Tylko dla `link`
+          type: string
+          maxLength: 2048
+          nullable: true
+
+    BlockRecord:
+      allOf:
+        - $ref: '#/components/schemas/RecordMeta'
+        - type: object
+          required: [noteId, position, type, text, marks, level, indent, checked, language, attachmentId, conflictOf, contentVersion]
+          properties:
+            noteId:
+              $ref: '#/components/schemas/Uuid'
+            position:
+              $ref: '#/components/schemas/OrderKey'
+            type:
+              $ref: '#/components/schemas/BlockType'
+            text:
+              type: string
+              maxLength: 100000
+            marks:
+              type: array
+              maxItems: 2000
+              items:
+                $ref: '#/components/schemas/Mark'
+            level:
+              description: Tylko dla `heading` (1–3)
+              type: integer
+              minimum: 1
+              maximum: 3
+              nullable: true
+            indent:
+              description: Wcięcie list (0–6)
+              type: integer
+              minimum: 0
+              maximum: 6
+            checked:
+              description: Tylko dla `checkbox`
+              type: boolean
+            language:
+              description: Tylko dla `code`
+              type: string
+              maxLength: 32
+              nullable: true
+            attachmentId:
+              description: Tylko dla `image` i `file`
+              allOf:
+                - $ref: '#/components/schemas/Uuid'
+              nullable: true
+            conflictOf:
+              description: Jeśli blok jest kopią konfliktową — id bloku oryginalnego
+              allOf:
+                - $ref: '#/components/schemas/Uuid'
+              nullable: true
+            contentVersion:
+              description: Wersja, w której ostatnio zmieniły się `text`/`marks` (nadaje serwer)
+              type: integer
+              format: int64
+              minimum: 1
+
+    TagRecord:
+      allOf:
+        - $ref: '#/components/schemas/RecordMeta'
+        - type: object
+          required: [ownerId, name]
+          properties:
+            ownerId:
+              $ref: '#/components/schemas/Uuid'
+            name:
+              type: string
+              minLength: 1
+              maxLength: 100
+
+    NoteTagRecord:
+      allOf:
+        - $ref: '#/components/schemas/RecordMeta'
+        - type: object
+          required: [ownerId, noteId, tagId]
+          properties:
+            ownerId:
+              $ref: '#/components/schemas/Uuid'
+            noteId:
+              $ref: '#/components/schemas/Uuid'
+            tagId:
+              $ref: '#/components/schemas/Uuid'
+
+    AttachmentRecord:
+      allOf:
+        - $ref: '#/components/schemas/RecordMeta'
+        - type: object
+          required: [noteId, sha256, mimeType, fileName, size, width, height, thumbnailSha256]
+          properties:
+            noteId:
+              $ref: '#/components/schemas/Uuid'
+            sha256:
+              $ref: '#/components/schemas/Sha256'
+            mimeType:
+              type: string
+              maxLength: 255
+              example: image/webp
+            fileName:
+              type: string
+              maxLength: 255
+            size:
+              description: Rozmiar w bajtach
+              type: integer
+              format: int64
+              minimum: 0
+            width:
+              type: integer
+              nullable: true
+            height:
+              type: integer
+              nullable: true
+            thumbnailSha256:
+              allOf:
+                - $ref: '#/components/schemas/Sha256'
+              nullable: true
+
+    SyncRecord:
+      oneOf:
+        - $ref: '#/components/schemas/NotebookRecord'
+        - $ref: '#/components/schemas/NotebookMemberRecord'
+        - $ref: '#/components/schemas/NoteRecord'
+        - $ref: '#/components/schemas/BlockRecord'
+        - $ref: '#/components/schemas/TagRecord'
+        - $ref: '#/components/schemas/NoteTagRecord'
+        - $ref: '#/components/schemas/AttachmentRecord'
+      discriminator:
+        propertyName: entity
+        mapping:
+          notebook: '#/components/schemas/NotebookRecord'
+          notebookMember: '#/components/schemas/NotebookMemberRecord'
+          note: '#/components/schemas/NoteRecord'
+          block: '#/components/schemas/BlockRecord'
+          tag: '#/components/schemas/TagRecord'
+          noteTag: '#/components/schemas/NoteTagRecord'
+          attachment: '#/components/schemas/AttachmentRecord'
+
+    ChangesResponse:
+      type: object
+      required: [records, cursor, hasMore]
+      properties:
+        records:
+          description: Posortowane rosnąco po `seq`
+          type: array
+          items:
+            $ref: '#/components/schemas/SyncRecord'
+        cursor:
+          description: Kursor do następnego wywołania
+          type: integer
+          format: int64
+        hasMore:
+          description: Czy są kolejne paczki — wtedy wywołaj ponownie z nowym kursorem
+          type: boolean
+
+    # ------------------------------------------------------------ łatki (push)
+    NotebookPatch:
+      type: object
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 200
+        icon:
+          type: string
+          maxLength: 16
+          nullable: true
+        createdAt:
+          type: string
+          format: date-time
+        deleted:
+          type: boolean
+
+    NotePatch:
+      type: object
+      properties:
+        notebookId:
+          $ref: '#/components/schemas/Uuid'
+        pinned:
+          type: boolean
+        trashedAt:
+          type: string
+          format: date-time
+          nullable: true
+        editedAt:
+          type: string
+          format: date-time
+        createdAt:
+          type: string
+          format: date-time
+        deleted:
+          type: boolean
+
+    BlockPatch:
+      description: '`text` i `marks` zawsze razem. Przy tworzeniu wymagane `noteId` i `position`.'
+      type: object
+      properties:
+        noteId:
+          $ref: '#/components/schemas/Uuid'
+        position:
+          $ref: '#/components/schemas/OrderKey'
+        type:
+          $ref: '#/components/schemas/BlockType'
+        text:
+          type: string
+          maxLength: 100000
+        marks:
+          type: array
+          maxItems: 2000
+          items:
+            $ref: '#/components/schemas/Mark'
+        level:
+          type: integer
+          minimum: 1
+          maximum: 3
+          nullable: true
+        indent:
+          type: integer
+          minimum: 0
+          maximum: 6
+        checked:
+          type: boolean
+        language:
+          type: string
+          maxLength: 32
+          nullable: true
+        attachmentId:
+          allOf:
+            - $ref: '#/components/schemas/Uuid'
+          nullable: true
+        conflictOf:
+          allOf:
+            - $ref: '#/components/schemas/Uuid'
+          nullable: true
+        createdAt:
+          type: string
+          format: date-time
+        deleted:
+          type: boolean
+
+    TagPatch:
+      type: object
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 100
+        createdAt:
+          type: string
+          format: date-time
+        deleted:
+          type: boolean
+
+    NoteTagPatch:
+      description: Id rekordu wyliczane z `noteId` i `tagId` (README, rozdział 2).
+      type: object
+      properties:
+        noteId:
+          $ref: '#/components/schemas/Uuid'
+        tagId:
+          $ref: '#/components/schemas/Uuid'
+        createdAt:
+          type: string
+          format: date-time
+        deleted:
+          type: boolean
+
+    AttachmentPatch:
+      description: Wszystkie pola poza `deleted` ustawiane tylko przy tworzeniu.
+      type: object
+      properties:
+        noteId:
+          $ref: '#/components/schemas/Uuid'
+        sha256:
+          $ref: '#/components/schemas/Sha256'
+        mimeType:
+          type: string
+          maxLength: 255
+        fileName:
+          type: string
+          maxLength: 255
+        size:
+          type: integer
+          format: int64
+          minimum: 0
+        width:
+          type: integer
+          nullable: true
+        height:
+          type: integer
+          nullable: true
+        thumbnailSha256:
+          allOf:
+            - $ref: '#/components/schemas/Sha256'
+          nullable: true
+        createdAt:
+          type: string
+          format: date-time
+        deleted:
+          type: boolean
+
+    ChangeBase:
+      type: object
+      required: [opId, entity, id, baseVersion]
+      properties:
+        opId:
+          description: Unikalny identyfikator operacji (UUIDv7) — zapewnia idempotentność
+          allOf:
+            - $ref: '#/components/schemas/Uuid'
+        entity:
+          type: string
+          description: Rodzaj rekordu (`notebookMember` nie jest dozwolony — członkostwo zmienia się przez `/notebooks`)
+          enum: [notebook, note, block, tag, noteTag, attachment]
+        id:
+          $ref: '#/components/schemas/Uuid'
+        baseVersion:
+          description: Wersja rekordu znana klientowi; 0 = utworzenie
+          type: integer
+          format: int64
+          minimum: 0
+
+    NotebookChange:
+      allOf:
+        - $ref: '#/components/schemas/ChangeBase'
+        - type: object
+          required: [patch]
+          properties:
+            patch:
+              $ref: '#/components/schemas/NotebookPatch'
+    NoteChange:
+      allOf:
+        - $ref: '#/components/schemas/ChangeBase'
+        - type: object
+          required: [patch]
+          properties:
+            patch:
+              $ref: '#/components/schemas/NotePatch'
+    BlockChange:
+      allOf:
+        - $ref: '#/components/schemas/ChangeBase'
+        - type: object
+          required: [patch]
+          properties:
+            patch:
+              $ref: '#/components/schemas/BlockPatch'
+    TagChange:
+      allOf:
+        - $ref: '#/components/schemas/ChangeBase'
+        - type: object
+          required: [patch]
+          properties:
+            patch:
+              $ref: '#/components/schemas/TagPatch'
+    NoteTagChange:
+      allOf:
+        - $ref: '#/components/schemas/ChangeBase'
+        - type: object
+          required: [patch]
+          properties:
+            patch:
+              $ref: '#/components/schemas/NoteTagPatch'
+    AttachmentChange:
+      allOf:
+        - $ref: '#/components/schemas/ChangeBase'
+        - type: object
+          required: [patch]
+          properties:
+            patch:
+              $ref: '#/components/schemas/AttachmentPatch'
+
+    Change:
+      oneOf:
+        - $ref: '#/components/schemas/NotebookChange'
+        - $ref: '#/components/schemas/NoteChange'
+        - $ref: '#/components/schemas/BlockChange'
+        - $ref: '#/components/schemas/TagChange'
+        - $ref: '#/components/schemas/NoteTagChange'
+        - $ref: '#/components/schemas/AttachmentChange'
+      discriminator:
+        propertyName: entity
+        mapping:
+          notebook: '#/components/schemas/NotebookChange'
+          note: '#/components/schemas/NoteChange'
+          block: '#/components/schemas/BlockChange'
+          tag: '#/components/schemas/TagChange'
+          noteTag: '#/components/schemas/NoteTagChange'
+          attachment: '#/components/schemas/AttachmentChange'
+
+    PushRequest:
+      type: object
+      required: [changes]
+      properties:
+        changes:
+          type: array
+          minItems: 1
+          maxItems: 500
+          items:
+            $ref: '#/components/schemas/Change'
+
+    PushStatus:
+      type: string
+      enum: [applied, conflict, rejected]
+
+    RejectReason:
+      type: string
+      enum:
+        - forbidden
+        - not_found
+        - invalid_base_version
+        - immutable_field
+        - modified_since_base
+        - deleted
+        - parent_not_found
+        - parent_deleted
+        - validation_failed
+
+    PushResult:
+      type: object
+      required: [opId, status, reason, record, conflictCopy]
+      properties:
+        opId:
+          $ref: '#/components/schemas/Uuid'
+        status:
+          $ref: '#/components/schemas/PushStatus'
+        reason:
+          description: Tylko dla `rejected`
+          allOf:
+            - $ref: '#/components/schemas/RejectReason'
+          nullable: true
+        record:
+          description: Aktualny stan rekordu na serwerze (null, gdy nie istnieje lub użytkownik nie może go czytać)
+          allOf:
+            - $ref: '#/components/schemas/SyncRecord'
+          nullable: true
+        conflictCopy:
+          description: Tylko dla `conflict` — nowo utworzona kopia konfliktowa bloku
+          allOf:
+            - $ref: '#/components/schemas/BlockRecord'
+          nullable: true
+
+    PushResponse:
+      type: object
+      required: [results]
+      properties:
+        results:
+          description: Wynik dla każdej zmiany, w kolejności z żądania
+          type: array
+          items:
+            $ref: '#/components/schemas/PushResult'

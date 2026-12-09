@@ -1,0 +1,37 @@
+# Node / TypeScript
+node_modules/
+dist/
+*.tsbuildinfo
+
+# Java / Gradle / Android
+.gradle/
+build/
+out/
+local.properties
+*.class
+captures/
+.externalNativeBuild/
+.cxx/
+
+# Tauri
+src-tauri/target/
+
+# IDE
+.idea/
+*.iml
+.vscode/
+*.swp
+
+# System
+.DS_Store
+Thumbs.db
+
+# Sekrety i środowisko
+.env
+.env.*
+!.env.example
+*.keystore
+*.jks
+
+# Logi
+*.log

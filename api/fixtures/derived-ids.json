@@ -1,0 +1,40 @@
+{
+  "description": "UUIDv3 = MD5 z bajtów UTF-8 nazwy, bez przestrzeni nazw (Java: UUID.nameUUIDFromBytes). UUID w nazwach małymi literami — api/README.md, rozdział 2.",
+  "nameUuid": [
+    {
+      "name": "hello",
+      "expected": "5d41402a-bc4b-3a76-b971-9d911017c592"
+    },
+    {
+      "name": "zażółć gęślą jaźń",
+      "expected": "930b9b78-f35b-30cc-b414-cd7486bb4cdb"
+    },
+    {
+      "name": "",
+      "expected": "d41d8cd9-8f00-3204-a980-0998ecf8427e"
+    }
+  ],
+  "conflictCopy": [
+    {
+      "opId": "0190a000-0000-7000-8009-000000000001",
+      "name": "conflict-copy:0190a000-0000-7000-8009-000000000001",
+      "expected": "a535a758-0e3e-3350-a9c1-0f535d1a6617"
+    }
+  ],
+  "noteTag": [
+    {
+      "noteId": "0190a000-0000-7000-8002-000000000001",
+      "tagId": "0190a000-0000-7000-8004-000000000001",
+      "name": "note-tag:0190a000-0000-7000-8002-000000000001:0190a000-0000-7000-8004-000000000001",
+      "expected": "317362c4-67a1-3f94-bea4-c9311f683098"
+    }
+  ],
+  "notebookMember": [
+    {
+      "notebookId": "0190a000-0000-7000-8001-000000000002",
+      "userId": "0190a000-0000-7000-8000-0000000000b1",
+      "name": "notebook-member:0190a000-0000-7000-8001-000000000002:0190a000-0000-7000-8000-0000000000b1",
+      "expected": "6fe65069-6249-3d9c-88b3-6b44b204bb2b"
+    }
+  ]
+}

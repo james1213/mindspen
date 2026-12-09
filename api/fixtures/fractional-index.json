@@ -1,0 +1,355 @@
+{
+  "description": "Wektory testowe dla keyBetween(a, b) — api/README.md, rozdział 4. null = brak sąsiada. \"invalid\": wywołanie musi zgłosić błąd. Sekwencje: kolejne wywołania z wynikiem poprzedniego.",
+  "alphabet": "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz",
+  "between": [
+    {
+      "a": null,
+      "b": null,
+      "expected": "a0"
+    },
+    {
+      "a": "a0",
+      "b": null,
+      "expected": "a1"
+    },
+    {
+      "a": null,
+      "b": "a0",
+      "expected": "Zz"
+    },
+    {
+      "a": "a0",
+      "b": "a1",
+      "expected": "a0V"
+    },
+    {
+      "a": "a1",
+      "b": "a2",
+      "expected": "a1V"
+    },
+    {
+      "a": "a0",
+      "b": "a0V",
+      "expected": "a0G"
+    },
+    {
+      "a": "a0V",
+      "b": "a1",
+      "expected": "a0l"
+    },
+    {
+      "a": "Zz",
+      "b": "a0",
+      "expected": "ZzV"
+    },
+    {
+      "a": "Zz",
+      "b": "a01",
+      "expected": "a0"
+    },
+    {
+      "a": null,
+      "b": "a0V",
+      "expected": "a0"
+    },
+    {
+      "a": "a0",
+      "b": "a01",
+      "expected": "a00V"
+    },
+    {
+      "a": "a01",
+      "b": "a02",
+      "expected": "a01V"
+    },
+    {
+      "a": "az",
+      "b": null,
+      "expected": "b00"
+    },
+    {
+      "a": "az",
+      "b": "b00",
+      "expected": "azV"
+    },
+    {
+      "a": "a1",
+      "b": "b00",
+      "expected": "a2"
+    },
+    {
+      "a": "b0z",
+      "b": null,
+      "expected": "b10"
+    },
+    {
+      "a": "Yzz",
+      "b": null,
+      "expected": "Z0"
+    },
+    {
+      "a": "Yzy",
+      "b": "Yzz",
+      "expected": "YzyV"
+    },
+    {
+      "a": null,
+      "b": "A00000000000000000000000001",
+      "expected": "A00000000000000000000000000"
+    },
+    {
+      "a": "zzzzzzzzzzzzzzzzzzzzzzzzzzz",
+      "b": null,
+      "expected": "zzzzzzzzzzzzzzzzzzzzzzzzzzzV"
+    },
+    {
+      "a": "a0",
+      "b": "a0000001",
+      "expected": "a0000000V"
+    },
+    {
+      "a": "a1Vxyz",
+      "b": "a1W",
+      "expected": "a1Vz"
+    }
+  ],
+  "invalid": [
+    {
+      "a": "a0",
+      "b": "a0",
+      "why": "a >= b"
+    },
+    {
+      "a": "a1",
+      "b": "a0",
+      "why": "a >= b"
+    },
+    {
+      "a": "",
+      "b": null,
+      "why": "pusty klucz"
+    },
+    {
+      "a": "a00",
+      "b": null,
+      "why": "część ułamkowa kończy się zerem"
+    },
+    {
+      "a": "a1V0",
+      "b": null,
+      "why": "część ułamkowa kończy się zerem"
+    },
+    {
+      "a": "b0",
+      "b": null,
+      "why": "część całkowita za krótka (\"b\" wymaga 3 znaków)"
+    },
+    {
+      "a": "a",
+      "b": null,
+      "why": "część całkowita za krótka"
+    },
+    {
+      "a": "A00000000000000000000000000",
+      "b": null,
+      "why": "najmniejsza liczba całkowita jest zarezerwowana"
+    },
+    {
+      "a": "a-",
+      "b": null,
+      "why": "niedozwolony znak"
+    },
+    {
+      "a": null,
+      "b": "0a",
+      "why": "niedozwolona głowa klucza"
+    }
+  ],
+  "sequences": {
+    "append": {
+      "description": "keyBetween(poprzedni, null) — dopisywanie na końcu",
+      "keys": [
+        "a0",
+        "a1",
+        "a2",
+        "a3",
+        "a4",
+        "a5",
+        "a6",
+        "a7",
+        "a8",
+        "a9",
+        "aA",
+        "aB",
+        "aC",
+        "aD",
+        "aE",
+        "aF",
+        "aG",
+        "aH",
+        "aI",
+        "aJ",
+        "aK",
+        "aL",
+        "aM",
+        "aN",
+        "aO",
+        "aP",
+        "aQ",
+        "aR",
+        "aS",
+        "aT",
+        "aU",
+        "aV",
+        "aW",
+        "aX",
+        "aY",
+        "aZ",
+        "aa",
+        "ab",
+        "ac",
+        "ad",
+        "ae",
+        "af",
+        "ag",
+        "ah",
+        "ai",
+        "aj",
+        "ak",
+        "al",
+        "am",
+        "an",
+        "ao",
+        "ap",
+        "aq",
+        "ar",
+        "as",
+        "at",
+        "au",
+        "av",
+        "aw",
+        "ax",
+        "ay",
+        "az",
+        "b00",
+        "b01",
+        "b02",
+        "b03",
+        "b04",
+        "b05",
+        "b06",
+        "b07"
+      ]
+    },
+    "prepend": {
+      "description": "keyBetween(null, poprzedni) — dopisywanie na początku",
+      "keys": [
+        "a0",
+        "Zz",
+        "Zy",
+        "Zx",
+        "Zw",
+        "Zv",
+        "Zu",
+        "Zt",
+        "Zs",
+        "Zr",
+        "Zq",
+        "Zp",
+        "Zo",
+        "Zn",
+        "Zm",
+        "Zl",
+        "Zk",
+        "Zj",
+        "Zi",
+        "Zh",
+        "Zg",
+        "Zf",
+        "Ze",
+        "Zd",
+        "Zc",
+        "Zb",
+        "Za",
+        "ZZ",
+        "ZY",
+        "ZX",
+        "ZW",
+        "ZV",
+        "ZU",
+        "ZT",
+        "ZS",
+        "ZR",
+        "ZQ",
+        "ZP",
+        "ZO",
+        "ZN",
+        "ZM",
+        "ZL",
+        "ZK",
+        "ZJ",
+        "ZI",
+        "ZH",
+        "ZG",
+        "ZF",
+        "ZE",
+        "ZD",
+        "ZC",
+        "ZB",
+        "ZA",
+        "Z9",
+        "Z8",
+        "Z7",
+        "Z6",
+        "Z5",
+        "Z4",
+        "Z3",
+        "Z2",
+        "Z1",
+        "Z0",
+        "Yzz",
+        "Yzy",
+        "Yzx",
+        "Yzw",
+        "Yzv",
+        "Yzu",
+        "Yzt"
+      ]
+    },
+    "insertAfterFirst": {
+      "description": "keyBetween(\"a0\", poprzedni), zaczynając od poprzedni = \"a1\" — wstawianie zawsze zaraz za pierwszym",
+      "keys": [
+        "a0V",
+        "a0G",
+        "a08",
+        "a04",
+        "a02",
+        "a01",
+        "a00V",
+        "a00G",
+        "a008",
+        "a004",
+        "a002",
+        "a001",
+        "a000V",
+        "a000G",
+        "a0008",
+        "a0004",
+        "a0002",
+        "a0001",
+        "a0000V",
+        "a0000G",
+        "a00008",
+        "a00004",
+        "a00002",
+        "a00001",
+        "a00000V",
+        "a00000G",
+        "a000008",
+        "a000004",
+        "a000002",
+        "a000001"
+      ]
+    }
+  }
+}
