@@ -1,0 +1,85 @@
+# Android — wersja 0.1
+
+Kotlin 2.5, Jetpack Compose (Material 3), Room, WorkManager, OkHttp, kotlinx.serialization.
+AGP 9.5, `minSdk` 26 (Android 8), `compileSdk` 37. Implementuje kontrakt z [`../api`](../api/README.md).
+
+## Co działa
+
+- **Logowanie** i **rejestracja z linkiem zaproszenia** (wystarczy wkleić cały link).
+- **Lista notatek**: przypięte na górze, potem od ostatnio edytowanych; wyszukiwanie bez polskich znaków
+  („zolty” znajduje „Żółty”); przeciągnięcie w dół = synchronizacja; przytrzymanie = przypnij / do kosza (z „Cofnij”).
+- **Edytor blokowy**: Enter dzieli blok, Backspace na początku łączy z poprzednim, Enter w pustym punkcie
+  listy kończy listę. Skróty: `- ` lista, `1. ` numerowana, `[] ` zadania, `# ` / `## ` / `### ` nagłówki, `> ` cytat.
+  Trzy przyciski nad klawiaturą: lista zadań, lista, nagłówek. Formatowanie z innych urządzeń (pogrubienie itd.)
+  jest wyświetlane i zachowywane przy edycji. Pusta, niezapisana notatka znika po wyjściu.
+- **Szybki zapis** — jedno pole z klawiaturą od razu (~0,5 s), zapis do Skrzynki; wyjście też zapisuje:
+  - długie przytrzymanie ikony → „Nowa notatka”,
+  - kafelek **Szybka notatka** w szybkich ustawieniach (dodaj go przez edycję kafelków),
+  - **Udostępnij → Szybka notatka** z dowolnej aplikacji (tekst, link).
+- **Synchronizacja offline**: wszystko zapisuje się najpierw w telefonie (Room), zmiany czekają w kolejce
+  (outbox) i wysyłają się ~1 s po edycji, po odzyskaniu sieci i co godzinę w tle (WorkManager).
+  Gdy aplikacja jest na ekranie, WebSocket przynosi zmiany z innych urządzeń w kilka sekund.
+- **Bezpieczeństwo**: tokeny zaszyfrowane kluczem z Android Keystore; wersja produkcyjna łączy się tylko
+  przez HTTPS; wylogowanie usuwa wszystkie dane z telefonu.
+
+## Uruchomienie
+
+1. Uruchom serwer deweloperski (`server/`, patrz [server/README.md](../server/README.md)).
+2. Otwórz katalog `android/` w Android Studio albo zbuduj z wiersza poleceń:
+
+```powershell
+./gradlew :app:installDebug
+```
+
+Na emulatorze komputer jest widoczny jako `10.0.2.2`, więc adres serwera to `http://10.0.2.2:8080`
+(albo inny port, jeśli serwer działa np. na 18080 — adres można zmienić na ekranie logowania).
+Wersja debug ma identyfikator `pl.notatki.android.debug` i pozwala na HTTP; wersja release — tylko HTTPS.
+
+## Testy
+
+```powershell
+./gradlew :app:testDebugUnitTest
+```
+
+| Test | Co sprawdza |
+|---|---|
+| `FractionalIndexTest`, `IdsTest` | zgodność z wektorami z `api/fixtures` (te same co serwer) |
+| `RecordsSerializationTest` | każdy rekord ze scenariuszy serwera odczytuje się i zapisuje bez utraty pól |
+| `ClientSyncTest` (Robolectric) | scalanie zmian w outboxie, nowa wersja bazowa po wysyłce, niewysłane zmiany na wierzchu po pobraniu, utrata dostępu, usunięcie członkostwa, wyszukiwanie bez polskich znaków |
+| `TextEditsTest` | przesuwanie formatowania przy pisaniu, podział bloku, skróty Markdown, link zaproszenia |
+
+Przetestowane ręcznie na emulatorze (Android 16) z serwerem deweloperskim: logowanie, edytor i skróty,
+wysyłka na serwer, notatka z „innego urządzenia” pojawiająca się sama, wyszukiwanie, szybki zapis
+(skrót, kafelek, Udostępnij).
+
+## Budowa kodu
+
+```
+pl.notatki.android
+├── core/      indeksy kolejności, identyfikatory, ujednolicanie tekstu do wyszukiwania, skróty, edycje tekstu
+├── data/      rekordy (te same klasy = tabele Room = JSON z API), baza, LocalStore (zmiany + outbox), NotesRepository
+├── sync/      SyncEngine (push/pull, nakładanie niewysłanych zmian), SyncScheduler + SyncWorker, SyncSocket
+├── api/       ApiClient (REST, odświeżanie tokenów)
+├── auth/      SessionStore (DataStore + Android Keystore)
+├── capture/   QuickCaptureActivity, kafelek szybkich ustawień
+└── ui/        ekrany Compose: logowanie, lista, edytor
+```
+
+Decyzje:
+
+- **Modele pisane ręcznie** zamiast generowanych z `openapi.yaml` — rekordy są jednocześnie tabelami Room
+  i formatem JSON, a zgodność z kontraktem pilnuje `RecordsSerializationTest` na scenariuszach serwera.
+  Łatki są budowane jako `JsonObject`, bo muszą odróżniać „brak pola” od `null`.
+- **Edytor trzyma stan pól lokalnie** i zapisuje do bazy w tle przez jedną kolejkę działającą w zasięgu
+  aplikacji, więc pisanie nigdy nie czeka na bazę, a wyjście z ekranu w trakcie pisania niczego nie gubi.
+- **Własny indeks wyszukiwania** (`search`, FTS4) z tekstem po ujednoliceniu — SQLite nie zamienia „ł” na „l”.
+- `compileSdk` 37 i Compose BOM 2026.09 — nowsze biblioteki wymagają SDK 37.1, którego nie było w środowisku.
+
+## Na później (0.2)
+
+- Widżet na ekranie głównym (Glance).
+- Zdjęcia i załączniki (aparat, galeria, Udostępnij obraz) z miniaturami.
+- Formatowanie zaznaczonego tekstu, wcięcia list, przeciąganie bloków.
+- Notatniki, kosz i udostępnianie w interfejsie (serwer już to obsługuje).
+- Notatka głosowa.
+- Wersja release: podpisywanie i ścieżka testów wewnętrznych w Google Play.

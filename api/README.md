@@ -14,8 +14,8 @@ Generowanie kodu z `openapi.yaml`:
 
 - **Serwer:** bez generowania — rekordy synchronizacji są obsługiwane jako JSON (pola encji w `jsonb`), a pozostałe
   DTO napisane ręcznie. Zgodność pilnują testy na `fixtures/` (patrz [`server/README.md`](../server/README.md)).
-- **Android:** `openapi-generator` (generator `kotlin`, biblioteka `jvm-retrofit2`,
-  `serializationLibrary=kotlinx_serialization`) — modele rekordów i odpowiedzi.
+- **Android:** bez generowania — rekordy są jednocześnie tabelami Room i formatem JSON (kotlinx.serialization);
+  zgodność pilnuje test odczytu wszystkich rekordów z `fixtures/` (patrz [`android/README.md`](../android/README.md)).
 - **Web/Windows:** `openapi-typescript` + `openapi-fetch`.
 
 > **Ważne przy łatkach (patch):** pole *nieobecne* oznacza „bez zmian”, a pole z wartością `null`

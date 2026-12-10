@@ -1,0 +1,198 @@
+package pl.notatki.android.sync
+
+import android.util.Log
+import androidx.room.withTransaction
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.boolean
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.long
+import pl.notatki.android.api.ApiException
+import pl.notatki.android.core.AppJson
+import pl.notatki.android.data.LocalStore
+import pl.notatki.android.data.OutboxEntry
+import pl.notatki.android.data.SyncMeta
+import pl.notatki.android.data.applyPatch
+
+/** Dostęp do serwera potrzebny synchronizacji (w testach — atrapa). */
+interface SyncApi {
+    suspend fun push(changes: List<JsonObject>): List<JsonObject>
+    suspend fun changes(cursor: Long, notebookId: String?): JsonObject
+}
+
+enum class SyncStatus { IDLE, SYNCING, OFFLINE }
+
+/**
+ * Synchronizacja po stronie klienta — api/README.md, rozdziały 6.1–6.3:
+ * wysyłka outboxa (push), pobranie zmian (pull), nakładanie niewysłanych zmian na stan z serwera.
+ */
+class SyncEngine(
+    private val store: LocalStore,
+    private val api: SyncApi,
+    private val myUserId: () -> String?,
+) {
+    private val db = store.db
+    private val mutex = Mutex()
+    private val _status = MutableStateFlow(SyncStatus.IDLE)
+    val status: StateFlow<SyncStatus> = _status
+
+    suspend fun sync() = mutex.withLock {
+        _status.value = SyncStatus.SYNCING
+        try {
+            push()
+            pull()
+            if (db.outbox().count() > 0) push() // zmiany zrobione w trakcie pobierania
+            _status.value = SyncStatus.IDLE
+        } catch (e: Exception) {
+            _status.value = SyncStatus.OFFLINE
+            throw e
+        }
+    }
+
+    // ------------------------------------------------------------------ push
+
+    private suspend fun push() {
+        while (true) {
+            val batch = db.outbox().nextBatch(500)
+            if (batch.isEmpty()) return
+            db.outbox().markInFlight(batch.map { it.opId })
+            val results = try {
+                api.push(batch.map(::toChange))
+            } catch (e: Exception) {
+                db.outbox().resetInFlight()
+                throw e
+            }
+            db.withTransaction {
+                batch.zip(results).forEach { (entry, result) -> applyResult(entry, result) }
+            }
+        }
+    }
+
+    private fun toChange(e: OutboxEntry) = JsonObject(
+        mapOf(
+            "opId" to JsonPrimitive(e.opId),
+            "entity" to JsonPrimitive(e.entity),
+            "id" to JsonPrimitive(e.recordId),
+            "baseVersion" to JsonPrimitive(e.baseVersion),
+            "patch" to AppJson.parseToJsonElement(e.patch),
+        ),
+    )
+
+    private suspend fun applyResult(entry: OutboxEntry, result: JsonObject) {
+        db.outbox().delete(entry.opId)
+        val status = result["status"]!!.jsonPrimitive.content
+        val record = result["record"]?.jsonObject
+        if (record != null) {
+            applyServerRecord(record, rebase = true)
+        } else if (status == "rejected") {
+            Log.w("Sync", "Odrzucono ${entry.entity} ${entry.recordId}: ${result["reason"]}")
+            // Rekordu nie ma na serwerze (albo nie mamy do niego dostępu): lokalna wersja nie przetrwa
+            if (entry.baseVersion == 0L) removeLocal(entry.entity, entry.recordId)
+        }
+        result["conflictCopy"]?.jsonObject?.let { applyServerRecord(it, rebase = false) }
+    }
+
+    // ------------------------------------------------------------------ pull
+
+    private suspend fun pull() {
+        var cursor = db.meta().get(CURSOR)?.toLong() ?: 0L
+        val initial = cursor == 0L
+        val newMemberships = mutableSetOf<String>()
+        while (true) {
+            val page = try {
+                api.changes(cursor, null)
+            } catch (e: ApiException) {
+                if (e.status != 410) throw e
+                resetLocal() // kursor zbyt stary — synchronizacja od zera
+                cursor = 0L
+                continue
+            }
+            db.withTransaction {
+                for (r in page["records"]!!.jsonArray) {
+                    val rec = r.jsonObject
+                    if (!initial && isMyLiveMembership(rec) && db.members().get(rec.id()) == null) {
+                        newMemberships += rec["notebookId"]!!.jsonPrimitive.content
+                    }
+                    applyServerRecord(rec, rebase = false)
+                }
+                for (rv in page["revoked"]?.jsonArray.orEmpty()) {
+                    val o = rv.jsonObject
+                    removeLocal(o["entity"]!!.jsonPrimitive.content, o["id"]!!.jsonPrimitive.content)
+                }
+                cursor = page["cursor"]!!.jsonPrimitive.long
+                db.meta().put(SyncMeta(CURSOR, cursor.toString()))
+            }
+            if (!page["hasMore"]!!.jsonPrimitive.boolean) break
+        }
+        newMemberships.forEach { backfill(it) }
+    }
+
+    /** Nowe członkostwo: pobieramy dotychczasową zawartość udostępnionego notatnika. */
+    private suspend fun backfill(notebookId: String) {
+        var cursor = 0L
+        while (true) {
+            val page = api.changes(cursor, notebookId)
+            db.withTransaction {
+                page["records"]!!.jsonArray.forEach { applyServerRecord(it.jsonObject, rebase = false) }
+            }
+            cursor = page["cursor"]!!.jsonPrimitive.long
+            if (!page["hasMore"]!!.jsonPrimitive.boolean) break
+        }
+    }
+
+    // ------------------------------------------------------------------ stan lokalny
+
+    /**
+     * Zapisuje stan z serwera i nakłada na niego niewysłane zmiany tego rekordu.
+     * Po odpowiedzi na push ([rebase] = true) niewysłane zmiany dostają nową wersję bazową;
+     * po pull — nie (serwer musi wiedzieć, że powstały na starszej wersji).
+     */
+    private suspend fun applyServerRecord(record: JsonObject, rebase: Boolean) {
+        val entity = record["entity"]!!.jsonPrimitive.content
+        val id = record.id()
+        if (entity == "notebookMember" && record["userId"]!!.jsonPrimitive.content == myUserId() &&
+            record["deleted"]!!.jsonPrimitive.boolean
+        ) {
+            store.deleteNotebookLocally(record["notebookId"]!!.jsonPrimitive.content)
+            store.delete(entity, id)
+            return
+        }
+        val pending = db.outbox().allPendingFor(entity, id)
+        val merged = pending.fold(record) { acc, e -> acc.applyPatch(AppJson.parseToJsonElement(e.patch).jsonObject) }
+        store.put(merged)
+        if (rebase && pending.isNotEmpty()) db.outbox().rebase(entity, id, record["version"]!!.jsonPrimitive.long)
+    }
+
+    private suspend fun removeLocal(entity: String, id: String) {
+        if (entity == "note") store.deleteNoteLocally(id) else store.delete(entity, id)
+    }
+
+    private fun isMyLiveMembership(r: JsonObject) = r["entity"]!!.jsonPrimitive.content == "notebookMember" &&
+        r["userId"]!!.jsonPrimitive.content == myUserId() && !r["deleted"]!!.jsonPrimitive.boolean
+
+    private suspend fun resetLocal() = db.withTransaction {
+        db.openHelper.writableDatabase.apply {
+            for ((table, entity) in TABLES) {
+                execSQL("DELETE FROM $table WHERE id NOT IN (SELECT recordId FROM outbox WHERE entity = ?)", arrayOf(entity))
+            }
+            execSQL("DELETE FROM search WHERE blockId NOT IN (SELECT id FROM blocks)")
+        }
+        db.meta().put(SyncMeta(CURSOR, "0"))
+    }
+
+    private fun JsonObject.id() = this["id"]!!.jsonPrimitive.content
+
+    companion object {
+        const val CURSOR = "cursor"
+        private val TABLES = listOf(
+            "notebooks" to "notebook", "members" to "notebookMember", "notes" to "note", "blocks" to "block",
+            "tags" to "tag", "note_tags" to "noteTag", "attachments" to "attachment",
+        )
+    }
+}
