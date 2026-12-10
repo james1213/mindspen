@@ -17,6 +17,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import pl.notatki.android.core.AppJson
+import pl.notatki.android.core.Ids
 import pl.notatki.android.data.AppDatabase
 import pl.notatki.android.data.LocalStore
 import pl.notatki.android.data.NotesRepository
@@ -40,7 +41,7 @@ class ClientSyncTest {
         store = LocalStore(db) { me }
         notes = NotesRepository(store, { inbox }) {}
         server = FakeServer(me)
-        engine = SyncEngine(store, server) { me }
+        engine = SyncEngine(store, server, { me }, { inbox })
     }
 
     @After
@@ -139,6 +140,37 @@ class ClientSyncTest {
         assertEquals(1, notes.observeNotes("mle").first().size)
         assertEquals(2, notes.observeNotes("").first().size)
         assertEquals(0, notes.observeNotes("rower").first().size)
+    }
+
+    @Test
+    fun rejectedNoteIsMovedToInboxInsteadOfLost() = runTest {
+        val foreign = "0190a000-0000-7000-8001-0000000000ff"
+        server.readOnlyNotebooks += foreign
+        val noteId = Ids.v7()
+        store.create("note", obj("id" to noteId, "notebookId" to foreign, "editedAt" to store.now()))
+        store.create("block", obj("id" to Ids.v7(), "noteId" to noteId, "position" to "a0", "text" to "Ważna myśl"))
+
+        engine.sync()
+
+        assertEquals(inbox, db.notes().get(noteId)!!.notebookId)
+        assertEquals(inbox, server.records["note:$noteId"]!!["notebookId"]!!.jsonPrimitive.content)
+        assertTrue(server.records.values.any { it["text"]?.jsonPrimitive?.content == "Ważna myśl" })
+        assertEquals(0, db.outbox().count())
+    }
+
+    @Test
+    fun rejectedBlockInSharedNoteIsRescuedToNewNote() = runTest {
+        val noteId = notes.createNote("Wspólna lista")
+        engine.sync()
+        server.readOnlyNotes += noteId // ktoś odebrał uprawnienia do edycji
+        val block = notes.insertBlockAfter(noteId, notes.blocks(noteId).last().id, "paragraph", "Nie zgub mnie")
+        engine.sync()
+
+        assertNull(db.blocks().get(block.id))
+        val rescued = notes.observeNotes("zgub").first()
+        assertEquals(1, rescued.size)
+        assertEquals("Odzyskane — serwer nie przyjął tych zmian", rescued.single().title)
+        assertEquals(0, db.outbox().count())
     }
 
     @Test

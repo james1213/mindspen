@@ -15,6 +15,8 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.long
 import pl.notatki.android.api.ApiException
 import pl.notatki.android.core.AppJson
+import pl.notatki.android.core.FractionalIndex
+import pl.notatki.android.core.Ids
 import pl.notatki.android.data.LocalStore
 import pl.notatki.android.data.OutboxEntry
 import pl.notatki.android.data.SyncMeta
@@ -36,6 +38,7 @@ class SyncEngine(
     private val store: LocalStore,
     private val api: SyncApi,
     private val myUserId: () -> String?,
+    private val myInbox: () -> String? = { null },
 ) {
     private val db = store.db
     private val mutex = Mutex()
@@ -68,8 +71,10 @@ class SyncEngine(
                 db.outbox().resetInFlight()
                 throw e
             }
+            val rescued = mutableListOf<String>()
             db.withTransaction {
-                batch.zip(results).forEach { (entry, result) -> applyResult(entry, result) }
+                batch.zip(results).forEach { (entry, result) -> applyResult(entry, result, rescued) }
+                if (rescued.isNotEmpty()) createRescueNote(rescued)
             }
         }
     }
@@ -84,18 +89,65 @@ class SyncEngine(
         ),
     )
 
-    private suspend fun applyResult(entry: OutboxEntry, result: JsonObject) {
+    private suspend fun applyResult(entry: OutboxEntry, result: JsonObject, rescued: MutableList<String>) {
         db.outbox().delete(entry.opId)
         val status = result["status"]!!.jsonPrimitive.content
         val record = result["record"]?.jsonObject
         if (record != null) {
             applyServerRecord(record, rebase = true)
         } else if (status == "rejected") {
-            Log.w("Sync", "Odrzucono ${entry.entity} ${entry.recordId}: ${result["reason"]}")
-            // Rekordu nie ma na serwerze (albo nie mamy do niego dostępu): lokalna wersja nie przetrwa
-            if (entry.baseVersion == 0L) removeLocal(entry.entity, entry.recordId)
+            val reason = result["reason"]?.jsonPrimitive?.content
+            Log.w("Sync", "Odrzucono ${entry.entity} ${entry.recordId}: $reason")
+            if (entry.baseVersion == 0L) rescueRejectedCreate(entry, reason, rescued)
         }
         result["conflictCopy"]?.jsonObject?.let { applyServerRecord(it, rebase = false) }
+    }
+
+    /**
+     * Nowy rekord odrzucony przez serwer nie może po prostu zniknąć — to czyjś tekst:
+     * notatka wraca jako nowa w Skrzynce; blok bez miejsca trafia do notatki „Odzyskane”.
+     */
+    private suspend fun rescueRejectedCreate(entry: OutboxEntry, reason: String?, rescued: MutableList<String>) {
+        val inbox = myInbox()
+        val rescuable = reason in setOf("forbidden", "parent_not_found", "parent_deleted")
+        when {
+            !rescuable || inbox == null -> removeLocal(entry.entity, entry.recordId)
+            entry.entity == "note" -> {
+                val note = store.get("note", entry.recordId)
+                if (note == null || note["notebookId"]?.jsonPrimitive?.content == inbox) {
+                    removeLocal("note", entry.recordId) // nawet Skrzynka odrzuca — nie zapętlamy się
+                } else {
+                    store.requeueCreate("note", entry.recordId, JsonObject(mapOf("notebookId" to JsonPrimitive(inbox))))
+                }
+            }
+            entry.entity == "block" -> {
+                val block = store.get("block", entry.recordId)
+                val noteId = block?.get("noteId")?.jsonPrimitive?.content
+                val noteRequeued = noteId != null && db.outbox().allPendingFor("note", noteId)
+                    .any { it.baseVersion == 0L }
+                if (noteRequeued) {
+                    store.requeueCreate("block", entry.recordId, JsonObject(emptyMap()))
+                } else {
+                    block?.get("text")?.jsonPrimitive?.content?.takeIf { it.isNotBlank() }?.let(rescued::add)
+                    store.delete("block", entry.recordId)
+                }
+            }
+            else -> removeLocal(entry.entity, entry.recordId)
+        }
+    }
+
+    private suspend fun createRescueNote(lines: List<String>) {
+        val inbox = myInbox() ?: return
+        val noteId = Ids.v7()
+        val now = store.now()
+        store.create("note", JsonObject(mapOf("id" to JsonPrimitive(noteId), "notebookId" to JsonPrimitive(inbox),
+            "editedAt" to JsonPrimitive(now))))
+        var position: String? = null
+        for (text in listOf("Odzyskane — serwer nie przyjął tych zmian") + lines) {
+            position = FractionalIndex.keyBetween(position, null)
+            store.create("block", JsonObject(mapOf("id" to JsonPrimitive(Ids.v7()), "noteId" to JsonPrimitive(noteId),
+                "position" to JsonPrimitive(position), "text" to JsonPrimitive(text))))
+        }
     }
 
     // ------------------------------------------------------------------ pull

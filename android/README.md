@@ -1,7 +1,7 @@
-# Android — wersja 0.1
+# Android — wersja 0.1.1
 
 Kotlin 2.5, Jetpack Compose (Material 3), Room, WorkManager, OkHttp, kotlinx.serialization.
-AGP 9.5, `minSdk` 26 (Android 8), `compileSdk` 37. Implementuje kontrakt z [`../api`](../api/README.md).
+AGP 9.5, `minSdk` 26 (Android 8), `compileSdk` 37.1, Compose BOM 2026.12. Implementuje kontrakt z [`../api`](../api/README.md).
 
 ## Co działa
 
@@ -16,6 +16,8 @@ AGP 9.5, `minSdk` 26 (Android 8), `compileSdk` 37. Implementuje kontrakt z [`../
   - długie przytrzymanie ikony → „Nowa notatka”,
   - kafelek **Szybka notatka** w szybkich ustawieniach (dodaj go przez edycję kafelków),
   - **Udostępnij → Szybka notatka** z dowolnej aplikacji (tekst, link).
+- **Nic nie ginie**: jeśli serwer odrzuci nową notatkę (np. brak uprawnień do notatnika), wraca ona
+  jako nowa w Skrzynce; nowy blok odrzucony w cudzej notatce trafia do notatki „Odzyskane” w Skrzynce.
 - **Synchronizacja offline**: wszystko zapisuje się najpierw w telefonie (Room), zmiany czekają w kolejce
   (outbox) i wysyłają się ~1 s po edycji, po odzyskaniu sieci i co godzinę w tle (WorkManager).
   Gdy aplikacja jest na ekranie, WebSocket przynosi zmiany z innych urządzeń w kilka sekund.
@@ -45,12 +47,12 @@ Wersja debug ma identyfikator `pl.notatki.android.debug` i pozwala na HTTP; wers
 |---|---|
 | `FractionalIndexTest`, `IdsTest` | zgodność z wektorami z `api/fixtures` (te same co serwer) |
 | `RecordsSerializationTest` | każdy rekord ze scenariuszy serwera odczytuje się i zapisuje bez utraty pól |
-| `ClientSyncTest` (Robolectric) | scalanie zmian w outboxie, nowa wersja bazowa po wysyłce, niewysłane zmiany na wierzchu po pobraniu, utrata dostępu, usunięcie członkostwa, wyszukiwanie bez polskich znaków |
+| `ClientSyncTest` (Robolectric) | scalanie zmian w outboxie, nowa wersja bazowa po wysyłce, niewysłane zmiany na wierzchu po pobraniu, utrata dostępu, usunięcie członkostwa, ratowanie odrzuconych notatek i bloków, wyszukiwanie bez polskich znaków |
 | `TextEditsTest` | przesuwanie formatowania przy pisaniu, podział bloku, skróty Markdown, link zaproszenia |
 
-Przetestowane ręcznie na emulatorze (Android 16) z serwerem deweloperskim: logowanie, edytor i skróty,
-wysyłka na serwer, notatka z „innego urządzenia” pojawiająca się sama, wyszukiwanie, szybki zapis
-(skrót, kafelek, Udostępnij).
+Przetestowane ręcznie na emulatorze (Android 16) z serwerem deweloperskim: logowanie, edytor i skróty
+(także przy pisaniu z pełną prędkością adb — bez gubienia znaków), Backspace, wysyłka na serwer, notatka
+z „innego urządzenia” pojawiająca się sama, wyszukiwanie, szybki zapis (skrót, kafelek, Udostępnij).
 
 ## Budowa kodu
 
@@ -72,8 +74,10 @@ Decyzje:
   Łatki są budowane jako `JsonObject`, bo muszą odróżniać „brak pola” od `null`.
 - **Edytor trzyma stan pól lokalnie** i zapisuje do bazy w tle przez jedną kolejkę działającą w zasięgu
   aplikacji, więc pisanie nigdy nie czeka na bazę, a wyjście z ekranu w trakcie pisania niczego nie gubi.
+- **Pola tekstowe na `TextFieldState`**: Enter, skróty Markdown i przesuwanie formatowania działają
+  w `InputTransformation` — w tej samej transakcji co znak z klawiatury, więc szybkie pisanie nie gubi liter.
+  Formatowanie rysuje `OutputTransformation` (`addStyle`).
 - **Własny indeks wyszukiwania** (`search`, FTS4) z tekstem po ujednoliceniu — SQLite nie zamienia „ł” na „l”.
-- `compileSdk` 37 i Compose BOM 2026.09 — nowsze biblioteki wymagają SDK 37.1, którego nie było w środowisku.
 
 ## Na później (0.2)
 

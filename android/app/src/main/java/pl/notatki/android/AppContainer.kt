@@ -29,7 +29,7 @@ class AppContainer(context: Context) {
     val db = AppDatabase.create(context)
     val store = LocalStore(db) { session.current()?.userId ?: "" }
     val api = ApiClient(http, session)
-    val sync = SyncEngine(store, api) { session.current()?.userId }
+    val sync = SyncEngine(store, api, { session.current()?.userId }, { session.current()?.inboxNotebookId })
     val scheduler = SyncScheduler(context, scope)
     val notes = NotesRepository(store, { session.current()?.inboxNotebookId }) { scheduler.requestSoon() }
     val socket = SyncSocket(http, session, api, scheduler, scope)

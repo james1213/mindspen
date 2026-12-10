@@ -143,6 +143,21 @@ class LocalStore(
         updated
     }
 
+    /**
+     * Ponowne utworzenie rekordu odrzuconego przez serwer (np. w notatniku bez uprawnień):
+     * nakłada [overrides] i wysyła całość jeszcze raz jako nowy rekord.
+     */
+    suspend fun requeueCreate(entity: String, id: String, overrides: JsonObject): Boolean = db.withTransaction {
+        val current = get(entity, id) ?: return@withTransaction false
+        val updated = current.applyPatch(overrides)
+            .applyPatch(JsonObject(mapOf("version" to JsonPrimitive(0), "seq" to JsonPrimitive(0))))
+        put(updated)
+        db.outbox().deleteFor(entity, id)
+        val allowed = PATCH_FIELDS.getValue(entity) - "deleted"
+        enqueue(entity, id, 0, JsonObject(updated.filterKeys { it in allowed }))
+        true
+    }
+
     private suspend fun enqueue(entity: String, recordId: String, baseVersion: Long, patch: JsonObject) {
         val outbox = db.outbox()
         val pending = outbox.pendingFor(entity, recordId)

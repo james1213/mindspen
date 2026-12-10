@@ -251,6 +251,9 @@ Użytkownik łączy teksty i usuwa kopię albo czyści `conflictOf`.
    po odzyskaniu sieci, przy starcie aplikacji i po powiadomieniu przez WebSocket.
    Na Androidzie przez `WorkManager` (działa także po zamknięciu aplikacji).
 5. Edycja bloku aktualizuje też `note.editedAt` (osobna łatka notatki, scalana w outboxie).
+6. **Odrzucone tworzenie nie kasuje tekstu.** Nowa notatka odrzucona z powodu `forbidden`, `parent_not_found`
+   albo `parent_deleted` jest tworzona ponownie w Skrzynce (bloki razem z nią). Nowy blok odrzucony w notatce,
+   której nie da się przenieść, trafia do nowej notatki „Odzyskane” w Skrzynce.
 
 ### 6.4 Powiadomienia na żywo — WebSocket `GET /api/v1/sync/ws`
 

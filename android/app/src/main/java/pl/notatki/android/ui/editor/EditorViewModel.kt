@@ -1,12 +1,14 @@
 package pl.notatki.android.ui.editor
 
 import android.util.Log
+import androidx.compose.foundation.text.input.InputTransformation
+import androidx.compose.foundation.text.input.TextFieldBuffer
+import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.text.TextRange
-import androidx.compose.ui.text.input.TextFieldValue
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.CoroutineScope
@@ -25,21 +27,32 @@ import pl.notatki.android.data.Mark
 import pl.notatki.android.data.NotesRepository
 import pl.notatki.android.data.NotesRepository.Companion.obj
 
-/** Blok w edytorze: stan pola tekstowego trzymany lokalnie, żeby pisanie nigdy nie czekało na bazę. */
-data class EditorBlock(
+private val LIST_TYPES = setOf("bullet", "numbered", "checkbox")
+
+/**
+ * Blok w edytorze. Tekst żyje w [TextFieldState] — zmiany z klawiatury, skróty i podział bloku
+ * dzieją się w jednej transakcji pola, więc klawiatura nie gubi znaków nawet przy bardzo szybkim pisaniu.
+ */
+class EditorBlock(
     val id: String,
-    val type: String,
-    val level: Int?,
-    val indent: Int,
-    val checked: Boolean,
-    val value: TextFieldValue,
-    val marks: List<Mark>,
+    type: String,
+    level: Int?,
+    indent: Int,
+    checked: Boolean,
+    text: String,
+    marks: List<Mark>,
     val conflictOf: String?,
-)
+) {
+    var type by mutableStateOf(type)
+    var level by mutableStateOf(level)
+    var indent by mutableStateOf(indent)
+    var checked by mutableStateOf(checked)
+    var marks by mutableStateOf(marks)
+    val state = TextFieldState(text)
+    val text: String get() = state.text.toString()
+}
 
 data class FocusRequest(val blockId: String, val token: Long = System.nanoTime())
-
-private val LIST_TYPES = setOf("bullet", "numbered", "checkbox")
 
 /**
  * Edytor blokowy. Interfejs zmienia się od razu, a zapisy do bazy idą po kolei przez kolejkę
@@ -67,6 +80,7 @@ class EditorViewModel(
     /** Bloki ze zmianami jeszcze niezapisanymi w bazie — zmiany z bazy ich nie nadpisują. */
     private val pendingWrites = mutableMapOf<String, Int>()
     private val deleted = mutableSetOf<String>()
+    private val transformations = mutableMapOf<String, InputTransformation>()
 
     init {
         appScope.launch(Dispatchers.Main.immediate) {
@@ -77,91 +91,118 @@ class EditorViewModel(
             blocks += repo.blocks(noteId).map(::toEditor)
             if (blocks.isEmpty()) appendParagraph()
             loaded = true
-            if (isNew) requestFocus(blocks.last().id, blocks.last().value.text.length)
+            if (isNew) requestFocus(blocks.last(), blocks.last().text.length)
             repo.observeBlocks(noteId).collect(::merge)
         }
     }
 
     // ------------------------------------------------------------------ pisanie
 
-    fun onValueChange(id: String, new: TextFieldValue) {
-        val i = indexOf(id).takeIf { it >= 0 } ?: return
-        val b = blocks[i]
-        if ('\n' in new.text) return split(i, b, new)
-        if (b.type == "paragraph" && new.text != b.value.text) {
-            BlockShortcuts.detect(new.text)?.let { m ->
-                val removed = new.text.length - m.text.length
-                val marks = TextEdits.adjustMarks(b.value.text, new.text, b.marks)
-                    .map { it.copy(start = it.start - removed, end = it.end - removed) }.filter { it.start >= 0 && it.end > it.start }
-                val updated = b.copy(type = m.type, level = m.level,
-                    value = TextFieldValue(m.text, TextRange((new.selection.start - removed).coerceAtLeast(0))), marks = marks)
-                blocks[i] = updated
-                saveStructure(updated)
+    /**
+     * Reguły pisania dla bloku: Enter dzieli blok, skróty Markdown zmieniają typ, formatowanie
+     * przesuwa się razem z tekstem. Wszystko w tej samej transakcji co znak z klawiatury.
+     */
+    fun inputTransformation(block: EditorBlock): InputTransformation =
+        transformations.getOrPut(block.id) { InputTransformation { transform(block) } }
+
+    private fun TextFieldBuffer.transform(block: EditorBlock) {
+        val old = originalText.toString()
+        val new = asCharSequence().toString()
+        if (new == old) return
+        val adjusted = TextEdits.adjustMarks(old, new, block.marks)
+
+        val k = new.indexOf('\n')
+        if (k >= 0) {
+            val before = new.substring(0, k)
+            val after = new.substring(k + 1)
+            val listLike = block.type in LIST_TYPES
+            if (listLike && before.isEmpty() && after.isEmpty()) {
+                // Enter w pustym punkcie listy kończy listę
+                replace(0, length, "")
+                block.marks = emptyList()
+                post { changeType(block, "paragraph", null) }
+                return
+            }
+            replace(0, length, before)
+            block.marks = TextEdits.splitMarks(adjusted, k).first
+            val afterMarks = TextEdits.splitMarks(adjusted, k + 1).second
+            post { splitAfter(block, after, afterMarks, if (listLike) block.type else "paragraph", if (listLike) block.indent else 0) }
+            return
+        }
+
+        if (block.type == "paragraph") {
+            BlockShortcuts.detect(new)?.let { m ->
+                val removed = new.length - m.text.length
+                replace(0, removed, "")
+                block.marks = adjusted.map { it.copy(start = it.start - removed, end = it.end - removed) }
+                    .filter { it.start >= 0 && it.end > it.start }
+                post { changeType(block, m.type, m.level) }
                 return
             }
         }
-        val textChanged = new.text != b.value.text
-        blocks[i] = b.copy(value = new, marks = if (textChanged) TextEdits.adjustMarks(b.value.text, new.text, b.marks) else b.marks)
-        if (textChanged) scheduleTextSave(id)
+
+        block.marks = adjusted
+        post { scheduleTextSave(block.id) }
     }
 
-    /** Enter dzieli blok; Enter w pustym punkcie listy kończy listę. Wklejone wiele linii = wiele bloków. */
-    private fun split(i: Int, b: EditorBlock, new: TextFieldValue) {
-        val text = new.text
-        val k = text.indexOf('\n')
-        val before = text.substring(0, k)
-        val after = text.substring(k + 1)
-        val listLike = b.type in LIST_TYPES
-        if (listLike && before.isEmpty() && after.isEmpty()) {
-            val updated = b.copy(type = "paragraph", level = null, indent = 0, value = TextFieldValue(""), marks = emptyList())
-            blocks[i] = updated
-            saveStructure(updated)
-            return
+    /** Zmiany struktury wykonujemy po zakończeniu transakcji pola tekstowego. */
+    private fun post(action: () -> Unit) {
+        viewModelScope.launch(Dispatchers.Main) { action() }
+    }
+
+    private fun splitAfter(block: EditorBlock, after: String, afterMarks: List<Mark>, type: String, indent: Int) {
+        val i = blocks.indexOf(block).takeIf { it >= 0 } ?: return
+        saveText(block.id)
+        // Wklejone wiele linii = wiele bloków
+        val lines = after.split('\n')
+        var anchor = block
+        var index = i
+        lines.forEachIndexed { n, line ->
+            val created = EditorBlock(
+                id = Ids.v7(), type = type, level = null, indent = indent, checked = false, text = line,
+                marks = if (n == 0 && lines.size == 1) afterMarks else emptyList(), conflictOf = null,
+            )
+            index += 1
+            blocks.add(index, created)
+            enqueueCreate(afterId = anchor.id, block = created)
+            anchor = created
         }
-        val adjusted = TextEdits.adjustMarks(b.value.text, text, b.marks)
-        val current = b.copy(value = TextFieldValue(before, TextRange(before.length)), marks = TextEdits.splitMarks(adjusted, k).first)
-        blocks[i] = current
-        saveText(current.id)
-        val created = EditorBlock(
-            id = Ids.v7(), type = if (listLike) b.type else "paragraph", level = null,
-            indent = if (listLike) b.indent else 0, checked = false,
-            value = TextFieldValue(after, TextRange(0)), marks = TextEdits.splitMarks(adjusted, k + 1).second, conflictOf = null,
-        )
-        blocks.add(i + 1, created)
-        enqueueCreate(afterId = current.id, block = created)
-        if ('\n' in after) onValueChange(created.id, created.value) else requestFocus(created.id, 0)
+        requestFocus(anchor, if (lines.size == 1) 0 else anchor.text.length)
+    }
+
+    private fun changeType(block: EditorBlock, type: String, level: Int?) {
+        block.type = type
+        block.level = level
+        if (type == "paragraph") block.indent = 0
+        if (type != "checkbox") block.checked = false
+        saveStructure(block)
     }
 
     /** Backspace na początku: najpierw zamienia blok w zwykły akapit, potem łączy z poprzednim. */
-    fun onBackspaceAtStart(id: String) {
-        val i = indexOf(id).takeIf { it >= 0 } ?: return
-        val b = blocks[i]
-        if (b.type != "paragraph") {
-            val updated = b.copy(type = "paragraph", level = null, indent = 0)
-            blocks[i] = updated
-            saveStructure(updated)
-            return
-        }
+    fun onBackspaceAtStart(block: EditorBlock) {
+        val i = blocks.indexOf(block).takeIf { it >= 0 } ?: return
+        if (block.type != "paragraph") return changeType(block, "paragraph", null)
         if (i == 0) return
         val prev = blocks[i - 1]
-        val joinAt = prev.value.text.length
-        val merged = prev.copy(
-            value = TextFieldValue(prev.value.text + b.value.text, TextRange(joinAt)),
-            marks = prev.marks + b.marks.map { it.copy(start = it.start + joinAt, end = it.end + joinAt) },
-        )
-        blocks[i - 1] = merged
+        val joinAt = prev.text.length
+        val appended = block.text
+        prev.state.edit {
+            append(appended)
+            selection = TextRange(joinAt)
+        }
+        prev.marks = prev.marks + block.marks.map { it.copy(start = it.start + joinAt, end = it.end + joinAt) }
         blocks.removeAt(i)
-        textSaves.remove(b.id)?.cancel()
-        saveText(merged.id)
-        delete(b.id)
-        requestFocus(merged.id, joinAt)
+        textSaves.remove(block.id)?.cancel()
+        saveText(prev.id)
+        delete(block.id)
+        requestFocus(prev, joinAt)
     }
 
-    fun onFocusChanged(id: String, focused: Boolean) {
-        if (focused) focusedId = id
-        else if (focusedId == id) {
+    fun onFocusChanged(block: EditorBlock, focused: Boolean) {
+        if (focused) focusedId = block.id
+        else if (focusedId == block.id) {
             focusedId = null
-            flushText(id)
+            flushText(block.id)
         }
     }
 
@@ -171,31 +212,26 @@ class EditorViewModel(
 
     // ------------------------------------------------------------------ pasek narzędzi i menu
 
-    fun toggleChecked(id: String) {
-        val i = indexOf(id).takeIf { it >= 0 } ?: return
-        val updated = blocks[i].copy(checked = !blocks[i].checked)
-        blocks[i] = updated
-        saveStructure(updated)
+    fun toggleChecked(block: EditorBlock) {
+        block.checked = !block.checked
+        saveStructure(block)
     }
 
     /** Przełącza typ bloku z fokusem (drugie dotknięcie wraca do akapitu). */
     fun toggleType(type: String) {
-        val id = focusedId ?: blocks.lastOrNull()?.id ?: return
-        val i = indexOf(id)
-        val b = blocks[i]
-        val updated = if (b.type == type) b.copy(type = "paragraph", level = null)
-        else b.copy(type = type, level = if (type == "heading") 1 else null, checked = false)
-        blocks[i] = updated
-        saveStructure(updated)
-        requestFocus(id, b.value.selection.start)
+        val block = blocks.firstOrNull { it.id == focusedId } ?: blocks.lastOrNull() ?: return
+        if (block.type == type) changeType(block, "paragraph", null)
+        else changeType(block, type, if (type == "heading") 1 else null)
+        requestFocus(block, block.state.selection.start)
     }
 
     /** Dotknięcie pustego miejsca pod notatką: kursor na końcu (albo nowy akapit za listą/nagłówkiem). */
     fun focusEnd() {
-        val last = blocks.lastOrNull() ?: return appendParagraph().let { requestFocus(it.id, 0) }
-        if (last.type == "paragraph" && last.value.text.isEmpty()) return requestFocus(last.id, 0)
-        if (last.type != "paragraph") return requestFocus(appendParagraph().id, 0)
-        requestFocus(last.id, last.value.text.length)
+        val last = blocks.lastOrNull()
+        when {
+            last == null || last.type != "paragraph" -> requestFocus(appendParagraph(), 0)
+            else -> requestFocus(last, last.text.length)
+        }
     }
 
     fun togglePin() {
@@ -234,7 +270,7 @@ class EditorViewModel(
 
     private fun saveText(id: String) {
         val b = blocks.firstOrNull { it.id == id } ?: return
-        val text = b.value.text
+        val text = b.text
         val marks = b.marks
         enqueue(id) { repo.updateText(noteId, id, text, marks) }
     }
@@ -243,13 +279,18 @@ class EditorViewModel(
         textSaves.remove(b.id)?.cancel()
         val patch = obj(
             "type" to b.type, "level" to b.level, "indent" to b.indent, "checked" to b.checked,
-            "text" to b.value.text, "marks" to AppJson.encodeToJsonElement(b.marks),
+            "text" to b.text, "marks" to AppJson.encodeToJsonElement(b.marks),
         )
         enqueue(b.id) { repo.updateBlock(noteId, b.id, patch) }
     }
 
-    private fun enqueueCreate(afterId: String?, block: EditorBlock) = enqueue(block.id) {
-        repo.insertBlockAfter(noteId, afterId, block.type, block.value.text, block.marks, block.level, block.indent, block.id)
+    private fun enqueueCreate(afterId: String?, block: EditorBlock) {
+        val type = block.type
+        val text = block.text
+        val marks = block.marks
+        val level = block.level
+        val indent = block.indent
+        enqueue(block.id) { repo.insertBlockAfter(noteId, afterId, type, text, marks, level, indent, block.id) }
     }
 
     private fun delete(id: String) {
@@ -258,7 +299,7 @@ class EditorViewModel(
     }
 
     private fun appendParagraph(): EditorBlock {
-        val b = EditorBlock(Ids.v7(), "paragraph", null, 0, false, TextFieldValue(""), emptyList(), null)
+        val b = EditorBlock(Ids.v7(), "paragraph", null, 0, false, "", emptyList(), null)
         val after = blocks.lastOrNull()?.id
         blocks += b
         enqueueCreate(after, b)
@@ -277,10 +318,9 @@ class EditorViewModel(
         }
     }
 
-    private fun requestFocus(id: String, cursor: Int) {
-        val i = indexOf(id)
-        if (i >= 0) blocks[i] = blocks[i].copy(value = blocks[i].value.copy(selection = TextRange(cursor)))
-        focus = FocusRequest(id)
+    private fun requestFocus(block: EditorBlock, cursor: Int) {
+        block.state.edit { selection = TextRange(cursor.coerceIn(0, length)) }
+        focus = FocusRequest(block.id)
     }
 
     // ------------------------------------------------------------------ zmiany z innych urządzeń
@@ -295,15 +335,9 @@ class EditorViewModel(
         var previous = -1
         for (rec in db) {
             if (rec.id in deleted) continue
-            val i = indexOf(rec.id)
+            val i = blocks.indexOfFirst { it.id == rec.id }
             if (i >= 0) {
-                if (!isBusy(rec.id)) {
-                    val fresh = toEditor(rec)
-                    val cur = blocks[i]
-                    val sel = cur.value.selection
-                    val merged = fresh.copy(value = TextFieldValue(rec.text, TextRange(minOf(sel.start, rec.text.length), minOf(sel.end, rec.text.length))))
-                    if (merged != cur) blocks[i] = merged
-                }
+                if (!isBusy(rec.id)) apply(blocks[i], rec)
                 previous = i
             } else {
                 previous += 1
@@ -313,10 +347,21 @@ class EditorViewModel(
         if (blocks.isEmpty() && loaded) appendParagraph()
     }
 
-    private fun indexOf(id: String) = blocks.indexOfFirst { it.id == id }
+    private fun apply(b: EditorBlock, rec: BlockRecord) {
+        if (b.text != rec.text) {
+            b.state.edit {
+                val sel = selection
+                replace(0, length, rec.text)
+                selection = TextRange(minOf(sel.start, rec.text.length), minOf(sel.end, rec.text.length))
+            }
+        }
+        if (b.type != rec.type) b.type = rec.type
+        if (b.level != rec.level) b.level = rec.level
+        if (b.indent != rec.indent) b.indent = rec.indent
+        if (b.checked != rec.checked) b.checked = rec.checked
+        if (b.marks != rec.marks) b.marks = rec.marks
+    }
 
-    private fun toEditor(r: BlockRecord) = EditorBlock(
-        id = r.id, type = r.type, level = r.level, indent = r.indent, checked = r.checked,
-        value = TextFieldValue(r.text), marks = r.marks, conflictOf = r.conflictOf,
-    )
+    private fun toEditor(r: BlockRecord) =
+        EditorBlock(r.id, r.type, r.level, r.indent, r.checked, r.text, r.marks, r.conflictOf)
 }

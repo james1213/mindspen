@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.input.OutputTransformation
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.FormatListBulleted
@@ -51,21 +52,16 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.OffsetMapping
-import androidx.compose.ui.text.input.TransformedText
-import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import pl.notatki.android.AppContainer
-import pl.notatki.android.data.Mark
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -146,7 +142,7 @@ private fun BlockRow(vm: EditorViewModel, block: EditorBlock, number: Int) {
             // inaczej klawiatura gubi znaki wpisane w trakcie zmiany.
             Box {
                 when (block.type) {
-                    "checkbox" -> Checkbox(checked = block.checked, onCheckedChange = { vm.toggleChecked(block.id) },
+                    "checkbox" -> Checkbox(checked = block.checked, onCheckedChange = { vm.toggleChecked(block) },
                         modifier = Modifier.size(36.dp))
                     "bullet" -> Prefix("•", style)
                     "numbered" -> Prefix("$number.", style)
@@ -155,17 +151,17 @@ private fun BlockRow(vm: EditorViewModel, block: EditorBlock, number: Int) {
                 }
             }
             BasicTextField(
-                value = block.value,
-                onValueChange = { vm.onValueChange(block.id, it) },
+                state = block.state,
+                inputTransformation = vm.inputTransformation(block),
+                outputTransformation = remember(block) { marksOutput(block) },
                 textStyle = style,
                 cursorBrush = SolidColor(colors.primary),
-                visualTransformation = MarksTransformation(block.marks),
                 modifier = Modifier.weight(1f).padding(vertical = if (block.type == "checkbox") 8.dp else 6.dp)
                     .focusRequester(requester)
-                    .onFocusChanged { vm.onFocusChanged(block.id, it.isFocused) }
+                    .onFocusChanged { vm.onFocusChanged(block, it.isFocused) }
                     .onPreviewKeyEvent { e ->
-                        if (e.type == KeyEventType.KeyDown && e.key == Key.Backspace && block.value.selection == TextRange(0)) {
-                            vm.onBackspaceAtStart(block.id)
+                        if (e.type == KeyEventType.KeyDown && e.key == Key.Backspace && block.state.selection == TextRange(0)) {
+                            vm.onBackspaceAtStart(block)
                             true
                         } else {
                             false
@@ -212,24 +208,21 @@ private fun Toolbar(vm: EditorViewModel) {
 }
 
 /** Wyświetla formatowanie (marks) bez zmiany tekstu — indeksy znaków się nie przesuwają. */
-private data class MarksTransformation(val marks: List<Mark>) : VisualTransformation {
-    override fun filter(text: AnnotatedString): TransformedText {
-        val len = text.length
-        val spans = marks.mapNotNull { m ->
-            val start = m.start.coerceIn(0, len)
-            val end = m.end.coerceIn(0, len)
-            if (end <= start) return@mapNotNull null
-            val style = when (m.type) {
-                "bold" -> SpanStyle(fontWeight = FontWeight.Bold)
-                "italic" -> SpanStyle(fontStyle = FontStyle.Italic)
-                "underline", "link" -> SpanStyle(textDecoration = TextDecoration.Underline)
-                "strike" -> SpanStyle(textDecoration = TextDecoration.LineThrough)
-                "code" -> SpanStyle(fontFamily = FontFamily.Monospace)
-                "highlight" -> SpanStyle(background = androidx.compose.ui.graphics.Color(0x55FFE082))
-                else -> return@mapNotNull null
-            }
-            AnnotatedString.Range(style, start, end)
+private fun marksOutput(block: EditorBlock) = OutputTransformation {
+    val len = length
+    for (m in block.marks) {
+        val start = m.start.coerceIn(0, len)
+        val end = m.end.coerceIn(0, len)
+        if (end <= start) continue
+        val style = when (m.type) {
+            "bold" -> SpanStyle(fontWeight = FontWeight.Bold)
+            "italic" -> SpanStyle(fontStyle = FontStyle.Italic)
+            "underline", "link" -> SpanStyle(textDecoration = TextDecoration.Underline)
+            "strike" -> SpanStyle(textDecoration = TextDecoration.LineThrough)
+            "code" -> SpanStyle(fontFamily = FontFamily.Monospace)
+            "highlight" -> SpanStyle(background = androidx.compose.ui.graphics.Color(0x55FFE082))
+            else -> continue
         }
-        return TransformedText(AnnotatedString(text.text, spanStyles = spans), OffsetMapping.Identity)
+        addStyle(style, start, end)
     }
 }

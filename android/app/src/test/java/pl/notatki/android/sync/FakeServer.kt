@@ -17,6 +17,10 @@ class FakeServer(private val userId: String) : SyncApi {
     val revoked = mutableListOf<JsonObject>()
     var seq = 0L
     val pushed = mutableListOf<JsonObject>()
+    /** Notatniki, w których użytkownik nie może tworzyć notatek. */
+    val readOnlyNotebooks = mutableSetOf<String>()
+    /** Notatki, w których nie wolno dodawać bloków (np. odebrano uprawnienia). */
+    val readOnlyNotes = mutableSetOf<String>()
     /** Wywoływane w trakcie push — symuluje pisanie użytkownika w czasie wysyłki. */
     var duringPush: (suspend () -> Unit)? = null
 
@@ -30,6 +34,18 @@ class FakeServer(private val userId: String) : SyncApi {
             val patch = c["patch"]!!.jsonObject
             val key = "$entity:$id"
             val current = records[key]
+            if (current == null) {
+                val reason = when {
+                    entity == "note" && patch["notebookId"]?.jsonPrimitive?.content in readOnlyNotebooks -> "forbidden"
+                    entity == "block" && "note:${patch["noteId"]?.jsonPrimitive?.content}" !in records -> "parent_not_found"
+                    entity == "block" && patch["noteId"]?.jsonPrimitive?.content in readOnlyNotes -> "forbidden"
+                    else -> null
+                }
+                if (reason != null) {
+                    return@map JsonObject(mapOf("opId" to c["opId"]!!, "status" to JsonPrimitive("rejected"),
+                        "reason" to JsonPrimitive(reason)))
+                }
+            }
             val version = (current?.get("version")?.jsonPrimitive?.long ?: 0) + 1
             val base = current ?: JsonObject(
                 mapOf("id" to JsonPrimitive(id), "entity" to JsonPrimitive(entity), "createdBy" to JsonPrimitive(userId),
