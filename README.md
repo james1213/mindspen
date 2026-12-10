@@ -15,7 +15,7 @@ Najważniejsze założenia:
 |---|---|---|---|
 | [`api/`](api/README.md) | **Kontrakt**: model danych, protokół synchronizacji, `openapi.yaml`, wspólne przypadki testowe | OpenAPI 3.0, JSON | ✅ wersja 0.1 |
 | `server/` | API, logowanie, synchronizacja, pliki | Java 21, Spring Boot 3, PostgreSQL | ⏳ |
-| `android/` | Aplikacja na Androida z szybkim zapisem (widżet, kafelek, „Udostępnij”) | Java 17, natywne widoki | ⏳ |
+| `android/` | Aplikacja na Androida z szybkim zapisem (widżet, kafelek, „Udostępnij”) | Kotlin, Jetpack Compose, Room, WorkManager | ⏳ |
 | `web/` | Aplikacja webowa (PWA), wspólna z wersją na Windows | TypeScript, React, Vite | ⏳ |
 | `desktop/` | Aplikacja na Windows opakowująca `web/` | Tauri 2 | ⏳ |
 | `deploy/` | Wdrożenie na VPS | Docker Compose, Caddy, MinIO, restic | ⏳ |

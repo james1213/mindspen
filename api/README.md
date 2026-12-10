@@ -1,23 +1,26 @@
 # Kontrakt API — wersja 0.1
 
-Ten katalog jest **jedynym źródłem prawdy** dla serwera (Java), aplikacji na Androida (Java)
+Ten katalog jest **jedynym źródłem prawdy** dla serwera (Java), aplikacji na Androida (Kotlin)
 i aplikacji webowej/Windows (TypeScript). Jeśli implementacja i ten dokument się różnią —
 błąd jest w implementacji albo trzeba najpierw zmienić kontrakt.
 
 | Plik | Co zawiera |
 |---|---|
 | [`openapi.yaml`](openapi.yaml) | Wszystkie endpointy HTTP i struktury danych |
-| [`fixtures/`](fixtures/) | Wspólne przypadki testowe w JSON — uruchamiane przez testy w Javie i w TypeScripcie |
+| [`fixtures/`](fixtures/) | Wspólne przypadki testowe w JSON — uruchamiane przez testy w Javie, Kotlinie i TypeScripcie |
 | [`tools/`](tools/) | Implementacja referencyjna (Node.js, bez zależności), która generuje i sprawdza `fixtures/` |
 
 Generowanie kodu z `openapi.yaml`:
 
 - **Serwer:** `openapi-generator` (generator `spring`, `interfaceOnly=true`, `openApiNullable=true`) — kontrolery implementują wygenerowane interfejsy.
-- **Android:** `openapi-generator` (generator `java`, biblioteka `retrofit2`, `openApiNullable=true`).
+- **Android:** `openapi-generator` (generator `kotlin`, biblioteka `jvm-retrofit2`,
+  `serializationLibrary=kotlinx_serialization`) — modele rekordów i odpowiedzi.
 - **Web/Windows:** `openapi-typescript` + `openapi-fetch`.
 
 > **Ważne przy łatkach (patch):** pole *nieobecne* oznacza „bez zmian”, a pole z wartością `null`
-> oznacza „ustaw null”. W Javie wymaga to `JsonNullable` (opcja `openApiNullable=true`).
+> oznacza „ustaw null”. W Javie (serwer) wymaga to `JsonNullable` (opcja `openApiNullable=true`).
+> W Kotlinie wygenerowane klasy tego nie rozróżniają, więc łatki budujemy jako `JsonObject`
+> (`buildJsonObject { … }` z kotlinx.serialization) — w outboxie i tak są przechowywane jako JSON.
 
 ---
 
@@ -115,8 +118,8 @@ Notatka to uporządkowana lista bloków.
 ```
 
 - Typy: `bold`, `italic`, `underline`, `strike`, `code`, `highlight`, `link` (`href` wymagany tylko dla `link`).
-- `start`/`end` to indeksy w **jednostkach UTF-16**, zakres `[start, end)`. Java `String` i JavaScript
-  liczą dokładnie tak samo, więc indeksy są przenośne bez konwersji.
+- `start`/`end` to indeksy w **jednostkach UTF-16**, zakres `[start, end)`. `String` w Javie i Kotlinie
+  oraz JavaScript liczą dokładnie tak samo, więc indeksy są przenośne bez konwersji.
 - **Normalizacja** (klient robi ją przed zapisem): brak pustych zakresów; zakresy tego samego typu
   (i tego samego `href`) nie nachodzą na siebie ani nie stykają — są scalane; lista posortowana po
   `(start, end, type)`.
@@ -131,7 +134,7 @@ Notatka to uporządkowana lista bloków.
   wektory testowe: [`fixtures/fractional-index.json`](fixtures/fractional-index.json).
 - Dwa urządzenia mogą offline wygenerować ten sam klucz — remis rozstrzyga `id`.
 - **PostgreSQL:** kolumna `position` musi mieć `COLLATE "C"`, inaczej sortowanie będzie błędne.
-  SQLite (domyślne `BINARY`), Java `String.compareTo` i JavaScript `<` są zgodne.
+  SQLite (domyślne `BINARY`), `String.compareTo` w Javie/Kotlinie i JavaScript `<` są zgodne.
 
 ### Wersja treści (`contentVersion`)
 
