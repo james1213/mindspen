@@ -598,7 +598,7 @@ components:
           schema:
             $ref: '#/components/schemas/Problem'
     Unauthorized:
-      description: Brak lub nieważne uwierzytelnienie (`invalid_credentials`, `token_expired`, `session_revoked`)
+      description: Brak lub nieważne uwierzytelnienie (`unauthorized`, `invalid_credentials`, `token_expired`, `session_revoked`)
       content:
         application/problem+json:
           schema:
@@ -697,6 +697,7 @@ components:
           type: string
           enum:
             - validation_failed
+            - unauthorized
             - invalid_credentials
             - token_expired
             - session_revoked
@@ -1203,15 +1204,33 @@ components:
           noteTag: '#/components/schemas/NoteTagRecord'
           attachment: '#/components/schemas/AttachmentRecord'
 
+    RevokedRecord:
+      description: Rekord, do którego użytkownik stracił dostęp (np. notatkę przeniesiono do notatnika, którego nie jest członkiem). Klient usuwa go lokalnie.
+      type: object
+      required: [entity, id, seq]
+      properties:
+        entity:
+          $ref: '#/components/schemas/EntityType'
+        id:
+          $ref: '#/components/schemas/Uuid'
+        seq:
+          type: integer
+          format: int64
+
     ChangesResponse:
       type: object
-      required: [records, cursor, hasMore]
+      required: [records, revoked, cursor, hasMore]
       properties:
         records:
           description: Posortowane rosnąco po `seq`
           type: array
           items:
             $ref: '#/components/schemas/SyncRecord'
+        revoked:
+          description: Rekordy do usunięcia lokalnie z powodu utraty dostępu, posortowane po `seq`
+          type: array
+          items:
+            $ref: '#/components/schemas/RevokedRecord'
         cursor:
           description: Kursor do następnego wywołania
           type: integer

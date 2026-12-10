@@ -305,6 +305,29 @@ const SCENARIOS = [
     when: [push(BARTEK, change(1, 'note', SHOPPING, 1, { notebookId: INBOX_ANNA }))],
   },
   {
+    name: '23-move-note-revokes-access',
+    description: 'Anna przenosi wspólną notatkę do swojej Skrzynki. Bloki dostają nowy seq, a Bartek i Celina — informację o utracie dostępu do notatki i jej bloków.',
+    when: [push(ANNA, change(1, 'note', SHOPPING, 1, { notebookId: INBOX_ANNA }))],
+  },
+  {
+    name: '24-delete-notebook-cascades-members',
+    description: 'Bartek tworzy notatnik i od razu go usuwa (jest pusty) — jego członkostwo też jest usuwane.',
+    when: [
+      push(BARTEK, change(1, 'notebook', uid('8001', 10), 0, { name: 'Na chwilę' })),
+      push(BARTEK, change(2, 'notebook', uid('8001', 10), 1, { deleted: true })),
+    ],
+  },
+  {
+    name: '25-delete-non-empty-notebook',
+    description: 'Notatnika z notatkami nie da się usunąć.',
+    when: [push(ANNA, change(1, 'notebook', FAMILY, 1, { deleted: true }))],
+  },
+  {
+    name: '26-unknown-patch-field',
+    description: 'Łatka z polem spoza schematu (tu: kind, ustawiane tylko przez serwer) jest odrzucana.',
+    when: [push(ANNA, change(1, 'notebook', FAMILY, 1, { kind: 'inbox' }))],
+  },
+  {
     name: '22-delete-inbox-forbidden',
     description: 'Skrzynki nie da się usunąć.',
     when: [push(ANNA, change(1, 'notebook', INBOX_ANNA, 1, { deleted: true }))],
@@ -323,7 +346,7 @@ function buildScenario({ name, description, when }) {
     description,
     given,
     when,
-    then: { responses, seq: server.seq, records: server.allRecords() },
+    then: { responses, seq: server.seq, records: server.allRecords(), revocations: server.revocations },
   };
 }
 

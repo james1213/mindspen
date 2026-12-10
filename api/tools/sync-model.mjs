@@ -16,8 +16,17 @@ export const ENTITY_FIELDS = {
 };
 const META_FIELDS = ['version', 'seq', 'createdAt', 'createdBy', 'updatedAt', 'updatedBy', 'deleted'];
 
-// Pola, których klient nie może ustawić w łatce.
-const SERVER_FIELDS = new Set(['kind', 'ownerId', 'contentVersion']);
+// Pola dozwolone w łatkach (schematy *Patch w openapi.yaml).
+const PATCH_FIELDS = {
+  notebook: ['name', 'icon', 'createdAt', 'deleted'],
+  note: ['notebookId', 'pinned', 'trashedAt', 'editedAt', 'createdAt', 'deleted'],
+  block: ['noteId', 'position', 'type', 'text', 'marks', 'level', 'indent', 'checked', 'language',
+    'attachmentId', 'conflictOf', 'createdAt', 'deleted'],
+  tag: ['name', 'createdAt', 'deleted'],
+  noteTag: ['noteId', 'tagId', 'createdAt', 'deleted'],
+  attachment: ['noteId', 'sha256', 'mimeType', 'fileName', 'size', 'width', 'height', 'thumbnailSha256',
+    'createdAt', 'deleted'],
+};
 
 // Pola niezmienne po utworzeniu (oprócz createdAt, niezmiennego wszędzie).
 const IMMUTABLE = {
@@ -77,6 +86,7 @@ export class SyncServer {
     this.records = new Map();
     for (const r of records) this.records.set(key(r.entity, r.id), clone(r));
     this.processed = new Map();
+    this.revocations = []; // { seq, userId, entity, id } — rekordy, do których użytkownik stracił dostęp
   }
 
   get(entity, id) {
@@ -151,7 +161,33 @@ export class SyncServer {
     return rec;
   }
 
-  /** Trwałe usunięcie z kaskadą: notatka -> bloki, załączniki, noteTag; tag -> noteTag. */
+  members(notebookId) {
+    const out = new Set();
+    for (const r of this.records.values()) {
+      if (r.entity === 'notebookMember' && !r.deleted && r.notebookId === notebookId) out.add(r.userId);
+    }
+    return out;
+  }
+
+  /**
+   * Po przeniesieniu notatki: bloki i załączniki dostają nowy seq (bez zmiany wersji), żeby członkowie
+   * nowego notatnika je pobrali; członkowie starego notatnika bez dostępu do nowego dostają revocations.
+   */
+  afterNoteMove(note, oldNotebookId) {
+    const children = [...this.records.values()]
+      .filter((r) => ['block', 'attachment'].includes(r.entity) && !r.deleted && r.noteId === note.id)
+      .sort((a, b) => (a.entity + a.id < b.entity + b.id ? -1 : 1));
+    for (const c of children) c.seq = this.nextSeq();
+    const keep = this.members(note.notebookId);
+    const lost = [...this.members(oldNotebookId)].filter((u) => !keep.has(u)).sort();
+    for (const userId of lost) {
+      for (const r of [note, ...children]) {
+        this.revocations.push({ seq: this.nextSeq(), userId, entity: r.entity, id: r.id });
+      }
+    }
+  }
+
+  /** Trwałe usunięcie z kaskadą: notatka -> bloki, załączniki, noteTag; tag -> noteTag; notatnik -> członkostwa. */
   markDeleted(entity, rec, userId) {
     rec.deleted = true;
     this.touch(rec, userId);
@@ -160,6 +196,7 @@ export class SyncServer {
       if (r.deleted) continue;
       if (entity === 'note' && ['block', 'attachment', 'noteTag'].includes(r.entity) && r.noteId === rec.id) children.push(r);
       if (entity === 'tag' && r.entity === 'noteTag' && r.tagId === rec.id) children.push(r);
+      if (entity === 'notebook' && r.entity === 'notebookMember' && r.notebookId === rec.id) children.push(r);
     }
     children.sort((a, b) => (a.entity + a.id < b.entity + b.id ? -1 : 1));
     for (const c of children) {
@@ -195,8 +232,8 @@ export class SyncServer {
     const reject = (reason, r = null) =>
       this.result(opId, 'rejected', reason, r && this.canRead(userId, entity, r) ? r : null);
 
-    if (entity === 'notebookMember' || !ENTITY_FIELDS[entity]) return reject('validation_failed');
-    if (Object.keys(patch).some((f) => SERVER_FIELDS.has(f))) return reject('validation_failed', rec);
+    if (!PATCH_FIELDS[entity]) return reject('validation_failed');
+    if (Object.keys(patch).some((f) => !PATCH_FIELDS[entity].includes(f))) return reject('validation_failed', rec);
 
     // Reguły 2–3: rekord nie istnieje
     if (!rec) {
@@ -248,7 +285,9 @@ export class SyncServer {
     }
 
     // Reguła 13: ostatni zapis wygrywa
+    const oldNotebook = rec.notebookId;
     this.applyFields(rec, patch, userId, contentDiffers);
+    if (entity === 'note' && rec.notebookId !== oldNotebook) this.afterNoteMove(rec, oldNotebook);
     return ok(rec);
   }
 
