@@ -1,8 +1,8 @@
-# Notatki — wdrożenie na VPS z istniejącym nginx (HTTPS przez certbota).
+# Mind's Pen — wdrożenie na VPS z istniejącym nginx (HTTPS przez certbota).
 # Uruchomienie (w katalogu deploy/):  docker compose up -d --build
-# Konfiguracja w pliku .env (wzór: .env.example), nginx: nginx/notatki.conf.
+# Konfiguracja w pliku .env (wzór: .env.example), nginx: nginx/mindspen.conf.
 
-name: notatki
+name: mindspen
 
 x-logging: &logging
   driver: json-file
@@ -15,8 +15,8 @@ services:
     image: postgres:18-alpine
     restart: unless-stopped
     environment:
-      POSTGRES_DB: ${POSTGRES_DB:-notatki}
-      POSTGRES_USER: ${POSTGRES_USER:-notatki}
+      POSTGRES_DB: ${POSTGRES_DB:-mindspen}
+      POSTGRES_USER: ${POSTGRES_USER:-mindspen}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Ustaw POSTGRES_PASSWORD w pliku .env}
     volumes:
       # PostgreSQL 18: dane w podkatalogu wersji, montujemy katalog nadrzędny
@@ -30,14 +30,14 @@ services:
 
   server:
     build: ../server
-    image: notatki-server:latest
+    image: mindspen-server:latest
     restart: unless-stopped
     depends_on:
       db:
         condition: service_healthy
     environment:
-      DATABASE_URL: jdbc:postgresql://db:5432/${POSTGRES_DB:-notatki}
-      DATABASE_USER: ${POSTGRES_USER:-notatki}
+      DATABASE_URL: jdbc:postgresql://db:5432/${POSTGRES_DB:-mindspen}
+      DATABASE_USER: ${POSTGRES_USER:-mindspen}
       DATABASE_PASSWORD: ${POSTGRES_PASSWORD}
       JWT_SECRET: ${JWT_SECRET:?Ustaw JWT_SECRET w pliku .env}
       PUBLIC_URL: https://${DOMAIN:?Ustaw DOMAIN w pliku .env}

@@ -4,7 +4,7 @@ plugins {
     id("io.spring.dependency-management") version "1.1.7"
 }
 
-group = "pl.notatki"
+group = "app.mindspen"
 version = "0.3.0"
 
 java {
@@ -67,6 +67,6 @@ tasks.test {
 
 // `./gradlew bootTestRun` — serwer deweloperski z wbudowanym PostgreSQL (bez Dockera)
 tasks.named<org.springframework.boot.gradle.tasks.run.BootRun>("bootTestRun") {
-    mainClass = "pl.notatki.server.DevServer"
+    mainClass = "app.mindspen.server.DevServer"
     workingDir = projectDir
 }

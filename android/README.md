@@ -35,7 +35,7 @@ AGP 9.5, `minSdk` 26 (Android 8), `compileSdk` 37.1, Compose BOM 2026.12. Implem
 
 Na emulatorze komputer jest widoczny jako `10.0.2.2`, więc adres serwera to `http://10.0.2.2:8080`
 (albo inny port, jeśli serwer działa np. na 18080 — adres można zmienić na ekranie logowania).
-Wersja debug ma identyfikator `pl.notatki.android.debug` i pozwala na HTTP; wersja release — tylko HTTPS.
+Wersja debug ma identyfikator `app.mindspen.android.debug` i pozwala na HTTP; wersja release — tylko HTTPS.
 
 ## Testy
 
@@ -57,7 +57,7 @@ z „innego urządzenia” pojawiająca się sama, wyszukiwanie, szybki zapis (s
 ## Budowa kodu
 
 ```
-pl.notatki.android
+app.mindspen.android
 ├── core/      indeksy kolejności, identyfikatory, ujednolicanie tekstu do wyszukiwania, skróty, edycje tekstu
 ├── data/      rekordy (te same klasy = tabele Room = JSON z API), baza, LocalStore (zmiany + outbox), NotesRepository
 ├── sync/      SyncEngine (push/pull, nakładanie niewysłanych zmian), SyncScheduler + SyncWorker, SyncSocket

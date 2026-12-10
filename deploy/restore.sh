@@ -11,14 +11,14 @@ load_env
 : "${RESTIC_PASSWORD:?Ustaw RESTIC_PASSWORD w .env}"
 snapshot="${1:-latest}"
 
-restic snapshots --tag notatki
+restic snapshots --tag mindspen
 read -r -p "Przywrócić kopię '$snapshot'? Obecna baza i pliki zostaną ZASTĄPIONE. Wpisz TAK: " answer
 [ "$answer" = "TAK" ] || { echo "Przerwano."; exit 1; }
 
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
-restic restore "$snapshot" --tag notatki --host notatki --target "$tmp"
-dump="$(find "$tmp" -name notatki.dump -type f | head -n 1)"
+restic restore "$snapshot" --tag mindspen --host mindspen --target "$tmp"
+dump="$(find "$tmp" -name mindspen.dump -type f | head -n 1)"
 blobs="$(find "$tmp" -type d -path '*/data/blobs' | head -n 1)"
 [ -n "$dump" ] || { echo "W kopii nie ma zrzutu bazy"; exit 1; }
 

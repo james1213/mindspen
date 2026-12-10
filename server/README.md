@@ -12,7 +12,7 @@ Java 21, Spring Boot 4.2, PostgreSQL 18. Implementuje kontrakt z [`../api`](../a
   Pliki (załączniki) trafiają do `server/.dev-blobs`.
   Inny port: `$env:PORT = "18080"; ./gradlew bootTestRun`.
 - Przy pierwszym starcie tworzy konto administratora do lokalnych testów — dane są w
-  [`src/test/java/pl/notatki/server/DevServer.java`](src/test/java/pl/notatki/server/DevServer.java)
+  [`src/test/java/app/mindspen/server/DevServer.java`](src/test/java/app/mindspen/server/DevServer.java)
   (można je zmienić zmiennymi `ADMIN_EMAIL` / `ADMIN_PASSWORD`).
 - Zatrzymanie: `Ctrl+C`. Jeśli proces zostanie zabity inaczej i przy kolejnym starcie port 54329 jest zajęty,
   zatrzymaj pozostały PostgreSQL: `pg_ctl -D server/.dev-db stop`.
@@ -42,7 +42,7 @@ PostgreSQL w testach uruchamia się sam (biblioteka zonky embedded-postgres) —
 
 | Zmienna | Domyślnie | Opis |
 |---|---|---|
-| `DATABASE_URL` | `jdbc:postgresql://localhost:5432/notatki` | adres bazy |
+| `DATABASE_URL` | `jdbc:postgresql://localhost:5432/mindspen` | adres bazy |
 | `DATABASE_USER`, `DATABASE_PASSWORD` | `notatki` | dane dostępowe do bazy |
 | `JWT_SECRET` | — | **wymagany na produkcji**: min. 32 losowe bajty w Base64 (`openssl rand -base64 32`) |
 | `PUBLIC_URL` | `http://localhost:5173` | adres aplikacji webowej (linki w zaproszeniach) |
@@ -56,7 +56,7 @@ PostgreSQL w testach uruchamia się sam (biblioteka zonky embedded-postgres) —
 ## Budowa kodu
 
 ```
-pl.notatki.server
+app.mindspen.server
 ├── sync/       silnik synchronizacji (SyncEngine — port api/tools/sync-model.mjs), magazyn w PostgreSQL,
 │               indeksy ułamkowe, wyliczane UUID, walidacja łatek, endpointy /sync
 │   └── ws/     powiadomienia WebSocket /sync/ws
@@ -86,7 +86,7 @@ Najważniejsze decyzje:
   dopisać implementację S3 w `blob/`.
 - **WebSocket tylko powiadamia**: po każdym zatwierdzonym zapisie (z opóźnieniem ~200 ms) serwer sprawdza dla
   każdego połączenia, czy są nowe widoczne zmiany, i wysyła `{"type":"changed","cursor":N}`.
-- **Sprzątanie** codziennie o 3:30 (`notatki.maintenance-cron`): tombstones i wpisy utraty dostępu > 90 dni
+- **Sprzątanie** codziennie o 3:30 (`mindspen.maintenance-cron`): tombstones i wpisy utraty dostępu > 90 dni
   (kursor sprzed nich → `410`), wyniki push > 30 dni, pliki bez załącznika > 7 dni.
 
 ## Obraz Dockera

@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">Notatki</string>
+    <string name="app_name">Mind\'s Pen</string>
     <string name="quick_capture">Szybka notatka</string>
     <string name="shortcut_new_note">Nowa notatka</string>
 </resources>

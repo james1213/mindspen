@@ -1,1 +1,1 @@
-rootProject.name = "notatki-server"
+rootProject.name = "mindspen-server"

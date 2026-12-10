@@ -1,12 +1,12 @@
 # Wdrożenie na VPS (z istniejącym nginx i certbotem)
 
-W Dockerze działają **serwer Notatek** (Java) i **PostgreSQL 18**. HTTPS i ruch z internetu obsługuje
+W Dockerze działają **serwer Mind's Pen** (Java) i **PostgreSQL 18**. HTTPS i ruch z internetu obsługuje
 **Twój nginx** z certyfikatem od **certbota**. Pliki (załączniki) leżą na dysku VPS, kopie zapasowe idą
 szyfrowane przez **restic** poza VPS.
 
 ```
 Internet ──443──► nginx (certbot) ──► /api/*  → 127.0.0.1:8081 (serwer w Dockerze) ──► db (sieć Dockera)
-                                  └► reszta  → /var/www/notatki (strona, później aplikacja webowa)
+                                  └► reszta  → /var/www/mindspen (strona, później aplikacja webowa)
 ```
 
 Serwer nasłuchuje tylko na `127.0.0.1`, a baza wyłącznie w sieci Dockera — z internetu nie da się do nich
@@ -17,7 +17,7 @@ dostać z pominięciem nginx. Inne strony na Twoim nginx nie są ruszane.
 ## 1. Co jest potrzebne
 
 - VPS z nginx i certbotem (masz) oraz ok. **1,5 GB wolnej pamięci RAM** (serwer do 1 GB + baza).
-- **Domena albo subdomena** dla Notatek, np. `notatki.twojadomena.pl` — rekord **A** (i **AAAA** przy IPv6)
+- **Domena albo subdomena** dla Mind's Pen, np. `mindspen.twojadomena.pl` — rekord **A** (i **AAAA** przy IPv6)
   wskazujący na VPS. Ustaw go na początku: certbot potrzebuje działającego DNS.
 - **Miejsce na kopie zapasowe poza VPS**, np. Hetzner Storage Box (SFTP) albo Backblaze B2.
 
@@ -68,7 +68,7 @@ Porty 80 i 443 masz już otwarte dla nginx — nic więcej nie trzeba otwierać.
 **Opcja A (zalecana): prywatne repozytorium na GitHubie.** Na komputerze:
 
 ```powershell
-git remote add origin git@github.com:TWOJ_LOGIN/notatki.git
+git remote add origin git@github.com:TWOJ_LOGIN/mindspen.git
 ```
 ```powershell
 git push -u origin main
@@ -77,28 +77,28 @@ git push -u origin main
 Na VPS dodaj klucz tylko do odczytu („Deploy key” w ustawieniach repozytorium):
 
 ```bash
-ssh-keygen -t ed25519 -f ~/.ssh/github_notatki -N ""
-cat ~/.ssh/github_notatki.pub    # wklej jako Deploy key (bez prawa zapisu)
-printf 'Host github.com\n  IdentityFile ~/.ssh/github_notatki\n' >> ~/.ssh/config
-git clone git@github.com:TWOJ_LOGIN/notatki.git ~/notatki
+ssh-keygen -t ed25519 -f ~/.ssh/github_mindspen -N ""
+cat ~/.ssh/github_mindspen.pub    # wklej jako Deploy key (bez prawa zapisu)
+printf 'Host github.com\n  IdentityFile ~/.ssh/github_mindspen\n' >> ~/.ssh/config
+git clone git@github.com:TWOJ_LOGIN/mindspen.git ~/mindspen
 ```
 
 **Opcja B: bez GitHuba.** Na komputerze utwórz paczkę i wyślij ją na VPS:
 
 ```powershell
-git bundle create notatki.bundle --all
+git bundle create mindspen.bundle --all
 ```
 ```powershell
-scp notatki.bundle UZYTKOWNIK@ADRES_VPS:~
+scp mindspen.bundle UZYTKOWNIK@ADRES_VPS:~
 ```
 
-Na VPS: `git clone ~/notatki.bundle ~/notatki`. Przy aktualizacjach wysyłasz nową paczkę i robisz
-`git -C ~/notatki pull ~/notatki.bundle main`.
+Na VPS: `git clone ~/mindspen.bundle ~/mindspen`. Przy aktualizacjach wysyłasz nową paczkę i robisz
+`git -C ~/mindspen pull ~/mindspen.bundle main`.
 
 ## 4. Konfiguracja
 
 ```bash
-cd ~/notatki/deploy
+cd ~/mindspen/deploy
 cp .env.example .env && chmod 600 .env
 openssl rand -hex 24        # → POSTGRES_PASSWORD
 openssl rand -base64 32     # → JWT_SECRET
@@ -113,7 +113,7 @@ Sprawdzenie, czy port jest wolny: `sudo ss -ltnp | grep 8081` (pusto = wolny).
 
 ```bash
 docker compose up -d --build      # pierwsze budowanie trwa kilka minut
-docker compose logs -f server     # czekaj na „Started NotatkiApplication” i „Utworzono konto administratora”
+docker compose logs -f server     # czekaj na „Started MindsPenApplication” i „Utworzono konto administratora”
 curl http://127.0.0.1:8081/api/v1/health   # → {"status":"ok",…}  (port z SERVER_PORT)
 ```
 
@@ -124,18 +124,18 @@ Po pierwszym starcie **usuń `ADMIN_PASSWORD` z `.env`** — konto już istnieje
 Strona informacyjna (później aplikacja webowa) — katalog należy do Ciebie, więc `update.sh` odświeży go bez `sudo`:
 
 ```bash
-sudo mkdir -p /var/www/notatki && sudo chown $USER /var/www/notatki
-rsync -a --delete ~/notatki/deploy/site/ /var/www/notatki/
+sudo mkdir -p /var/www/mindspen && sudo chown $USER /var/www/mindspen
+rsync -a --delete ~/mindspen/deploy/site/ /var/www/mindspen/
 ```
 
-Konfiguracja nginx z [nginx/notatki.conf](nginx/notatki.conf) — podstaw swoją domenę (i port, jeśli zmieniony):
+Konfiguracja nginx z [nginx/mindspen.conf](nginx/mindspen.conf) — podstaw swoją domenę (i port, jeśli zmieniony):
 
 ```bash
-cd ~/notatki/deploy
-DOMAIN=notatki.twojadomena.pl; PORT=8081
-sed "s/notatki.example.com/$DOMAIN/g; s/127.0.0.1:8081/127.0.0.1:$PORT/" nginx/notatki.conf \
-  | sudo tee /etc/nginx/sites-available/notatki > /dev/null
-sudo ln -s /etc/nginx/sites-available/notatki /etc/nginx/sites-enabled/notatki
+cd ~/mindspen/deploy
+DOMAIN=mindspen.twojadomena.pl; PORT=8081
+sed "s/mindspen.example.com/$DOMAIN/g; s/127.0.0.1:8081/127.0.0.1:$PORT/" nginx/mindspen.conf \
+  | sudo tee /etc/nginx/sites-available/mindspen > /dev/null
+sudo ln -s /etc/nginx/sites-available/mindspen /etc/nginx/sites-enabled/mindspen
 sudo nginx -t && sudo systemctl reload nginx     # nginx -t sprawdza konfigurację, zanim cokolwiek się zmieni
 sudo certbot --nginx -d $DOMAIN                  # certyfikat + przekierowanie HTTP → HTTPS
 curl https://$DOMAIN/api/v1/health               # → {"status":"ok",…}
@@ -143,7 +143,7 @@ curl https://$DOMAIN/api/v1/health               # → {"status":"ok",…}
 
 > Jeśli `certbot --nginx` zgłasza brak wtyczki nginx, doinstaluj ją: `sudo apt-get install -y python3-certbot-nginx`.
 > Jeśli Twój nginx trzyma strony w `/etc/nginx/conf.d/` zamiast `sites-available`, zapisz plik jako
-> `/etc/nginx/conf.d/notatki.conf` i pomiń `ln -s`. Certbot sam odnawia certyfikat (timer systemowy
+> `/etc/nginx/conf.d/mindspen.conf` i pomiń `ln -s`. Certbot sam odnawia certyfikat (timer systemowy
 > `certbot.timer` — sprawdzisz go poleceniem `systemctl list-timers | grep certbot`).
 
 Co ustawia ta konfiguracja: przekazywanie `/api/*` do serwera, WebSocket dla powiadomień (połączenia do 1 h),
@@ -157,18 +157,18 @@ Strona `https://TWOJA_DOMENA` pokazuje na razie informację o serwerze (aplikacj
 Najprościej: zbuduj wersję release z adresem serwera i własnym podpisem. Na komputerze, jednorazowo:
 
 ```powershell
-keytool -genkeypair -v -keystore $HOME\notatki-release.jks -alias notatki -keyalg RSA -keysize 4096 -validity 10000
+keytool -genkeypair -v -keystore $HOME\mindspen-release.jks -alias notatki -keyalg RSA -keysize 4096 -validity 10000
 ```
 
 Dopisz do `%USERPROFILE%\.gradle\gradle.properties` (poza repozytorium; plik `.jks` i hasła przechowuj bezpiecznie —
 bez nich nie zaktualizujesz aplikacji na telefonach):
 
 ```properties
-notatki.serverUrl=https://TWOJA_DOMENA
-notatki.keystore=C:/Users/TWOJ_UZYTKOWNIK/notatki-release.jks
-notatki.keystorePassword=...
-notatki.keyAlias=notatki
-notatki.keyPassword=...
+mindspen.serverUrl=https://TWOJA_DOMENA
+mindspen.keystore=C:/Users/TWOJ_UZYTKOWNIK/mindspen-release.jks
+mindspen.keystorePassword=...
+mindspen.keyAlias=notatki
+mindspen.keyPassword=...
 ```
 
 Zbuduj i zainstaluj (telefon podłączony kablem, debugowanie USB włączone):
@@ -205,10 +205,10 @@ cat ~/.ssh/storagebox.pub | ssh -p23 uXXXXXX@uXXXXXX.your-storagebox.de install-
 printf 'Host uXXXXXX.your-storagebox.de\n  Port 23\n  IdentityFile ~/.ssh/storagebox\n' >> ~/.ssh/config
 ```
 
-W `.env`: `RESTIC_REPOSITORY=sftp:uXXXXXX@uXXXXXX.your-storagebox.de:notatki`. Potem:
+W `.env`: `RESTIC_REPOSITORY=sftp:uXXXXXX@uXXXXXX.your-storagebox.de:mindspen`. Potem:
 
 ```bash
-cd ~/notatki/deploy
+cd ~/mindspen/deploy
 set -a; source <(grep -E '^RESTIC_' .env); set +a
 restic init                       # jednorazowo
 ./backup.sh                       # pierwsza kopia — sprawdź, że kończy się „kopia zapasowa OK”
@@ -218,7 +218,7 @@ restic snapshots
 Codziennie o 2:30 (przed nocnym sprzątaniem serwera o 3:30):
 
 ```bash
-(crontab -l 2>/dev/null; echo "30 2 * * * $HOME/notatki/deploy/backup.sh >> $HOME/backup.log 2>&1") | crontab -
+(crontab -l 2>/dev/null; echo "30 2 * * * $HOME/mindspen/deploy/backup.sh >> $HOME/backup.log 2>&1") | crontab -
 ```
 
 Przechowywane są kopie z 7 dni, 5 tygodni i 12 miesięcy. Opcjonalnie ustaw `BACKUP_PING_URL`
@@ -227,13 +227,13 @@ Przechowywane są kopie z 7 dni, 5 tygodni i 12 miesięcy. Opcjonalnie ustaw `BA
 **Przywracanie** (sprawdź raz na jakiś czas, że działa!):
 
 ```bash
-cd ~/notatki/deploy && ./restore.sh            # najnowsza kopia; ./restore.sh <id> — wybrana
+cd ~/mindspen/deploy && ./restore.sh            # najnowsza kopia; ./restore.sh <id> — wybrana
 ```
 
 ## 9. Aktualizacje
 
 ```bash
-cd ~/notatki/deploy && ./update.sh     # git pull + przebudowa + restart + strona (migracje bazy wykonują się same)
+cd ~/mindspen/deploy && ./update.sh     # git pull + przebudowa + restart + strona (migracje bazy wykonują się same)
 ```
 
 Obraz PostgreSQL odświeżysz przez `docker compose pull && docker compose up -d`.

@@ -1,13 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <!-- Wygląd rysuje Compose; motyw okna tylko unika białego błysku przy starcie -->
-    <style name="Theme.Notatki" parent="android:Theme.Material.Light.NoActionBar">
+    <style name="Theme.MindsPen" parent="android:Theme.Material.Light.NoActionBar">
         <item name="android:statusBarColor">@android:color/transparent</item>
         <item name="android:navigationBarColor">@android:color/transparent</item>
     </style>
 
     <!-- Szybki zapis: przezroczyste okno nad bieżącą aplikacją -->
-    <style name="Theme.Notatki.QuickCapture" parent="android:Theme.Translucent.NoTitleBar">
+    <style name="Theme.MindsPen.QuickCapture" parent="android:Theme.Translucent.NoTitleBar">
         <item name="android:windowIsTranslucent">true</item>
         <item name="android:windowBackground">@android:color/transparent</item>
         <item name="android:backgroundDimEnabled">true</item>

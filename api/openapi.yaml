@@ -1,6 +1,6 @@
 openapi: 3.0.3
 info:
-  title: Notatki API
+  title: Mind's Pen API
   version: 0.1.0
   description: |
     API aplikacji do notatek (serwer w Javie, klienci: Android, web, Windows).
@@ -14,7 +14,7 @@ info:
 servers:
   - url: http://localhost:8080/api/v1
     description: Lokalny serwer deweloperski
-  - url: https://notatki.example.com/api/v1
+  - url: https://mindspen.example.com/api/v1
     description: Serwer produkcyjny (VPS)
 
 security:

@@ -10,5 +10,5 @@ load_env() {
         export "$key=$value" ;;
     esac
   done < <(grep -E '^[A-Z0-9_]+=' .env)
-  export POSTGRES_DB="${POSTGRES_DB:-notatki}" POSTGRES_USER="${POSTGRES_USER:-notatki}"
+  export POSTGRES_DB="${POSTGRES_DB:-mindspen}" POSTGRES_USER="${POSTGRES_USER:-mindspen}"
 }

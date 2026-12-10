@@ -1,10 +1,10 @@
 spring:
   application:
-    name: notatki-server
+    name: mindspen-server
   datasource:
-    url: ${DATABASE_URL:jdbc:postgresql://localhost:5432/notatki}
-    username: ${DATABASE_USER:notatki}
-    password: ${DATABASE_PASSWORD:notatki}
+    url: ${DATABASE_URL:jdbc:postgresql://localhost:5432/mindspen}
+    username: ${DATABASE_USER:mindspen}
+    password: ${DATABASE_PASSWORD:mindspen}
   flyway:
     locations: classpath:db/migration
   jackson:
@@ -20,7 +20,7 @@ server:
   port: ${PORT:8080}
   forward-headers-strategy: framework
 
-notatki:
+mindspen:
   # Adres, pod którym użytkownicy otwierają aplikację (linki w zaproszeniach)
   public-url: ${PUBLIC_URL:http://localhost:5173}
   # Klucz do podpisywania access tokenów: min. 32 bajty, zakodowane w Base64

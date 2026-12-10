@@ -6,13 +6,13 @@ plugins {
 }
 
 android {
-    namespace = "pl.notatki.android"
+    namespace = "app.mindspen.android"
     compileSdk {
         version = release(37) { minorApiLevel = 1 }
     }
 
     defaultConfig {
-        applicationId = "pl.notatki.android"
+        applicationId = "app.mindspen.android"
         minSdk = 26
         targetSdk = 36
         versionCode = 2
@@ -20,16 +20,16 @@ android {
     }
 
     // Podpis wersji release (opcjonalny): ścieżka i hasła w ~/.gradle/gradle.properties, nigdy w repozytorium:
-    //   notatki.keystore=C:/Users/ja/notatki-release.jks
-    //   notatki.keystorePassword=…   notatki.keyAlias=notatki   notatki.keyPassword=…
-    val keystore = providers.gradleProperty("notatki.keystore").orNull
+    //   mindspen.keystore=C:/Users/ja/mindspen-release.jks
+    //   mindspen.keystorePassword=…   mindspen.keyAlias=mindspen   mindspen.keyPassword=…
+    val keystore = providers.gradleProperty("mindspen.keystore").orNull
     signingConfigs {
         if (keystore != null) {
             create("release") {
                 storeFile = file(keystore)
-                storePassword = providers.gradleProperty("notatki.keystorePassword").get()
-                keyAlias = providers.gradleProperty("notatki.keyAlias").getOrElse("notatki")
-                keyPassword = providers.gradleProperty("notatki.keyPassword").get()
+                storePassword = providers.gradleProperty("mindspen.keystorePassword").get()
+                keyAlias = providers.gradleProperty("mindspen.keyAlias").getOrElse("mindspen")
+                keyPassword = providers.gradleProperty("mindspen.keyPassword").get()
             }
         }
     }
@@ -41,9 +41,9 @@ android {
             buildConfigField("String", "DEFAULT_SERVER_URL", "\"http://10.0.2.2:8080\"")
         }
         release {
-            // Adres VPS podpowiadany na ekranie logowania: -Pnotatki.serverUrl=https://notatki.twojadomena.pl
+            // Adres VPS podpowiadany na ekranie logowania: -Pmindspen.serverUrl=https://mindspen.twojadomena.pl
             // (albo wpis w ~/.gradle/gradle.properties)
-            val serverUrl = providers.gradleProperty("notatki.serverUrl").getOrElse("https://")
+            val serverUrl = providers.gradleProperty("mindspen.serverUrl").getOrElse("https://")
             buildConfigField("String", "DEFAULT_SERVER_URL", "\"$serverUrl\"")
             if (keystore != null) signingConfig = signingConfigs.getByName("release")
             isMinifyEnabled = true

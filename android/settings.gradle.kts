@@ -14,5 +14,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "notatki-android"
+rootProject.name = "mindspen-android"
 include(":app")

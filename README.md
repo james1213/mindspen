@@ -1,6 +1,6 @@
-# Notatki
+# Mind's Pen
 
-Szybka aplikacja do notatek dla mnie i rodziny — alternatywa dla Evernote.
+**Mind's Pen** to szybka aplikacja do notatek dla mnie i rodziny — alternatywa dla Evernote.
 Najważniejsze założenia:
 
 - **Błyskawiczny zapis**, zwłaszcza na telefonie: zero decyzji, zero czekania, autozapis.
