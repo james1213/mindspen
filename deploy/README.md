@@ -1,67 +1,67 @@
-# Wdrożenie na VPS
+# Wdrożenie na VPS (z istniejącym nginx i certbotem)
 
-Jeden serwer z Dockerem: **Caddy** (HTTPS z Let's Encrypt), **serwer Notatek** (Java) i **PostgreSQL 18**.
-Pliki (załączniki) leżą na dysku VPS, kopie zapasowe idą szyfrowane przez **restic** poza VPS.
+W Dockerze działają **serwer Notatek** (Java) i **PostgreSQL 18**. HTTPS i ruch z internetu obsługuje
+**Twój nginx** z certyfikatem od **certbota**. Pliki (załączniki) leżą na dysku VPS, kopie zapasowe idą
+szyfrowane przez **restic** poza VPS.
 
 ```
-Internet ──443──► Caddy ──► /api/*  → server:8080 ──► db:5432
-                         └► reszta  → strona (później aplikacja webowa)
+Internet ──443──► nginx (certbot) ──► /api/*  → 127.0.0.1:8081 (serwer w Dockerze) ──► db (sieć Dockera)
+                                  └► reszta  → /var/www/notatki (strona, później aplikacja webowa)
 ```
 
-Na zewnątrz otwarte są tylko porty 80 i 443. Serwer i baza są dostępne wyłącznie w sieci Dockera.
+Serwer nasłuchuje tylko na `127.0.0.1`, a baza wyłącznie w sieci Dockera — z internetu nie da się do nich
+dostać z pominięciem nginx. Inne strony na Twoim nginx nie są ruszane.
 
 ---
 
 ## 1. Co jest potrzebne
 
-| Co | Przykład | Koszt (orientacyjnie) |
-|---|---|---|
-| VPS: 2 vCPU, 4 GB RAM, Ubuntu 24.04 | Hetzner CX22 | ok. 4–5 €/mies. |
-| Domena (albo subdomena) | `notatki.twojadomena.pl` | od kilkunastu zł/rok |
-| Miejsce na kopie zapasowe **poza VPS** | Hetzner Storage Box BX11 (SFTP) albo Backblaze B2 | ok. 4 €/mies. / grosze |
-
-W DNS domeny ustaw rekord **A** (i **AAAA**, jeśli VPS ma IPv6) wskazujący na adres VPS.
-Zrób to na początku — rozchodzenie się zmian DNS może chwilę potrwać, a bez tego Caddy nie dostanie certyfikatu.
+- VPS z nginx i certbotem (masz) oraz ok. **1,5 GB wolnej pamięci RAM** (serwer do 1 GB + baza).
+- **Domena albo subdomena** dla Notatek, np. `notatki.twojadomena.pl` — rekord **A** (i **AAAA** przy IPv6)
+  wskazujący na VPS. Ustaw go na początku: certbot potrzebuje działającego DNS.
+- **Miejsce na kopie zapasowe poza VPS**, np. Hetzner Storage Box (SFTP) albo Backblaze B2.
 
 ## 2. Przygotowanie VPS (jednorazowo)
 
-Zaloguj się jako `root` (adres i hasło/klucz od dostawcy) i wykonaj:
+Instrukcja zakłada **Debian 12 „bookworm”** (jądro 6.1) albo nowszy. Sprawdź wersję systemu
+(`uname -r` pokazuje tylko wersję jądra, np. `6.1.0-…`, a nie Debiana):
 
 ```bash
-# Użytkownik do pracy (zamiast roota) z Twoim kluczem SSH
-adduser notatki
-usermod -aG sudo notatki
-mkdir -p /home/notatki/.ssh && cp ~/.ssh/authorized_keys /home/notatki/.ssh/
-chown -R notatki:notatki /home/notatki/.ssh && chmod 700 /home/notatki/.ssh
-
-# Logowanie tylko kluczem, bez roota
-cat > /etc/ssh/sshd_config.d/notatki.conf <<'EOF'
-PasswordAuthentication no
-PermitRootLogin no
-EOF
-systemctl reload ssh
-
-# Zapora: SSH, HTTP, HTTPS (443/udp = HTTP/3)
-ufw allow OpenSSH && ufw allow 80/tcp && ufw allow 443/tcp && ufw allow 443/udp && ufw --force enable
-
-# Automatyczne poprawki bezpieczeństwa systemu
-apt-get update && apt-get install -y unattended-upgrades restic rsync git jq
+grep -E '^(PRETTY_NAME|VERSION_CODENAME)=' /etc/os-release   # oczekiwane: Debian GNU/Linux 12 (bookworm) lub 13 (trixie)
 ```
 
-> Zanim się wylogujesz, sprawdź w **drugim** oknie terminala, że `ssh notatki@ADRES_VPS` działa.
-
-Dalej jako `notatki`. Docker z oficjalnego repozytorium:
+Sprawdź, czy jest Docker z Compose **w wersji 2** (polecenie `docker compose` ze spacją):
 
 ```bash
+docker compose version     # np. „Docker Compose version v2.x”
+```
+
+Jeśli go nie ma albo masz tylko stary `docker-compose` (wersja 1 z pakietu Debiana — nie obsługuje tego pliku),
+zainstaluj Dockera z oficjalnego repozytorium Debiana:
+
+```bash
+sudo apt-get update
 sudo apt-get install -y ca-certificates curl
 sudo install -m 0755 -d /etc/apt/keyrings
-sudo curl -fsSL https://download.docker.com/linux/ubuntu/gpg -o /etc/apt/keyrings/docker.asc
+sudo curl -fsSL https://download.docker.com/linux/debian/gpg -o /etc/apt/keyrings/docker.asc
 sudo chmod a+r /etc/apt/keyrings/docker.asc
-echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/ubuntu $(. /etc/os-release && echo "$VERSION_CODENAME") stable" | sudo tee /etc/apt/sources.list.d/docker.list > /dev/null
+echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/debian $(. /etc/os-release && echo "$VERSION_CODENAME") stable" | sudo tee /etc/apt/sources.list.d/docker.list > /dev/null
 sudo apt-get update
 sudo apt-get install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
-sudo usermod -aG docker notatki   # wyloguj się i zaloguj ponownie, żeby zadziałało
+sudo usermod -aG docker $USER     # wyloguj się i zaloguj ponownie, żeby zadziałało
 ```
+
+> Jeśli wcześniej był zainstalowany Docker z pakietów Debiana (`docker.io`, `docker-compose`), najpierw je usuń:
+> `sudo apt-get remove docker.io docker-compose docker-doc podman-docker containerd runc`
+> (kontenery i dane w `/var/lib/docker` zostają — sprawdź jednak, czy na VPS nie działa już coś w Dockerze).
+
+Narzędzia do kopii zapasowych i skryptów:
+
+```bash
+sudo apt-get install -y restic rsync git jq curl
+```
+
+Porty 80 i 443 masz już otwarte dla nginx — nic więcej nie trzeba otwierać.
 
 ## 3. Kod na serwerze
 
@@ -89,7 +89,7 @@ git clone git@github.com:TWOJ_LOGIN/notatki.git ~/notatki
 git bundle create notatki.bundle --all
 ```
 ```powershell
-scp notatki.bundle notatki@ADRES_VPS:~
+scp notatki.bundle UZYTKOWNIK@ADRES_VPS:~
 ```
 
 Na VPS: `git clone ~/notatki.bundle ~/notatki`. Przy aktualizacjach wysyłasz nową paczkę i robisz
@@ -103,23 +103,56 @@ cp .env.example .env && chmod 600 .env
 openssl rand -hex 24        # → POSTGRES_PASSWORD
 openssl rand -base64 32     # → JWT_SECRET
 openssl rand -base64 32     # → RESTIC_PASSWORD (zapisz też poza VPS, np. w menedżerze haseł!)
-nano .env                   # uzupełnij DOMAIN, ACME_EMAIL, hasła, ADMIN_EMAIL, ADMIN_PASSWORD
+nano .env                   # uzupełnij DOMAIN, hasła, ADMIN_EMAIL, ADMIN_PASSWORD (SERVER_PORT zmień, jeśli 8081 jest zajęty)
 sudo mkdir -p data/blobs && sudo chown 10001:10001 data/blobs   # katalog plików dla serwera
 ```
+
+Sprawdzenie, czy port jest wolny: `sudo ss -ltnp | grep 8081` (pusto = wolny).
 
 ## 5. Uruchomienie
 
 ```bash
 docker compose up -d --build      # pierwsze budowanie trwa kilka minut
 docker compose logs -f server     # czekaj na „Started NotatkiApplication” i „Utworzono konto administratora”
-curl https://TWOJA_DOMENA/api/v1/health    # → {"status":"ok",…}
+curl http://127.0.0.1:8081/api/v1/health   # → {"status":"ok",…}  (port z SERVER_PORT)
 ```
 
 Po pierwszym starcie **usuń `ADMIN_PASSWORD` z `.env`** — konto już istnieje, a hasło nie powinno leżeć na dysku.
 
+## 6. nginx i certyfikat
+
+Strona informacyjna (później aplikacja webowa) — katalog należy do Ciebie, więc `update.sh` odświeży go bez `sudo`:
+
+```bash
+sudo mkdir -p /var/www/notatki && sudo chown $USER /var/www/notatki
+rsync -a --delete ~/notatki/deploy/site/ /var/www/notatki/
+```
+
+Konfiguracja nginx z [nginx/notatki.conf](nginx/notatki.conf) — podstaw swoją domenę (i port, jeśli zmieniony):
+
+```bash
+cd ~/notatki/deploy
+DOMAIN=notatki.twojadomena.pl; PORT=8081
+sed "s/notatki.example.com/$DOMAIN/g; s/127.0.0.1:8081/127.0.0.1:$PORT/" nginx/notatki.conf \
+  | sudo tee /etc/nginx/sites-available/notatki > /dev/null
+sudo ln -s /etc/nginx/sites-available/notatki /etc/nginx/sites-enabled/notatki
+sudo nginx -t && sudo systemctl reload nginx     # nginx -t sprawdza konfigurację, zanim cokolwiek się zmieni
+sudo certbot --nginx -d $DOMAIN                  # certyfikat + przekierowanie HTTP → HTTPS
+curl https://$DOMAIN/api/v1/health               # → {"status":"ok",…}
+```
+
+> Jeśli `certbot --nginx` zgłasza brak wtyczki nginx, doinstaluj ją: `sudo apt-get install -y python3-certbot-nginx`.
+> Jeśli Twój nginx trzyma strony w `/etc/nginx/conf.d/` zamiast `sites-available`, zapisz plik jako
+> `/etc/nginx/conf.d/notatki.conf` i pomiń `ln -s`. Certbot sam odnawia certyfikat (timer systemowy
+> `certbot.timer` — sprawdzisz go poleceniem `systemctl list-timers | grep certbot`).
+
+Co ustawia ta konfiguracja: przekazywanie `/api/*` do serwera, WebSocket dla powiadomień (połączenia do 1 h),
+pliki do 110 MB przesyłane strumieniowo, prawdziwy adres klienta dla limitu prób logowania
+(nadpisywany, więc nie da się go podrobić), nagłówki bezpieczeństwa (HSTS, nosniff).
+
 Strona `https://TWOJA_DOMENA` pokazuje na razie informację o serwerze (aplikacja webowa będzie tam później).
 
-## 6. Telefon
+## 7. Telefon
 
 Najprościej: zbuduj wersję release z adresem serwera i własnym podpisem. Na komputerze, jednorazowo:
 
@@ -160,7 +193,7 @@ curl -s https://TWOJA_DOMENA/api/v1/invites -H "Authorization: Bearer $TOKEN" -H
 
 Wyślij link; w aplikacji „Mam zaproszenie” → wklej link → imię, e-mail, hasło.
 
-## 7. Kopie zapasowe
+## 8. Kopie zapasowe
 
 Kopia = zrzut bazy (`pg_dump`) + katalog plików, szyfrowane przez restic, przechowywane poza VPS.
 
@@ -197,25 +230,26 @@ Przechowywane są kopie z 7 dni, 5 tygodni i 12 miesięcy. Opcjonalnie ustaw `BA
 cd ~/notatki/deploy && ./restore.sh            # najnowsza kopia; ./restore.sh <id> — wybrana
 ```
 
-## 8. Aktualizacje
+## 9. Aktualizacje
 
 ```bash
-cd ~/notatki/deploy && ./update.sh     # git pull + przebudowa + restart (migracje bazy wykonują się same)
+cd ~/notatki/deploy && ./update.sh     # git pull + przebudowa + restart + strona (migracje bazy wykonują się same)
 ```
 
-System aktualizuje się sam (`unattended-upgrades`); obrazy PostgreSQL i Caddy odświeżysz przez
-`docker compose pull && docker compose up -d`.
+Obraz PostgreSQL odświeżysz przez `docker compose pull && docker compose up -d`.
 
-## 9. Monitorowanie i problemy
+## 10. Monitorowanie i problemy
 
 - **Czy działa:** ustaw darmowe sprawdzanie adresu `https://TWOJA_DOMENA/api/v1/health` (np. UptimeRobot).
-- **Logi:** `docker compose logs -f server` (albo `caddy`, `db`).
-- **Brak certyfikatu HTTPS:** sprawdź, że domena wskazuje na VPS (`dig +short TWOJA_DOMENA`) i że porty 80/443 są otwarte.
+- **Logi:** `docker compose logs -f server` (albo `db`); nginx: `sudo tail -f /var/log/nginx/error.log`.
+- **502 Bad Gateway:** serwer jeszcze startuje albo port w nginx nie zgadza się z `SERVER_PORT` (`docker compose ps`).
+- **Brak certyfikatu:** sprawdź, że domena wskazuje na VPS (`dig +short TWOJA_DOMENA`).
 - **Stan kontenerów:** `docker compose ps`; zużycie pamięci: `docker stats`.
 
 ## Co jest zabezpieczone
 
-- Tylko HTTPS (certyfikat odnawiany automatycznie, HSTS); serwer aplikacji i baza niedostępne z internetu.
+- Tylko HTTPS przez nginx (certyfikat odnawiany przez certbota, HSTS); serwer nasłuchuje tylko na `127.0.0.1`,
+  baza tylko w sieci Dockera.
 - Serwer działa w kontenerze jako zwykły użytkownik (nie root), z limitem pamięci.
-- Sekrety tylko w `.env` (uprawnienia 600, poza gitem); logowanie SSH tylko kluczem.
+- Sekrety tylko w `.env` (uprawnienia 600, poza gitem).
 - Kopie zapasowe szyfrowane po stronie VPS — dostawca miejsca na kopie nie widzi treści.

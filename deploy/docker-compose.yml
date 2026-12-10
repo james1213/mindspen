@@ -1,6 +1,6 @@
-# Notatki — wdrożenie na jednym VPS.
+# Notatki — wdrożenie na VPS z istniejącym nginx (HTTPS przez certbota).
 # Uruchomienie (w katalogu deploy/):  docker compose up -d --build
-# Konfiguracja w pliku .env (wzór: .env.example).
+# Konfiguracja w pliku .env (wzór: .env.example), nginx: nginx/notatki.conf.
 
 name: notatki
 
@@ -50,30 +50,11 @@ services:
     volumes:
       # Pliki na dysku VPS (katalog musi należeć do UID 10001 — patrz README)
       - ./data/blobs:/data/blobs
-    mem_limit: 1g
-    logging: *logging
-    # Port 8080 nie jest wystawiony na zewnątrz — ruch idzie tylko przez Caddy
-
-  caddy:
-    image: caddy:2-alpine
-    restart: unless-stopped
-    depends_on:
-      - server
     ports:
-      - "80:80"
-      - "443:443"
-      - "443:443/udp"
-    environment:
-      DOMAIN: ${DOMAIN}
-      ACME_EMAIL: ${ACME_EMAIL:?Ustaw ACME_EMAIL w pliku .env}
-    volumes:
-      - ./Caddyfile:/etc/caddy/Caddyfile:ro
-      - ./site:/srv/site:ro
-      - caddy-data:/data
-      - caddy-config:/config
+      # Tylko lokalnie na VPS — z internetu ruch przychodzi wyłącznie przez nginx
+      - "127.0.0.1:${SERVER_PORT:-8081}:8080"
+    mem_limit: 1g
     logging: *logging
 
 volumes:
   db-data:
-  caddy-data:
-  caddy-config:
