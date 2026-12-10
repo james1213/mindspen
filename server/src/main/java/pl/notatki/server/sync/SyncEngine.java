@@ -229,6 +229,33 @@ public final class SyncEngine {
         }
     }
 
+    /** Dodaje członka notatnika albo zmienia jego rolę (także przywraca usunięte członkostwo). */
+    public StoredRecord putMember(UUID actor, UUID notebookId, UUID userId, String role) {
+        store.lockForWrite();
+        Instant now = now();
+        UUID id = DerivedIds.notebookMember(notebookId, userId);
+        Optional<StoredRecord> existing = store.find(NOTEBOOK_MEMBER, id);
+        if (existing.isEmpty()) {
+            insertMember(notebookId, userId, role, actor, null, now);
+            return store.find(NOTEBOOK_MEMBER, id).orElseThrow();
+        }
+        StoredRecord m = existing.get();
+        ObjectNode p = F.objectNode();
+        p.put("role", role);
+        p.put("displayName", store.displayName(userId).orElse(""));
+        p.put("deleted", false);
+        applyFields(m, p, actor, false, now);
+        return m;
+    }
+
+    /** Usuwa członkostwo (tombstone — klient usuwa wtedy lokalnie cały notatnik). */
+    public void removeMember(UUID actor, UUID notebookId, UUID userId) {
+        store.lockForWrite();
+        store.find(NOTEBOOK_MEMBER, DerivedIds.notebookMember(notebookId, userId))
+                .filter(m -> !m.deleted)
+                .ifPresent(m -> markDeleted(m, actor, now()));
+    }
+
     /**
      * Wstawia gotowy rekord (np. z przypadków testowych), licząc tylko kolumny pomocnicze.
      * Rodzice muszą być wstawieni wcześniej.

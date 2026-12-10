@@ -158,6 +158,8 @@ Uprawnienia są nadawane **na poziomie notatnika**:
 - Tagi i `noteTag` widzi i zmienia tylko ich właściciel (`ownerId`). Można tagować każdą notatkę,
   którą się widzi — także jako `viewer`.
 - Utworzenie notatnika (`notebook`) robi z autora jego właściciela (serwer tworzy rekord `notebookMember`).
+- Członków dodaje i zmienia tylko właściciel (`/notebooks/{id}/members`, role `editor`/`viewer`). Członek może sam
+  opuścić notatnik; właściciel nie może. Ponowne dodanie usuniętej osoby przywraca ten sam rekord członkostwa.
 - Rejestracja jest **tylko na zaproszenie** (link generuje administrator).
 
 ## 6. Synchronizacja
@@ -258,7 +260,9 @@ serwer → {"type":"changed","cursor":1234}         (pojawiły się zmiany widoc
 klient → {"type":"ping"}   serwer → {"type":"pong"}   (co 30 s)
 ```
 
-Token nie jest przesyłany w adresie URL, żeby nie trafiał do logów.
+Token nie jest przesyłany w adresie URL, żeby nie trafiał do logów. Zły token, brak uwierzytelnienia w ciągu 5 s
+albo zakończenie sesji → serwer zamyka połączenie kodem **4401**; klient odświeża token i łączy się ponownie
+(z rosnącym opóźnieniem). Po `ready` klient robi zwykły pull — powiadomienia dotyczą tylko zmian po połączeniu.
 
 ## 7. Załączniki i obrazy
 
@@ -268,8 +272,9 @@ Token nie jest przesyłany w adresie URL, żeby nie trafiał do logów.
    i tworzy **miniaturę** (dłuższy bok 512 px) — wysyłaną jako osobny blob (`thumbnailSha256`).
 4. Rekord `attachment` idzie zwykłą synchronizacją. Inne urządzenia pobierają najpierw miniaturę,
    a oryginał dopiero przy otwarciu.
-5. `GET /blobs/{sha256}` jest dostępny, jeśli użytkownik widzi jakikolwiek załącznik z tym skrótem.
-   Odpowiedź ma `Cache-Control: private, max-age=31536000, immutable`.
+5. `HEAD`/`GET /blobs/{sha256}` są dostępne dla osoby, która wysłała plik, oraz dla każdego, kto widzi żywy
+   załącznik z tym skrótem (jako plik albo miniaturę). Odpowiedź ma `Cache-Control: private, max-age=31536000, immutable`.
+   Pobranie wymaga nagłówka `Authorization`, więc web pobiera obrazy przez `fetch` i wyświetla je przez `URL.createObjectURL`.
 6. Limit rozmiaru jednego pliku: 100 MB (konfigurowalny) → `413`.
 7. Blob, do którego nie odwołuje się żaden załącznik, serwer usuwa po 7 dniach.
 

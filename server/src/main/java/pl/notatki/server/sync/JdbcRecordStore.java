@@ -11,6 +11,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
 import tools.jackson.databind.json.JsonMapper;
@@ -29,10 +30,12 @@ public class JdbcRecordStore implements RecordStore {
 
     private final JdbcClient jdbc;
     private final JsonMapper json;
+    private final ApplicationEventPublisher events;
 
-    public JdbcRecordStore(JdbcClient jdbc, JsonMapper json) {
+    public JdbcRecordStore(JdbcClient jdbc, JsonMapper json, ApplicationEventPublisher events) {
         this.jdbc = jdbc;
         this.json = json;
+        this.events = events;
     }
 
     @Override
@@ -42,6 +45,7 @@ public class JdbcRecordStore implements RecordStore {
 
     @Override
     public long nextSeq() {
+        events.publishEvent(new SyncWriteEvent());
         return jdbc.sql("select nextval('sync_seq')").query(Long.class).single();
     }
 

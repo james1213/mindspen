@@ -1,4 +1,4 @@
-# Serwer — wersja 0.1
+# Serwer — wersja 0.2
 
 Java 21, Spring Boot 4.2, PostgreSQL 18. Implementuje kontrakt z [`../api`](../api/README.md).
 
@@ -9,13 +9,14 @@ Java 21, Spring Boot 4.2, PostgreSQL 18. Implementuje kontrakt z [`../api`](../a
 ```
 
 - Startuje wbudowany PostgreSQL (dane w `server/.dev-db`, port 54329) i serwer na porcie **8080**.
+  Pliki (załączniki) trafiają do `server/.dev-blobs`.
   Inny port: `$env:PORT = "18080"; ./gradlew bootTestRun`.
 - Przy pierwszym starcie tworzy konto administratora do lokalnych testów — dane są w
   [`src/test/java/pl/notatki/server/DevServer.java`](src/test/java/pl/notatki/server/DevServer.java)
   (można je zmienić zmiennymi `ADMIN_EMAIL` / `ADMIN_PASSWORD`).
 - Zatrzymanie: `Ctrl+C`. Jeśli proces zostanie zabity inaczej i przy kolejnym starcie port 54329 jest zajęty,
   zatrzymaj pozostały PostgreSQL: `pg_ctl -D server/.dev-db stop`.
-- Pełny reset bazy: usuń katalog `server/.dev-db`.
+- Pełny reset: usuń katalogi `server/.dev-db` i `server/.dev-blobs`.
 
 ## Testy
 
@@ -29,6 +30,8 @@ Java 21, Spring Boot 4.2, PostgreSQL 18. Implementuje kontrakt z [`../api`](../a
 | `SyncEngineFixturesTest` | wszystkie scenariusze `api/fixtures/sync` na magazynie w pamięci |
 | `JdbcSyncEngineFixturesTest` | te same scenariusze na prawdziwym PostgreSQL |
 | `ApiFlowTest` | pełna ścieżka przez HTTP: logowanie, zaproszenia, rejestracja, push/pull, uprawnienia, odświeżanie i kradzież tokenu, sesje, zmiana hasła |
+| `SharingAndFilesTest` | udostępnianie notatników i role, backfill, utrata dostępu po przeniesieniu notatki, pliki (deduplikacja, skrót, limit, dostęp), sprzątanie i `410` |
+| `WebSocketTest` | powiadomienia tylko o widocznych zmianach, ping, odrzucenie złego tokenu, zamknięcie po wylogowaniu |
 
 PostgreSQL w testach uruchamia się sam (biblioteka zonky embedded-postgres) — Docker nie jest potrzebny.
 
@@ -43,6 +46,9 @@ PostgreSQL w testach uruchamia się sam (biblioteka zonky embedded-postgres) —
 | `COOKIE_SECURE` | `true` | `false` tylko lokalnie bez HTTPS |
 | `ADMIN_EMAIL`, `ADMIN_PASSWORD`, `ADMIN_DISPLAY_NAME` | — | pierwsze konto administratora (tylko gdy baza nie ma użytkowników) |
 | `PORT` | `8080` | port HTTP |
+| `BLOBS_DIR` | `./data/blobs` | katalog na pliki (załączniki, obrazy) — **uwzględnij w kopiach zapasowych** |
+| `BLOBS_MAX_SIZE` | `100MB` | maksymalny rozmiar jednego pliku |
+| `CORS_ORIGINS` | — | dodatkowe źródła dla CORS i WebSocket, np. aplikacja Tauri (po przecinku) |
 
 ## Budowa kodu
 
@@ -50,12 +56,15 @@ PostgreSQL w testach uruchamia się sam (biblioteka zonky embedded-postgres) —
 pl.notatki.server
 ├── sync/       silnik synchronizacji (SyncEngine — port api/tools/sync-model.mjs), magazyn w PostgreSQL,
 │               indeksy ułamkowe, wyliczane UUID, walidacja łatek, endpointy /sync
+│   └── ws/     powiadomienia WebSocket /sync/ws
+├── notebook/   udostępnianie notatników (/notebooks/{id}/members)
+├── blob/       pliki na dysku (/blobs/{sha256})
 ├── auth/       logowanie, rejestracja, sesje urządzeń, rotacja refresh tokenów
 ├── user/       konta i profil (/me)
 ├── invite/     zaproszenia (/invites)
 ├── security/   JWT, filtr aktywnej sesji, limit prób
 ├── error/      Problem Details z polem `code`
-└── system/     /health, konto administratora przy pierwszym starcie
+└── system/     /health, konto administratora przy pierwszym starcie, nocne sprzątanie
 ```
 
 Najważniejsze decyzje:
@@ -69,13 +78,17 @@ Najważniejsze decyzje:
   Klient musi więc odświeżać tokeny po kolei, nigdy dwoma równoległymi żądaniami.
 - Access token jest sprawdzany także pod kątem aktywnej sesji — zdalne wylogowanie działa od razu.
 - DTO są pisane ręcznie, a zgodność z kontraktem pilnują testy na `api/fixtures`.
+- **Pliki leżą na dysku** (`BLOBS_DIR`, układ `ab/cd/abcd…`), w bazie tylko metadane. Dla rodziny na jednym VPS
+  to prostsze niż MinIO, a kopię zapasową robi się razem z bazą. Przy przenosinach do chmury wystarczy
+  dopisać implementację S3 w `blob/`.
+- **WebSocket tylko powiadamia**: po każdym zatwierdzonym zapisie (z opóźnieniem ~200 ms) serwer sprawdza dla
+  każdego połączenia, czy są nowe widoczne zmiany, i wysyła `{"type":"changed","cursor":N}`.
+- **Sprzątanie** codziennie o 3:30 (`notatki.maintenance-cron`): tombstones i wpisy utraty dostępu > 90 dni
+  (kursor sprzed nich → `410`), wyniki push > 30 dni, pliki bez załącznika > 7 dni.
 
 ## Jeszcze nie zrobione
 
-- Udostępnianie notatników: `/notebooks/{id}/members`.
-- Pliki: `/blobs/{sha256}` (MinIO / S3).
-- Powiadomienia WebSocket `/sync/ws`.
-- Sprzątanie: tombstones po 90 dniach (i odpowiedź `410`), `processed_ops` po 30 dniach, nieużywane pliki.
-- Automatyczna walidacja odpowiedzi HTTP względem `openapi.yaml` w testach.
-- CORS dla aplikacji na Windows (Tauri).
 - Docker Compose i wdrożenie na VPS (`deploy/`).
+- Automatyczna walidacja odpowiedzi HTTP względem `openapi.yaml` w testach.
+- Przekazanie notatnika innemu właścicielowi.
+- Przechowywanie plików w S3 (przy przenosinach do chmury).

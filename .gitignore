@@ -38,3 +38,5 @@ Thumbs.db
 
 # Lokalna baza serwera deweloperskiego
 server/.dev-db/
+server/.dev-blobs/
+server/data/

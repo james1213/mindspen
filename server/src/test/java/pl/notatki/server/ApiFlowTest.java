@@ -1,26 +1,15 @@
 package pl.notatki.server;
 
-import java.util.UUID;
 
 import jakarta.servlet.http.Cookie;
-import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.http.MediaType;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
-import org.springframework.test.web.servlet.MockMvc;
-import org.springframework.test.web.servlet.MvcResult;
-import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
-import org.springframework.test.web.servlet.setup.MockMvcBuilders;
-import org.springframework.web.context.WebApplicationContext;
 import tools.jackson.databind.JsonNode;
-import pl.notatki.server.support.Fixtures;
-import pl.notatki.server.support.TestDatabase;
+import pl.notatki.server.support.IntegrationTest;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
@@ -28,61 +17,11 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 
 /** Pełna ścieżka przez HTTP: logowanie, zaproszenie, rejestracja, synchronizacja, sesje. */
 @SpringBootTest
-class ApiFlowTest {
-
-    static final String ADMIN_EMAIL = "admin@test.local";
-    static final String ADMIN_PASSWORD = "haslo-administratora-1";
+class ApiFlowTest extends IntegrationTest {
 
     @DynamicPropertySource
     static void properties(DynamicPropertyRegistry r) {
-        r.add("spring.datasource.url", TestDatabase::newDatabaseUrl);
-        r.add("spring.datasource.username", () -> "postgres");
-        r.add("spring.datasource.password", () -> "");
-        r.add("notatki.jwt-secret", () -> "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=");
-        r.add("notatki.cookie-secure", () -> "false");
-        r.add("notatki.admin.email", () -> ADMIN_EMAIL);
-        r.add("notatki.admin.password", () -> ADMIN_PASSWORD);
-    }
-
-    @Autowired
-    WebApplicationContext context;
-
-    MockMvc mvc;
-
-    @BeforeEach
-    void setUp() {
-        mvc = MockMvcBuilders.webAppContextSetup(context).apply(springSecurity()).build();
-    }
-
-    // ------------------------------------------------------------------ pomocnicze
-
-    record Response(int status, JsonNode body, MvcResult raw) {
-        String code() {
-            return body.path("code").asString();
-        }
-    }
-
-    Response call(MockHttpServletRequestBuilder req, String token, Object body) throws Exception {
-        if (token != null) req.header("Authorization", "Bearer " + token);
-        if (body != null) {
-            req.contentType(MediaType.APPLICATION_JSON)
-                    .content(body instanceof String s ? s : Fixtures.JSON.writeValueAsString(body));
-        }
-        MvcResult res = mvc.perform(req).andReturn();
-        String text = res.getResponse().getContentAsString();
-        return new Response(res.getResponse().getStatus(), text.isEmpty() ? Fixtures.JSON.createObjectNode()
-                : Fixtures.JSON.readTree(text), res);
-    }
-
-    JsonNode login(String email, String password, String client) throws Exception {
-        Response r = call(post("/api/v1/auth/login"), null, """
-                {"email":"%s","password":"%s","client":"%s","deviceName":"Test"}""".formatted(email, password, client));
-        assertThat(r.status()).as(r.body().toString()).isEqualTo(200);
-        return r.body();
-    }
-
-    static String uuid() {
-        return UUID.randomUUID().toString();
+        configure(r);
     }
 
     // ------------------------------------------------------------------ testy

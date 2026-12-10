@@ -14,11 +14,11 @@ Najważniejsze założenia:
 | Katalog | Zawartość | Technologia | Status |
 |---|---|---|---|
 | [`api/`](api/README.md) | **Kontrakt**: model danych, protokół synchronizacji, `openapi.yaml`, wspólne przypadki testowe | OpenAPI 3.0, JSON | ✅ wersja 0.1 |
-| [`server/`](server/README.md) | API, logowanie, synchronizacja, pliki | Java 21, Spring Boot 4, PostgreSQL 18 | 🚧 wersja 0.1: logowanie, zaproszenia, synchronizacja |
+| [`server/`](server/README.md) | API, logowanie, synchronizacja, pliki | Java 21, Spring Boot 4, PostgreSQL 18 | ✅ wersja 0.2 (bez wdrożenia) |
 | `android/` | Aplikacja na Androida z szybkim zapisem (widżet, kafelek, „Udostępnij”) | Kotlin, Jetpack Compose, Room, WorkManager | ⏳ |
 | `web/` | Aplikacja webowa (PWA), wspólna z wersją na Windows | TypeScript, React, Vite | ⏳ |
 | `desktop/` | Aplikacja na Windows opakowująca `web/` | Tauri 2 | ⏳ |
-| `deploy/` | Wdrożenie na VPS | Docker Compose, Caddy, MinIO, restic | ⏳ |
+| `deploy/` | Wdrożenie na VPS | Docker Compose, Caddy, restic | ⏳ |
 
 ## Kolejność prac
 

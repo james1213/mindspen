@@ -57,7 +57,7 @@ class JdbcSyncEngineFixturesTest {
                     .update();
         }
 
-        JdbcRecordStore store = new JdbcRecordStore(jdbc, Fixtures.JSON);
+        JdbcRecordStore store = new JdbcRecordStore(jdbc, Fixtures.JSON, event -> { });
         Clock clock = Clock.fixed(StoredRecord.parseInstant(given.get("now").asString()), ZoneOffset.UTC);
         SyncEngine engine = new SyncEngine(store, clock);
         tx.executeWithoutResult(s -> Fixtures.givenRecords(fx).forEach(engine::importRecord));

@@ -29,6 +29,12 @@ notatki:
   refresh-token-ttl: 90d
   # Ciasteczko refresh tokenu dla web: Secure tylko przy HTTPS
   cookie-secure: ${COOKIE_SECURE:true}
+  # Pliki (załączniki, obrazy) na dysku
+  blobs:
+    dir: ${BLOBS_DIR:./data/blobs}
+    max-size: ${BLOBS_MAX_SIZE:100MB}
+  # Dodatkowe źródła dla CORS/WebSocket, np. aplikacja Tauri (oddzielone przecinkami)
+  cors-origins: ${CORS_ORIGINS:}
   # Pierwsze konto administratora (tworzone przy starcie, jeśli w bazie nie ma użytkowników)
   admin:
     email: ${ADMIN_EMAIL:}

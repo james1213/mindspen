@@ -8,6 +8,7 @@ import pl.notatki.server.sync.JdbcRecordStore;
 import pl.notatki.server.sync.SyncEngine;
 
 @Configuration
+@org.springframework.scheduling.annotation.EnableScheduling
 public class AppConfig {
 
     @Bean

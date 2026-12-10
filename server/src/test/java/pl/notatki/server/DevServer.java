@@ -46,6 +46,7 @@ public final class DevServer {
         setDefault("notatki.cookie-secure", "COOKIE_SECURE", "false");
         setDefault("notatki.admin.email", "ADMIN_EMAIL", DEV_ADMIN_EMAIL);
         setDefault("notatki.admin.password", "ADMIN_PASSWORD", DEV_ADMIN_PASSWORD);
+        setDefault("notatki.blobs.dir", "BLOBS_DIR", Path.of(".dev-blobs").toAbsolutePath().toString());
 
         System.out.println("Wbudowany PostgreSQL: " + dataDir + (fresh ? " (nowa baza)" : ""));
         SpringApplication.run(NotatkiApplication.class, args);

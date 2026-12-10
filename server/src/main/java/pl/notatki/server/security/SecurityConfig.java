@@ -1,7 +1,9 @@
 package pl.notatki.server.security;
 
 import java.security.SecureRandom;
+import java.time.Duration;
 import java.util.Base64;
+import java.util.List;
 import java.util.Set;
 
 import javax.crypto.SecretKey;
@@ -30,6 +32,10 @@ import org.springframework.security.oauth2.server.resource.web.DefaultBearerToke
 import org.springframework.security.oauth2.server.resource.web.authentication.BearerTokenAuthenticationFilter;
 import org.springframework.security.web.AuthenticationEntryPoint;
 import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.web.cors.CorsConfiguration;
+import org.springframework.web.cors.CorsConfigurationSource;
+import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
+import pl.notatki.server.sync.ws.WebSocketConfig;
 import pl.notatki.server.config.NotatkiProperties;
 import pl.notatki.server.error.ProblemWriter;
 
@@ -75,7 +81,7 @@ public class SecurityConfig {
 
     @Bean
     SecurityFilterChain api(HttpSecurity http, SessionActiveFilter sessionActiveFilter, ProblemWriter problems,
-                            JwtDecoder decoder) throws Exception {
+                            JwtDecoder decoder, NotatkiProperties props) throws Exception {
         AuthenticationEntryPoint entryPoint = (req, res, ex) -> {
             boolean expired = ex.getMessage() != null && ex.getMessage().toLowerCase().contains("expired");
             problems.write(res, HttpStatus.UNAUTHORIZED, expired ? "token_expired" : "unauthorized",
@@ -83,11 +89,14 @@ public class SecurityConfig {
         };
         http
                 .csrf(c -> c.disable()) // brak ciasteczek sesyjnych; ciasteczko refresh ma SameSite=Strict
+                .cors(c -> c.configurationSource(corsSource(props)))
                 .sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .authorizeHttpRequests(a -> a
                         .requestMatchers(HttpMethod.GET, "/api/v1/health").permitAll()
                         .requestMatchers(HttpMethod.POST, PUBLIC_POST.toArray(String[]::new)).permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/v1/invites/check/*").permitAll()
+                        // WebSocket uwierzytelnia się pierwszą wiadomością (token nie trafia do URL)
+                        .requestMatchers(HttpMethod.GET, WebSocketConfig.PATH).permitAll()
                         .requestMatchers("/error").permitAll()
                         .anyRequest().authenticated())
                 .oauth2ResourceServer(o -> o
@@ -110,13 +119,27 @@ public class SecurityConfig {
         return registration;
     }
 
+    /** CORS dla klientów spoza adresu aplikacji (np. Tauri). Tokeny idą w nagłówku, więc bez ciasteczek. */
+    private static CorsConfigurationSource corsSource(NotatkiProperties props) {
+        CorsConfiguration cors = new CorsConfiguration();
+        cors.setAllowedOrigins(props.allowedOrigins());
+        cors.setAllowedMethods(List.of("GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"));
+        cors.setAllowedHeaders(List.of("Authorization", "Content-Type"));
+        cors.setExposedHeaders(List.of("Retry-After"));
+        cors.setMaxAge(Duration.ofHours(1));
+        UrlBasedCorsConfigurationSource source = new UrlBasedCorsConfigurationSource();
+        source.registerCorsConfiguration("/api/**", cors);
+        return source;
+    }
+
     private static BearerTokenResolver bearerTokenResolver() {
         DefaultBearerTokenResolver delegate = new DefaultBearerTokenResolver();
         return request -> {
             String path = request.getRequestURI().substring(request.getContextPath().length());
             boolean isPublic = (HttpMethod.POST.matches(request.getMethod()) && PUBLIC_POST.contains(path))
                     || path.equals("/api/v1/health")
-                    || path.startsWith("/api/v1/invites/check/");
+                    || path.startsWith("/api/v1/invites/check/")
+                    || path.equals(WebSocketConfig.PATH);
             return isPublic ? null : delegate.resolve(request);
         };
     }

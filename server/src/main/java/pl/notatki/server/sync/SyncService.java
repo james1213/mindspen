@@ -4,6 +4,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 
+import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
@@ -39,6 +40,11 @@ public class SyncService {
      */
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public ObjectNode changes(UUID userId, long cursor, int limit, UUID notebookId) {
+        long purged = jdbc.sql("select purged_seq from sync_state where id = 1").query(Long.class).single();
+        if (cursor > 0 && cursor < purged) {
+            throw new ApiException(HttpStatus.GONE, "cursor_expired",
+                    "Kursor jest zbyt stary — zsynchronizuj od początku (cursor=0)");
+        }
         List<StoredRecord> records;
         List<ObjectNode> revoked = new ArrayList<>();
         if (notebookId != null) {
