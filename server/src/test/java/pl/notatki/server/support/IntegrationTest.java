@@ -2,6 +2,7 @@ package pl.notatki.server.support;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
 import java.util.UUID;
 
 import org.junit.jupiter.api.BeforeEach;
@@ -72,6 +73,11 @@ public abstract class IntegrationTest {
                     .content(body instanceof String s ? s : Fixtures.JSON.writeValueAsString(body));
         }
         MvcResult res = mvc.perform(req).andReturn();
+        List<String> contractErrors = Contract.responseErrors(res);
+        assertThat(contractErrors)
+                .as("Odpowiedź %s %s (%d) niezgodna z api/openapi.yaml", res.getRequest().getMethod(),
+                        res.getRequest().getRequestURI(), res.getResponse().getStatus())
+                .isEmpty();
         String text = res.getResponse().getContentAsString();
         boolean json = res.getResponse().getContentType() != null && res.getResponse().getContentType().contains("json");
         return new Response(res.getResponse().getStatus(),

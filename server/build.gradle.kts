@@ -36,6 +36,8 @@ dependencies {
     // PostgreSQL uruchamiany w testach bez Dockera
     testImplementation("io.zonky.test:embedded-postgres:2.2.3")
     testImplementation(enforcedPlatform("io.zonky.test.postgres:embedded-postgres-binaries-bom:18.7.0"))
+    // Sprawdzanie odpowiedzi HTTP w testach względem api/openapi.yaml
+    testImplementation("com.atlassian.oai:openapi-request-validator-core:3.0.0")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
 }
 
@@ -50,6 +52,8 @@ tasks.test {
     val fixturesDir = (findProperty("fixturesDir") as String?) ?: file("../api/fixtures").absolutePath
     systemProperty("fixtures.dir", fixturesDir)
     inputs.dir(fixturesDir)
+    systemProperty("openapi.spec", file("../api/openapi.yaml").absolutePath)
+    inputs.file("../api/openapi.yaml")
     testLogging {
         events("failed")
         exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL

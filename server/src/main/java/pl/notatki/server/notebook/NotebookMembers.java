@@ -30,7 +30,8 @@ public class NotebookMembers {
                                    @NotNull @Pattern(regexp = "editor|viewer") String role) {
     }
 
-    public record UpdateMemberRequest(@NotNull @Pattern(regexp = "editor|viewer") String role) {
+    /** Rola `owner` oznacza przekazanie notatnika. */
+    public record UpdateMemberRequest(@NotNull @Pattern(regexp = "owner|editor|viewer") String role) {
     }
 
     private final JdbcRecordStore store;
@@ -81,7 +82,8 @@ public class NotebookMembers {
         requireOwner(caller, notebookId);
         String current = store.memberRole(notebookId, userId).orElseThrow(ApiException::notFound);
         if (current.equals("owner")) throw ApiException.forbidden();
-        engine.putMember(caller, notebookId, userId, req.role());
+        if (req.role().equals("owner")) engine.transferOwnership(caller, notebookId, userId);
+        else engine.putMember(caller, notebookId, userId, req.role());
         UserRepository.UserRow user = users.findById(userId).orElseThrow();
         return new MemberDto(user.id(), user.displayName(), user.email(), req.role());
     }

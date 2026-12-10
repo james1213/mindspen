@@ -255,9 +255,7 @@
           {
             "opId": "0190a000-0000-7000-8009-000000000001",
             "status": "rejected",
-            "reason": "parent_not_found",
-            "record": null,
-            "conflictCopy": null
+            "reason": "parent_not_found"
           }
         ]
       }

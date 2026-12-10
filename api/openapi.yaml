@@ -379,7 +379,10 @@ paths:
     patch:
       tags: [notebooks]
       operationId: updateNotebookMember
-      summary: Zmiana roli członka (tylko właściciel)
+      summary: Zmiana roli członka albo przekazanie notatnika (tylko właściciel)
+      description: |
+        Rola `owner` przekazuje notatnik tej osobie — dotychczasowy właściciel zostaje edytorem,
+        a `ownerId` notatnika się zmienia.
       requestBody:
         required: true
         content:
@@ -548,6 +551,8 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '413':
           $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
 
 components:
   securitySchemes:
@@ -633,6 +638,12 @@ components:
         application/problem+json:
           schema:
             $ref: '#/components/schemas/Problem'
+    UnsupportedMediaType:
+      description: Zły Content-Type — pliki wysyła się jako `application/octet-stream` (`validation_failed`)
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
     TooManyRequests:
       description: Za dużo prób (`rate_limited`)
       headers:
@@ -661,8 +672,9 @@ components:
       maxLength: 128
       example: a0
     Email:
+      description: Adres e-mail; serwer zapisuje go małymi literami. Dozwolone są też domeny lokalne (np. `.local`).
       type: string
-      format: email
+      pattern: '^[^@\s]+@[^@\s]+$'
       maxLength: 254
     Password:
       type: string
@@ -680,9 +692,10 @@ components:
 
     Problem:
       type: object
-      required: [type, title, status, code]
+      required: [title, status, code]
       properties:
         type:
+          description: Brak pola oznacza `about:blank` (RFC 9457)
           type: string
           example: about:blank
         title:
@@ -859,8 +872,9 @@ components:
           $ref: '#/components/schemas/Uuid'
         email:
           description: Jeśli podany — rejestracja możliwa tylko na ten adres
-          allOf:
-            - $ref: '#/components/schemas/Email'
+          type: string
+          pattern: '^[^@\s]+@[^@\s]+$'
+          maxLength: 254
           nullable: true
         createdAt:
           type: string
@@ -873,15 +887,16 @@ components:
           format: date-time
           nullable: true
         usedBy:
-          allOf:
-            - $ref: '#/components/schemas/Uuid'
+          type: string
+          format: uuid
           nullable: true
     CreateInviteRequest:
       type: object
       properties:
         email:
-          allOf:
-            - $ref: '#/components/schemas/Email'
+          type: string
+          pattern: '^[^@\s]+@[^@\s]+$'
+          maxLength: 254
           nullable: true
         expiresInDays:
           type: integer
@@ -907,8 +922,9 @@ components:
         valid:
           type: boolean
         email:
-          allOf:
-            - $ref: '#/components/schemas/Email'
+          type: string
+          pattern: '^[^@\s]+@[^@\s]+$'
+          maxLength: 254
           nullable: true
         expiresAt:
           type: string
@@ -945,23 +961,40 @@ components:
       required: [role]
       properties:
         role:
+          description: '`owner` = przekazanie notatnika'
           type: string
-          enum: [editor, viewer]
+          enum: [owner, editor, viewer]
 
     # ------------------------------------------------------------ rekordy synchronizacji
     EntityType:
       type: string
       enum: [notebook, notebookMember, note, block, tag, noteTag, attachment]
 
-    RecordMeta:
-      description: Pola wspólne dla wszystkich synchronizowanych rekordów
+    # Rekordy są zapisane płasko (bez allOf), żeby walidatory i generatory kodu działały bez niespodzianek.
+    # Pola meta (id … deleted) są wspólne dla wszystkich rekordów — README, rozdział 3.
+    NotebookRecord:
       type: object
-      required: [id, entity, version, seq, createdAt, createdBy, updatedAt, updatedBy, deleted]
+      required:
+      - id
+      - entity
+      - version
+      - seq
+      - createdAt
+      - createdBy
+      - updatedAt
+      - updatedBy
+      - deleted
+      - kind
+      - name
+      - icon
+      - ownerId
       properties:
         id:
           $ref: '#/components/schemas/Uuid'
         entity:
-          $ref: '#/components/schemas/EntityType'
+          type: string
+          enum:
+          - notebook
         version:
           description: 1 po utworzeniu, +1 przy każdej zmianie (nadaje serwer)
           type: integer
@@ -986,63 +1019,137 @@ components:
           $ref: '#/components/schemas/Uuid'
         deleted:
           type: boolean
-
-    NotebookRecord:
-      allOf:
-        - $ref: '#/components/schemas/RecordMeta'
-        - type: object
-          required: [kind, name, icon, ownerId]
-          properties:
-            kind:
-              type: string
-              enum: [inbox, regular]
-            name:
-              type: string
-              minLength: 1
-              maxLength: 200
-            icon:
-              description: Emoji
-              type: string
-              maxLength: 16
-              nullable: true
-            ownerId:
-              $ref: '#/components/schemas/Uuid'
-
+        kind:
+          type: string
+          enum:
+          - inbox
+          - regular
+        name:
+          type: string
+          minLength: 1
+          maxLength: 200
+        icon:
+          description: Emoji
+          type: string
+          maxLength: 16
+          nullable: true
+        ownerId:
+          $ref: '#/components/schemas/Uuid'
     NotebookMemberRecord:
-      allOf:
-        - $ref: '#/components/schemas/RecordMeta'
-        - type: object
-          required: [notebookId, userId, role, displayName]
-          properties:
-            notebookId:
-              $ref: '#/components/schemas/Uuid'
-            userId:
-              $ref: '#/components/schemas/Uuid'
-            role:
-              $ref: '#/components/schemas/MemberRole'
-            displayName:
-              type: string
-
+      type: object
+      required:
+      - id
+      - entity
+      - version
+      - seq
+      - createdAt
+      - createdBy
+      - updatedAt
+      - updatedBy
+      - deleted
+      - notebookId
+      - userId
+      - role
+      - displayName
+      properties:
+        id:
+          $ref: '#/components/schemas/Uuid'
+        entity:
+          type: string
+          enum:
+          - notebookMember
+        version:
+          description: 1 po utworzeniu, +1 przy każdej zmianie (nadaje serwer)
+          type: integer
+          format: int64
+          minimum: 1
+        seq:
+          description: Pozycja w dzienniku zmian serwera (kursor)
+          type: integer
+          format: int64
+          minimum: 1
+        createdAt:
+          description: Czas utworzenia na urządzeniu (niezmienny)
+          type: string
+          format: date-time
+        createdBy:
+          $ref: '#/components/schemas/Uuid'
+        updatedAt:
+          description: Czas ostatniej zmiany na serwerze
+          type: string
+          format: date-time
+        updatedBy:
+          $ref: '#/components/schemas/Uuid'
+        deleted:
+          type: boolean
+        notebookId:
+          $ref: '#/components/schemas/Uuid'
+        userId:
+          $ref: '#/components/schemas/Uuid'
+        role:
+          $ref: '#/components/schemas/MemberRole'
+        displayName:
+          type: string
     NoteRecord:
-      allOf:
-        - $ref: '#/components/schemas/RecordMeta'
-        - type: object
-          required: [notebookId, pinned, trashedAt, editedAt]
-          properties:
-            notebookId:
-              $ref: '#/components/schemas/Uuid'
-            pinned:
-              type: boolean
-            trashedAt:
-              description: Kiedy przeniesiono do kosza; null = poza koszem
-              type: string
-              format: date-time
-              nullable: true
-            editedAt:
-              description: Ostatnia edycja treści na urządzeniu (sortowanie listy)
-              type: string
-              format: date-time
-
+      type: object
+      required:
+      - id
+      - entity
+      - version
+      - seq
+      - createdAt
+      - createdBy
+      - updatedAt
+      - updatedBy
+      - deleted
+      - notebookId
+      - pinned
+      - trashedAt
+      - editedAt
+      properties:
+        id:
+          $ref: '#/components/schemas/Uuid'
+        entity:
+          type: string
+          enum:
+          - note
+        version:
+          description: 1 po utworzeniu, +1 przy każdej zmianie (nadaje serwer)
+          type: integer
+          format: int64
+          minimum: 1
+        seq:
+          description: Pozycja w dzienniku zmian serwera (kursor)
+          type: integer
+          format: int64
+          minimum: 1
+        createdAt:
+          description: Czas utworzenia na urządzeniu (niezmienny)
+          type: string
+          format: date-time
+        createdBy:
+          $ref: '#/components/schemas/Uuid'
+        updatedAt:
+          description: Czas ostatniej zmiany na serwerze
+          type: string
+          format: date-time
+        updatedBy:
+          $ref: '#/components/schemas/Uuid'
+        deleted:
+          type: boolean
+        notebookId:
+          $ref: '#/components/schemas/Uuid'
+        pinned:
+          type: boolean
+        trashedAt:
+          description: Kiedy przeniesiono do kosza; null = poza koszem
+          type: string
+          format: date-time
+          nullable: true
+        editedAt:
+          description: Ostatnia edycja treści na urządzeniu (sortowanie listy)
+          type: string
+          format: date-time
     BlockType:
       type: string
       enum: [paragraph, heading, bullet, numbered, checkbox, quote, code, divider, image, file]
@@ -1071,118 +1178,288 @@ components:
           nullable: true
 
     BlockRecord:
-      allOf:
-        - $ref: '#/components/schemas/RecordMeta'
-        - type: object
-          required: [noteId, position, type, text, marks, level, indent, checked, language, attachmentId, conflictOf, contentVersion]
-          properties:
-            noteId:
-              $ref: '#/components/schemas/Uuid'
-            position:
-              $ref: '#/components/schemas/OrderKey'
-            type:
-              $ref: '#/components/schemas/BlockType'
-            text:
-              type: string
-              maxLength: 100000
-            marks:
-              type: array
-              maxItems: 2000
-              items:
-                $ref: '#/components/schemas/Mark'
-            level:
-              description: Tylko dla `heading` (1–3)
-              type: integer
-              minimum: 1
-              maximum: 3
-              nullable: true
-            indent:
-              description: Wcięcie list (0–6)
-              type: integer
-              minimum: 0
-              maximum: 6
-            checked:
-              description: Tylko dla `checkbox`
-              type: boolean
-            language:
-              description: Tylko dla `code`
-              type: string
-              maxLength: 32
-              nullable: true
-            attachmentId:
-              description: Tylko dla `image` i `file`
-              allOf:
-                - $ref: '#/components/schemas/Uuid'
-              nullable: true
-            conflictOf:
-              description: Jeśli blok jest kopią konfliktową — id bloku oryginalnego
-              allOf:
-                - $ref: '#/components/schemas/Uuid'
-              nullable: true
-            contentVersion:
-              description: Wersja, w której ostatnio zmieniły się `text`/`marks` (nadaje serwer)
-              type: integer
-              format: int64
-              minimum: 1
-
+      type: object
+      required:
+      - id
+      - entity
+      - version
+      - seq
+      - createdAt
+      - createdBy
+      - updatedAt
+      - updatedBy
+      - deleted
+      - noteId
+      - position
+      - type
+      - text
+      - marks
+      - level
+      - indent
+      - checked
+      - language
+      - attachmentId
+      - conflictOf
+      - contentVersion
+      properties:
+        id:
+          $ref: '#/components/schemas/Uuid'
+        entity:
+          type: string
+          enum:
+          - block
+        version:
+          description: 1 po utworzeniu, +1 przy każdej zmianie (nadaje serwer)
+          type: integer
+          format: int64
+          minimum: 1
+        seq:
+          description: Pozycja w dzienniku zmian serwera (kursor)
+          type: integer
+          format: int64
+          minimum: 1
+        createdAt:
+          description: Czas utworzenia na urządzeniu (niezmienny)
+          type: string
+          format: date-time
+        createdBy:
+          $ref: '#/components/schemas/Uuid'
+        updatedAt:
+          description: Czas ostatniej zmiany na serwerze
+          type: string
+          format: date-time
+        updatedBy:
+          $ref: '#/components/schemas/Uuid'
+        deleted:
+          type: boolean
+        noteId:
+          $ref: '#/components/schemas/Uuid'
+        position:
+          $ref: '#/components/schemas/OrderKey'
+        type:
+          $ref: '#/components/schemas/BlockType'
+        text:
+          type: string
+          maxLength: 100000
+        marks:
+          type: array
+          maxItems: 2000
+          items:
+            $ref: '#/components/schemas/Mark'
+        level:
+          description: Tylko dla `heading` (1–3)
+          type: integer
+          minimum: 1
+          maximum: 3
+          nullable: true
+        indent:
+          description: Wcięcie list (0–6)
+          type: integer
+          minimum: 0
+          maximum: 6
+        checked:
+          description: Tylko dla `checkbox`
+          type: boolean
+        language:
+          description: Tylko dla `code`
+          type: string
+          maxLength: 32
+          nullable: true
+        attachmentId:
+          type: string
+          format: uuid
+          description: Tylko dla `image` i `file`
+          nullable: true
+        conflictOf:
+          type: string
+          format: uuid
+          description: Jeśli blok jest kopią konfliktową — id bloku oryginalnego
+          nullable: true
+        contentVersion:
+          description: Wersja, w której ostatnio zmieniły się `text`/`marks` (nadaje serwer)
+          type: integer
+          format: int64
+          minimum: 1
     TagRecord:
-      allOf:
-        - $ref: '#/components/schemas/RecordMeta'
-        - type: object
-          required: [ownerId, name]
-          properties:
-            ownerId:
-              $ref: '#/components/schemas/Uuid'
-            name:
-              type: string
-              minLength: 1
-              maxLength: 100
-
+      type: object
+      required:
+      - id
+      - entity
+      - version
+      - seq
+      - createdAt
+      - createdBy
+      - updatedAt
+      - updatedBy
+      - deleted
+      - ownerId
+      - name
+      properties:
+        id:
+          $ref: '#/components/schemas/Uuid'
+        entity:
+          type: string
+          enum:
+          - tag
+        version:
+          description: 1 po utworzeniu, +1 przy każdej zmianie (nadaje serwer)
+          type: integer
+          format: int64
+          minimum: 1
+        seq:
+          description: Pozycja w dzienniku zmian serwera (kursor)
+          type: integer
+          format: int64
+          minimum: 1
+        createdAt:
+          description: Czas utworzenia na urządzeniu (niezmienny)
+          type: string
+          format: date-time
+        createdBy:
+          $ref: '#/components/schemas/Uuid'
+        updatedAt:
+          description: Czas ostatniej zmiany na serwerze
+          type: string
+          format: date-time
+        updatedBy:
+          $ref: '#/components/schemas/Uuid'
+        deleted:
+          type: boolean
+        ownerId:
+          $ref: '#/components/schemas/Uuid'
+        name:
+          type: string
+          minLength: 1
+          maxLength: 100
     NoteTagRecord:
-      allOf:
-        - $ref: '#/components/schemas/RecordMeta'
-        - type: object
-          required: [ownerId, noteId, tagId]
-          properties:
-            ownerId:
-              $ref: '#/components/schemas/Uuid'
-            noteId:
-              $ref: '#/components/schemas/Uuid'
-            tagId:
-              $ref: '#/components/schemas/Uuid'
-
+      type: object
+      required:
+      - id
+      - entity
+      - version
+      - seq
+      - createdAt
+      - createdBy
+      - updatedAt
+      - updatedBy
+      - deleted
+      - ownerId
+      - noteId
+      - tagId
+      properties:
+        id:
+          $ref: '#/components/schemas/Uuid'
+        entity:
+          type: string
+          enum:
+          - noteTag
+        version:
+          description: 1 po utworzeniu, +1 przy każdej zmianie (nadaje serwer)
+          type: integer
+          format: int64
+          minimum: 1
+        seq:
+          description: Pozycja w dzienniku zmian serwera (kursor)
+          type: integer
+          format: int64
+          minimum: 1
+        createdAt:
+          description: Czas utworzenia na urządzeniu (niezmienny)
+          type: string
+          format: date-time
+        createdBy:
+          $ref: '#/components/schemas/Uuid'
+        updatedAt:
+          description: Czas ostatniej zmiany na serwerze
+          type: string
+          format: date-time
+        updatedBy:
+          $ref: '#/components/schemas/Uuid'
+        deleted:
+          type: boolean
+        ownerId:
+          $ref: '#/components/schemas/Uuid'
+        noteId:
+          $ref: '#/components/schemas/Uuid'
+        tagId:
+          $ref: '#/components/schemas/Uuid'
     AttachmentRecord:
-      allOf:
-        - $ref: '#/components/schemas/RecordMeta'
-        - type: object
-          required: [noteId, sha256, mimeType, fileName, size, width, height, thumbnailSha256]
-          properties:
-            noteId:
-              $ref: '#/components/schemas/Uuid'
-            sha256:
-              $ref: '#/components/schemas/Sha256'
-            mimeType:
-              type: string
-              maxLength: 255
-              example: image/webp
-            fileName:
-              type: string
-              maxLength: 255
-            size:
-              description: Rozmiar w bajtach
-              type: integer
-              format: int64
-              minimum: 0
-            width:
-              type: integer
-              nullable: true
-            height:
-              type: integer
-              nullable: true
-            thumbnailSha256:
-              allOf:
-                - $ref: '#/components/schemas/Sha256'
-              nullable: true
+      type: object
+      required:
+      - id
+      - entity
+      - version
+      - seq
+      - createdAt
+      - createdBy
+      - updatedAt
+      - updatedBy
+      - deleted
+      - noteId
+      - sha256
+      - mimeType
+      - fileName
+      - size
+      - width
+      - height
+      - thumbnailSha256
+      properties:
+        id:
+          $ref: '#/components/schemas/Uuid'
+        entity:
+          type: string
+          enum:
+          - attachment
+        version:
+          description: 1 po utworzeniu, +1 przy każdej zmianie (nadaje serwer)
+          type: integer
+          format: int64
+          minimum: 1
+        seq:
+          description: Pozycja w dzienniku zmian serwera (kursor)
+          type: integer
+          format: int64
+          minimum: 1
+        createdAt:
+          description: Czas utworzenia na urządzeniu (niezmienny)
+          type: string
+          format: date-time
+        createdBy:
+          $ref: '#/components/schemas/Uuid'
+        updatedAt:
+          description: Czas ostatniej zmiany na serwerze
+          type: string
+          format: date-time
+        updatedBy:
+          $ref: '#/components/schemas/Uuid'
+        deleted:
+          type: boolean
+        noteId:
+          $ref: '#/components/schemas/Uuid'
+        sha256:
+          $ref: '#/components/schemas/Sha256'
+        mimeType:
+          type: string
+          maxLength: 255
+          example: image/webp
+        fileName:
+          type: string
+          maxLength: 255
+        size:
+          description: Rozmiar w bajtach
+          type: integer
+          format: int64
+          minimum: 0
+        width:
+          type: integer
+          nullable: true
+        height:
+          type: integer
+          nullable: true
+        thumbnailSha256:
+          type: string
+          pattern: ^[0-9a-f]{64}$
+          nullable: true
 
     SyncRecord:
       oneOf:
@@ -1311,12 +1588,12 @@ components:
           maxLength: 32
           nullable: true
         attachmentId:
-          allOf:
-            - $ref: '#/components/schemas/Uuid'
+          type: string
+          format: uuid
           nullable: true
         conflictOf:
-          allOf:
-            - $ref: '#/components/schemas/Uuid'
+          type: string
+          format: uuid
           nullable: true
         createdAt:
           type: string
@@ -1376,8 +1653,8 @@ components:
           type: integer
           nullable: true
         thumbnailSha256:
-          allOf:
-            - $ref: '#/components/schemas/Sha256'
+          type: string
+          pattern: '^[0-9a-f]{64}$'
           nullable: true
         createdAt:
           type: string
@@ -1501,8 +1778,9 @@ components:
         - validation_failed
 
     PushResult:
+      description: Pola `reason`, `record` i `conflictCopy` są pomijane, gdy nie mają wartości.
       type: object
-      required: [opId, status, reason, record, conflictCopy]
+      required: [opId, status]
       properties:
         opId:
           $ref: '#/components/schemas/Uuid'
@@ -1512,17 +1790,14 @@ components:
           description: Tylko dla `rejected`
           allOf:
             - $ref: '#/components/schemas/RejectReason'
-          nullable: true
         record:
-          description: Aktualny stan rekordu na serwerze (null, gdy nie istnieje lub użytkownik nie może go czytać)
+          description: Aktualny stan rekordu na serwerze (brak, gdy nie istnieje lub użytkownik nie może go czytać)
           allOf:
             - $ref: '#/components/schemas/SyncRecord'
-          nullable: true
         conflictCopy:
           description: Tylko dla `conflict` — nowo utworzona kopia konfliktowa bloku
           allOf:
             - $ref: '#/components/schemas/BlockRecord'
-          nullable: true
 
     PushResponse:
       type: object

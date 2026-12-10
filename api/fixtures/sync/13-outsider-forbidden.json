@@ -252,9 +252,7 @@
           {
             "opId": "0190a000-0000-7000-8009-000000000001",
             "status": "rejected",
-            "reason": "forbidden",
-            "record": null,
-            "conflictCopy": null
+            "reason": "forbidden"
           }
         ]
       }

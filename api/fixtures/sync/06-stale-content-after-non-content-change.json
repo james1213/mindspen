@@ -267,7 +267,6 @@
           {
             "opId": "0190a000-0000-7000-8009-000000000001",
             "status": "applied",
-            "reason": null,
             "record": {
               "id": "0190a000-0000-7000-8003-000000000002",
               "entity": "block",
@@ -290,8 +289,7 @@
               "updatedAt": "2026-12-08T12:00:00Z",
               "updatedBy": "0190a000-0000-7000-8000-0000000000a1",
               "deleted": false
-            },
-            "conflictCopy": null
+            }
           }
         ]
       },
@@ -300,7 +298,6 @@
           {
             "opId": "0190a000-0000-7000-8009-000000000002",
             "status": "applied",
-            "reason": null,
             "record": {
               "id": "0190a000-0000-7000-8003-000000000002",
               "entity": "block",
@@ -323,8 +320,7 @@
               "updatedAt": "2026-12-08T12:00:00Z",
               "updatedBy": "0190a000-0000-7000-8000-0000000000b1",
               "deleted": false
-            },
-            "conflictCopy": null
+            }
           }
         ]
       }

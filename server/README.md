@@ -1,4 +1,4 @@
-# Serwer — wersja 0.2
+# Serwer — wersja 0.3
 
 Java 21, Spring Boot 4.2, PostgreSQL 18. Implementuje kontrakt z [`../api`](../api/README.md).
 
@@ -34,6 +34,9 @@ Java 21, Spring Boot 4.2, PostgreSQL 18. Implementuje kontrakt z [`../api`](../a
 | `WebSocketTest` | powiadomienia tylko o widocznych zmianach, ping, odrzucenie złego tokenu, zamknięcie po wylogowaniu |
 
 PostgreSQL w testach uruchamia się sam (biblioteka zonky embedded-postgres) — Docker nie jest potrzebny.
+
+**Każda odpowiedź HTTP w testach jest sprawdzana względem [`api/openapi.yaml`](../api/openapi.yaml)**
+(status, typ treści, schemat JSON — `support/Contract.java`). Niezgodność serwera z kontraktem kończy test błędem.
 
 ## Konfiguracja (zmienne środowiskowe)
 
@@ -89,6 +92,4 @@ Najważniejsze decyzje:
 ## Jeszcze nie zrobione
 
 - Docker Compose i wdrożenie na VPS (`deploy/`).
-- Automatyczna walidacja odpowiedzi HTTP względem `openapi.yaml` w testach.
-- Przekazanie notatnika innemu właścicielowi.
 - Przechowywanie plików w S3 (przy przenosinach do chmury).

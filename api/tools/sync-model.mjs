@@ -220,8 +220,13 @@ export class SyncServer {
     return { results };
   }
 
+  /** Wynik zmiany; puste pola są pomijane (PushResult w openapi.yaml). */
   result(opId, status, reason, record, conflictCopy = null) {
-    return { opId, status, reason, record: record ? clone(record) : null, conflictCopy: conflictCopy ? clone(conflictCopy) : null };
+    const r = { opId, status };
+    if (reason) r.reason = reason;
+    if (record) r.record = clone(record);
+    if (conflictCopy) r.conflictCopy = clone(conflictCopy);
+    return r;
   }
 
   applyOne(userId, change) {

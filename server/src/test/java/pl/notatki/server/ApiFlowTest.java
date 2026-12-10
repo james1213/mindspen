@@ -51,7 +51,13 @@ class ApiFlowTest extends IntegrationTest {
         assertThat(invalid.code()).isEqualTo("validation_failed");
         assertThat(invalid.body().get("errors").size()).isEqualTo(2);
 
-        Response garbage = call(get("/api/v1/me"), "nie.jest.tokenem", null);
+        // Błędy zgłaszane przez samego Springa też mają pole code
+        String admin = adminToken();
+        Response wrongMethod = call(delete("/api/v1/me"), admin, null);
+        assertThat(wrongMethod.status()).isEqualTo(405);
+        assertThat(wrongMethod.code()).isEqualTo("validation_failed");
+
+                Response garbage = call(get("/api/v1/me"), "nie.jest.tokenem", null);
         assertThat(garbage.status()).isEqualTo(401);
     }
 
@@ -107,7 +113,7 @@ class ApiFlowTest extends IntegrationTest {
                 {"changes":[{"opId":"%s","entity":"block","id":"%s","baseVersion":1,"patch":{"checked":true}}]}"""
                 .formatted(uuid(), block));
         assertThat(foreign.body().get("results").get(0).get("reason").asString()).isEqualTo("forbidden");
-        assertThat(foreign.body().get("results").get(0).get("record").isNull()).isTrue();
+        assertThat(foreign.body().get("results").get(0).has("record")).isFalse();
 
         // Pull: Bartek widzi swoją Skrzynkę, członkostwo, notatkę i blok — i nic z danych administratora
         Response pull = call(get("/api/v1/sync/changes?cursor=0"), bartek, null);

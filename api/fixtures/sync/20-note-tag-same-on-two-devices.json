@@ -277,7 +277,6 @@
           {
             "opId": "0190a000-0000-7000-8009-000000000001",
             "status": "applied",
-            "reason": null,
             "record": {
               "id": "0190a000-0000-7000-8004-000000000001",
               "entity": "tag",
@@ -290,13 +289,11 @@
               "updatedAt": "2026-12-08T12:00:00Z",
               "updatedBy": "0190a000-0000-7000-8000-0000000000b1",
               "deleted": false
-            },
-            "conflictCopy": null
+            }
           },
           {
             "opId": "0190a000-0000-7000-8009-000000000002",
             "status": "applied",
-            "reason": null,
             "record": {
               "id": "317362c4-67a1-3f94-bea4-c9311f683098",
               "entity": "noteTag",
@@ -310,8 +307,7 @@
               "updatedAt": "2026-12-08T12:00:00Z",
               "updatedBy": "0190a000-0000-7000-8000-0000000000b1",
               "deleted": false
-            },
-            "conflictCopy": null
+            }
           }
         ]
       },
@@ -320,7 +316,6 @@
           {
             "opId": "0190a000-0000-7000-8009-000000000003",
             "status": "applied",
-            "reason": null,
             "record": {
               "id": "317362c4-67a1-3f94-bea4-c9311f683098",
               "entity": "noteTag",
@@ -334,8 +329,7 @@
               "updatedAt": "2026-12-08T12:00:00Z",
               "updatedBy": "0190a000-0000-7000-8000-0000000000b1",
               "deleted": false
-            },
-            "conflictCopy": null
+            }
           }
         ]
       }

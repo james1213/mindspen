@@ -8,7 +8,7 @@ błąd jest w implementacji albo trzeba najpierw zmienić kontrakt.
 |---|---|
 | [`openapi.yaml`](openapi.yaml) | Wszystkie endpointy HTTP i struktury danych |
 | [`fixtures/`](fixtures/) | Wspólne przypadki testowe w JSON — uruchamiane przez testy w Javie, Kotlinie i TypeScripcie |
-| [`tools/`](tools/) | Implementacja referencyjna (Node.js, bez zależności), która generuje i sprawdza `fixtures/` |
+| [`tools/`](tools/) | Implementacja referencyjna (Node.js, bez zależności), która generuje i sprawdza `fixtures/`, oraz `check-contract.py` — spójność `openapi.yaml` i przypadków testowych |
 
 Generowanie kodu z `openapi.yaml`:
 
@@ -160,6 +160,8 @@ Uprawnienia są nadawane **na poziomie notatnika**:
 - Utworzenie notatnika (`notebook`) robi z autora jego właściciela (serwer tworzy rekord `notebookMember`).
 - Członków dodaje i zmienia tylko właściciel (`/notebooks/{id}/members`, role `editor`/`viewer`). Członek może sam
   opuścić notatnik; właściciel nie może. Ponowne dodanie usuniętej osoby przywraca ten sam rekord członkostwa.
+- Właściciel może **przekazać notatnik** innemu członkowi (`PATCH …/members/{userId}` z rolą `owner`): ta osoba
+  zostaje właścicielem, dotychczasowy właściciel — edytorem, a `notebook.ownerId` się zmienia.
 - Rejestracja jest **tylko na zaproszenie** (link generuje administrator).
 
 ## 6. Synchronizacja
@@ -186,7 +188,8 @@ Klient wysyła listę zmian (maks. 500), przetwarzanych **po kolei**:
   (notatka przed jej blokami).
 
 Wynik każdej zmiany: `applied`, `conflict` albo `rejected` (+ `reason`), aktualny stan rekordu
-z serwera (`record`), a przy konflikcie dodatkowo kopia konfliktowa (`conflictCopy`).
+z serwera (`record`), a przy konflikcie dodatkowo kopia konfliktowa (`conflictCopy`). Pola bez wartości
+są pomijane (np. `record` przy odrzuceniu rekordu, którego użytkownik nie może czytać).
 
 #### Reguły rozstrzygania (w tej kolejności)
 
@@ -349,7 +352,10 @@ Pliki w `fixtures/` są generowane — nie edytuj ich ręcznie:
 ```
 node api/tools/build-fixtures.mjs           # wygeneruj ponownie
 node api/tools/build-fixtures.mjs --check   # sprawdź, czy są aktualne (np. w CI)
+python api/tools/check-contract.py api      # spójność openapi.yaml i przypadków testowych
 ```
+
+Testy serwera dodatkowo sprawdzają **każdą odpowiedź HTTP** względem `openapi.yaml` (status, typ treści, schemat JSON).
 
 Scenariusze definiuje się w [`tools/build-fixtures.mjs`](tools/build-fixtures.mjs), a reguły
 synchronizacji liczy implementacja referencyjna [`tools/sync-model.mjs`](tools/sync-model.mjs).

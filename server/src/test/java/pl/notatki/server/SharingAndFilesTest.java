@@ -121,6 +121,25 @@ class SharingAndFilesTest extends IntegrationTest {
         // Ponowne zaproszenie przywraca to samo członkostwo
         assertThat(call(post(members(family)), annaToken, "{\"email\":\"bartek@test.local\",\"role\":\"viewer\"}").status())
                 .isEqualTo(201);
+
+        // Anna przekazuje notatnik Bartkowi: on zostaje właścicielem, ona edytorem
+        String annaId = anna.get("user").get("id").asString();
+        Response transferred = call(patch(members(family) + "/" + bartekId), annaToken, "{\"role\":\"owner\"}");
+        assertThat(transferred.status()).as(transferred.body().toString()).isEqualTo(200);
+        assertThat(transferred.body().get("role").asString()).isEqualTo("owner");
+        JsonNode after = call(get(members(family)), bartek, null).body();
+        assertThat(after.get(0).get("userId").asString()).isEqualTo(bartekId);
+        assertThat(after.get(1).get("role").asString()).isEqualTo("editor");
+        JsonNode notebook = null;
+        for (JsonNode r : call(get("/api/v1/sync/changes?cursor=0&notebookId=" + family), bartek, null).body().get("records")) {
+            if (r.get("entity").asString().equals("notebook")) notebook = r;
+        }
+        assertThat(notebook).isNotNull();
+        assertThat(notebook.get("ownerId").asString()).isEqualTo(bartekId);
+        // Anna nie jest już właścicielką: nie może zmieniać ról, za to może opuścić notatnik
+        assertThat(call(patch(members(family) + "/" + bartekId), annaToken, "{\"role\":\"viewer\"}").status())
+                .isEqualTo(403);
+        assertThat(call(delete(members(family) + "/" + annaId), annaToken, null).status()).isEqualTo(204);
     }
 
     @Test

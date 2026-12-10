@@ -248,6 +248,17 @@ public final class SyncEngine {
         return m;
     }
 
+    /** Przekazuje notatnik innemu członkowi: on zostaje właścicielem, dotychczasowy właściciel — edytorem. */
+    public void transferOwnership(UUID actor, UUID notebookId, UUID newOwner) {
+        store.lockForWrite();
+        putMember(actor, notebookId, newOwner, "owner");
+        putMember(actor, notebookId, actor, "editor");
+        StoredRecord notebook = store.find(NOTEBOOK, notebookId).orElseThrow();
+        ObjectNode p = F.objectNode();
+        p.put("ownerId", newOwner.toString());
+        applyFields(notebook, p, actor, false, now());
+    }
+
     /** Usuwa członkostwo (tombstone — klient usuwa wtedy lokalnie cały notatnik). */
     public void removeMember(UUID actor, UUID notebookId, UUID userId) {
         store.lockForWrite();
@@ -458,13 +469,13 @@ public final class SyncEngine {
     // =============================================================================== wyniki
 
     private static ObjectNode result(UUID opId, String status, String reason, StoredRecord record, StoredRecord copy) {
+        // Puste pola są pomijane (PushResult w openapi.yaml)
         ObjectNode r = F.objectNode();
         r.put("opId", opId.toString());
         r.put("status", status);
-        if (reason == null) r.putNull("reason");
-        else r.put("reason", reason);
-        r.set("record", record == null ? F.nullNode() : record.toJson());
-        r.set("conflictCopy", copy == null ? F.nullNode() : copy.toJson());
+        if (reason != null) r.put("reason", reason);
+        if (record != null) r.set("record", record.toJson());
+        if (copy != null) r.set("conflictCopy", copy.toJson());
         return r;
     }
 
