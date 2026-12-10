@@ -18,7 +18,7 @@ Najważniejsze założenia:
 | [`android/`](android/README.md) | Aplikacja na Androida z szybkim zapisem (skrót, kafelek, „Udostępnij”) | Kotlin, Jetpack Compose, Room, WorkManager | 🚧 wersja 0.1 |
 | `web/` | Aplikacja webowa (PWA), wspólna z wersją na Windows | TypeScript, React, Vite | ⏳ |
 | `desktop/` | Aplikacja na Windows opakowująca `web/` | Tauri 2 | ⏳ |
-| `deploy/` | Wdrożenie na VPS | Docker Compose, Caddy, restic | ⏳ |
+| [`deploy/`](deploy/README.md) | Wdrożenie na VPS | Docker Compose, Caddy, PostgreSQL 18, restic | ✅ gotowe do uruchomienia |
 
 ## Kolejność prac
 

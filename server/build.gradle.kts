@@ -5,7 +5,7 @@ plugins {
 }
 
 group = "pl.notatki"
-version = "0.1.0"
+version = "0.3.0"
 
 java {
     toolchain {
@@ -39,6 +39,11 @@ dependencies {
     // Sprawdzanie odpowiedzi HTTP w testach względem api/openapi.yaml
     testImplementation("com.atlassian.oai:openapi-request-validator-core:3.0.0")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
+}
+
+// Stała nazwa pliku — łatwiej w Dockerfile
+tasks.named<org.springframework.boot.gradle.tasks.bundling.BootJar>("bootJar") {
+    archiveFileName = "app.jar"
 }
 
 tasks.withType<JavaCompile> {

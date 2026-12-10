@@ -89,7 +89,11 @@ Najważniejsze decyzje:
 - **Sprzątanie** codziennie o 3:30 (`notatki.maintenance-cron`): tombstones i wpisy utraty dostępu > 90 dni
   (kursor sprzed nich → `410`), wyniki push > 30 dni, pliki bez załącznika > 7 dni.
 
+## Obraz Dockera
+
+`server/Dockerfile` buduje `app.jar` w kontenerze i uruchamia go jako użytkownik bez uprawnień roota
+(UID 10001, pliki w `/data/blobs`). Wdrożenie: [deploy/README.md](../deploy/README.md).
+
 ## Jeszcze nie zrobione
 
-- Docker Compose i wdrożenie na VPS (`deploy/`).
 - Przechowywanie plików w S3 (przy przenosinach do chmury).

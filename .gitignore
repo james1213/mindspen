@@ -43,3 +43,7 @@ server/data/
 
 # Kotlin 2.x
 .kotlin/
+
+# Dane wdrożenia na VPS
+deploy/data/
+deploy/backups/

@@ -1,0 +1,7 @@
+.gradle/
+build/
+.dev-db/
+.dev-blobs/
+data/
+src/test/
+*.log

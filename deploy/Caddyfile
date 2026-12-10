@@ -1,0 +1,27 @@
+# Caddy sam pobiera i odnawia certyfikat HTTPS (Let's Encrypt) dla domeny z .env.
+{
+	email {$ACME_EMAIL}
+}
+
+{$DOMAIN} {
+	encode zstd gzip
+
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "no-referrer"
+		-Server
+	}
+
+	# API i WebSocket (/api/v1/sync/ws) — serwer w Javie
+	handle /api/* {
+		reverse_proxy server:8080
+	}
+
+	# Aplikacja webowa (na razie strona informacyjna; później zbudowana PWA)
+	handle {
+		root * /srv/site
+		try_files {path} /index.html
+		file_server
+	}
+}

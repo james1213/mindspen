@@ -1,0 +1,79 @@
+# Notatki — wdrożenie na jednym VPS.
+# Uruchomienie (w katalogu deploy/):  docker compose up -d --build
+# Konfiguracja w pliku .env (wzór: .env.example).
+
+name: notatki
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  db:
+    image: postgres:18-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-notatki}
+      POSTGRES_USER: ${POSTGRES_USER:-notatki}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Ustaw POSTGRES_PASSWORD w pliku .env}
+    volumes:
+      # PostgreSQL 18: dane w podkatalogu wersji, montujemy katalog nadrzędny
+      - db-data:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    logging: *logging
+
+  server:
+    build: ../server
+    image: notatki-server:latest
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: jdbc:postgresql://db:5432/${POSTGRES_DB:-notatki}
+      DATABASE_USER: ${POSTGRES_USER:-notatki}
+      DATABASE_PASSWORD: ${POSTGRES_PASSWORD}
+      JWT_SECRET: ${JWT_SECRET:?Ustaw JWT_SECRET w pliku .env}
+      PUBLIC_URL: https://${DOMAIN:?Ustaw DOMAIN w pliku .env}
+      COOKIE_SECURE: "true"
+      CORS_ORIGINS: ${CORS_ORIGINS:-}
+      ADMIN_EMAIL: ${ADMIN_EMAIL:-}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
+      ADMIN_DISPLAY_NAME: ${ADMIN_DISPLAY_NAME:-Administrator}
+      BLOBS_MAX_SIZE: ${BLOBS_MAX_SIZE:-100MB}
+    volumes:
+      # Pliki na dysku VPS (katalog musi należeć do UID 10001 — patrz README)
+      - ./data/blobs:/data/blobs
+    mem_limit: 1g
+    logging: *logging
+    # Port 8080 nie jest wystawiony na zewnątrz — ruch idzie tylko przez Caddy
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on:
+      - server
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      DOMAIN: ${DOMAIN}
+      ACME_EMAIL: ${ACME_EMAIL:?Ustaw ACME_EMAIL w pliku .env}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./site:/srv/site:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    logging: *logging
+
+volumes:
+  db-data:
+  caddy-data:
+  caddy-config:
