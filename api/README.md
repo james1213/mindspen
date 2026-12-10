@@ -12,13 +12,14 @@ błąd jest w implementacji albo trzeba najpierw zmienić kontrakt.
 
 Generowanie kodu z `openapi.yaml`:
 
-- **Serwer:** `openapi-generator` (generator `spring`, `interfaceOnly=true`, `openApiNullable=true`) — kontrolery implementują wygenerowane interfejsy.
+- **Serwer:** bez generowania — rekordy synchronizacji są obsługiwane jako JSON (pola encji w `jsonb`), a pozostałe
+  DTO napisane ręcznie. Zgodność pilnują testy na `fixtures/` (patrz [`server/README.md`](../server/README.md)).
 - **Android:** `openapi-generator` (generator `kotlin`, biblioteka `jvm-retrofit2`,
   `serializationLibrary=kotlinx_serialization`) — modele rekordów i odpowiedzi.
 - **Web/Windows:** `openapi-typescript` + `openapi-fetch`.
 
 > **Ważne przy łatkach (patch):** pole *nieobecne* oznacza „bez zmian”, a pole z wartością `null`
-> oznacza „ustaw null”. W Javie (serwer) wymaga to `JsonNullable` (opcja `openApiNullable=true`).
+> oznacza „ustaw null”. Serwer czyta łatki jako drzewo JSON, więc rozróżnia te przypadki bez dodatkowych typów.
 > W Kotlinie wygenerowane klasy tego nie rozróżniają, więc łatki budujemy jako `JsonObject`
 > (`buildJsonObject { … }` z kotlinx.serialization) — w outboxie i tak są przechowywane jako JSON.
 
@@ -90,7 +91,7 @@ Trwałe usunięcie (`deleted: true`) jest dozwolone tylko dla notatek w koszu.
 Klient usuwa z kosza notatki starsze niż 30 dni.
 
 **Usuwanie kaskadowe:** trwałe usunięcie notatki usuwa też jej bloki, załączniki i powiązania z tagami;
-usunięcie tagu usuwa jego powiązania. Notatnik można usunąć tylko, gdy nie ma w nim notatek
+usunięcie tagu usuwa jego powiązania; usunięcie notatnika usuwa członkostwa. Notatnik można usunąć tylko, gdy nie ma w nim notatek
 (klient najpierw je przenosi lub usuwa). Skrzynki nie da się usunąć.
 
 ## 4. Bloki
@@ -206,6 +207,13 @@ Oznaczenia: `R` — rekord na serwerze, `P` — łatka, *nieaktualna* = `baseVer
 | 12 | Łatka nieaktualna, zmienia treść, a treść `R` też zmieniła się po `baseVersion` | **konflikt**: pola nietreściowe z łatki trafiają do `R`, a treść klienta do **nowego bloku — kopii konfliktowej** wstawionej zaraz za `R` (`conflictOf = R.id`, id wyliczane z `opId`) → `conflict` |
 | 13 | Pozostałe przypadki | pola z łatki nadpisują `R` (*ostatni zapis wygrywa*) → `applied`; jeśli żadne pole się nie zmieniło — bez nowej wersji |
 
+Przed regułą 2 serwer odrzuca łatkę z polem spoza schematu `*Patch` (np. `kind`, `ownerId`,
+`contentVersion`) albo z niepoprawną wartością → `rejected/validation_failed`.
+
+**Przeniesienie notatki do innego notatnika:** jej bloki i załączniki dostają nowy `seq` (bez zmiany
+wersji), żeby członkowie nowego notatnika je pobrali. Członkowie starego notatnika, którzy nie należą
+do nowego, dostają notatkę i jej bloki/załączniki na liście `revoked` (rozdział 6.2).
+
 Kopia konfliktowa jest zwykłym blokiem; klient wyświetla ją z oznaczeniem „Wersja z innego urządzenia”.
 Użytkownik łączy teksty i usuwa kopię albo czyści `conflictOf`.
 
@@ -214,6 +222,8 @@ Użytkownik łączy teksty i usuwa kopię albo czyści `conflictOf`.
 - Zwraca rekordy widoczne dla użytkownika, zmienione po kursorze `N` (`seq > N`), posortowane po `seq`,
   w paczkach (`limit` domyślnie 500, maks. 1000), oraz nowy `cursor` i `hasMore`.
 - Rekordy są w **pełnym, aktualnym stanie** — klient robi po prostu *upsert*.
+- Lista `revoked` zawiera rekordy, do których użytkownik **stracił dostęp** — klient usuwa je lokalnie
+  (bez wysyłania czegokolwiek na serwer). `cursor` obejmuje zarówno `records`, jak i `revoked`.
 - Użytkownik zawsze dostaje **własne** rekordy `notebookMember`, także usunięte. Gdy pojawi się
   nowe członkostwo — klient pobiera zaległe dane notatnika: `GET /sync/changes?cursor=0&notebookId=X`.
   Gdy członkostwo zniknie (`deleted: true`) — klient kasuje lokalnie cały notatnik.
@@ -284,6 +294,7 @@ z dodatkowym polem `code`:
 | `code` | Status | Kiedy |
 |---|---|---|
 | `validation_failed` | 400 | niepoprawne dane (szczegóły w `errors`) |
+| `unauthorized` | 401 | brak lub nieprawidłowy access token |
 | `invalid_credentials` | 401 | zły e-mail lub hasło |
 | `token_expired` | 401 | access token wygasł — odśwież |
 | `session_revoked` | 401 | sesja zakończona — zaloguj ponownie |
@@ -313,7 +324,7 @@ Każdy scenariusz `sync/*.json` ma postać:
   "name": "…", "description": "…",
   "given": { "now": "…", "seq": 12, "users": [ … ], "records": [ … ] },
   "when":  [ { "userId": "…", "changes": [ … ] }, … ],
-  "then":  { "responses": [ { "results": [ … ] }, … ], "seq": 15, "records": [ … ] }
+  "then":  { "responses": [ { "results": [ … ] }, … ], "seq": 15, "records": [ … ], "revocations": [ … ] }
 }
 ```
 
@@ -321,6 +332,7 @@ Każdy scenariusz `sync/*.json` ma postać:
   a `then.responses` — odpowiedzi na nie, w tej samej kolejności.
 - `given.now` to czas serwera do wstrzyknięcia w testach (`Clock`).
 - `then.records` to **pełny** stan wszystkich rekordów po operacjach (posortowany po `entity`, `id`).
+- `then.revocations` to wpisy utraty dostępu `{ seq, userId, entity, id }` powstałe podczas operacji.
 
 Scenariusze obejmują m.in.: utworzenie notatki z blokami offline, scalenie równoległych zmian różnych pól,
 kopię konfliktową, przywrócenie usuniętego bloku, odrzucenie usunięcia po cudzej edycji, ponowne

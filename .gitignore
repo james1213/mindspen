@@ -35,3 +35,6 @@ Thumbs.db
 
 # Logi
 *.log
+
+# Lokalna baza serwera deweloperskiego
+server/.dev-db/

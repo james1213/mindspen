@@ -1,0 +1,40 @@
+spring:
+  application:
+    name: notatki-server
+  datasource:
+    url: ${DATABASE_URL:jdbc:postgresql://localhost:5432/notatki}
+    username: ${DATABASE_USER:notatki}
+    password: ${DATABASE_PASSWORD:notatki}
+  flyway:
+    locations: classpath:db/migration
+  jackson:
+    default-property-inclusion: always
+  servlet:
+    multipart:
+      enabled: false
+  threads:
+    virtual:
+      enabled: true
+
+server:
+  port: ${PORT:8080}
+  forward-headers-strategy: framework
+
+notatki:
+  # Adres, pod którym użytkownicy otwierają aplikację (linki w zaproszeniach)
+  public-url: ${PUBLIC_URL:http://localhost:5173}
+  # Klucz do podpisywania access tokenów: min. 32 bajty, zakodowane w Base64
+  jwt-secret: ${JWT_SECRET:}
+  access-token-ttl: 15m
+  refresh-token-ttl: 90d
+  # Ciasteczko refresh tokenu dla web: Secure tylko przy HTTPS
+  cookie-secure: ${COOKIE_SECURE:true}
+  # Pierwsze konto administratora (tworzone przy starcie, jeśli w bazie nie ma użytkowników)
+  admin:
+    email: ${ADMIN_EMAIL:}
+    password: ${ADMIN_PASSWORD:}
+    display-name: ${ADMIN_DISPLAY_NAME:Administrator}
+
+logging:
+  level:
+    root: INFO
