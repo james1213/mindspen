@@ -76,23 +76,76 @@ Porty 80 i 443 masz już otwarte dla nginx — nic więcej nie trzeba otwierać.
 
 ## 3. Kod na serwerze
 
-**Opcja A (zalecana): prywatne repozytorium na GitHubie.** Na komputerze:
+**Opcja A (zalecana): prywatne repozytorium na GitHubie.** `TWOJ_LOGIN` poniżej to Twój login na GitHubie.
+
+**Na komputerze (jednorazowo):**
+
+1. Na GitHubie załóż **puste, prywatne** repozytorium `mindspen` („New repository”, **Private**, bez README,
+   `.gitignore` i licencji).
+2. Wyślij kod przez HTTPS — przy pierwszym razie Git Credential Manager (instalowany razem z Git for Windows)
+   otworzy okno logowania GitHuba; klucz SSH na komputerze nie jest potrzebny:
 
 ```powershell
-git remote add origin git@github.com:TWOJ_LOGIN/mindspen.git
+git remote add origin https://github.com/TWOJ_LOGIN/mindspen.git
 ```
 ```powershell
 git push -u origin main
 ```
 
-Na VPS dodaj klucz tylko do odczytu („Deploy key” w ustawieniach repozytorium):
+> `remote: Repository not found` oznacza, że repozytorium jeszcze nie istnieje albo nie jesteś zalogowany
+> (dla prywatnego repozytorium GitHub odpowiada wtedy „nie ma takiego”). Jeśli `origin` był już ustawiony na adres
+> `git@github.com:…`, zmień go: `git remote set-url origin https://github.com/TWOJ_LOGIN/mindspen.git`.
+
+**Na VPS: klucz tylko do odczytu („Deploy key”).** Klucz dodaje się **do repozytorium, nie do konta** — VPS może
+wtedy tylko pobierać ten jeden projekt; nawet ktoś, kto przejmie serwer, nie zmieni kodu ani nie zobaczy innych
+Twoich repozytoriów.
+
+1. Wygeneruj klucz i wyświetl jego **publiczną** część (plik `.pub` — tylko ją wolno kopiować):
 
 ```bash
-ssh-keygen -t ed25519 -f ~/.ssh/github_mindspen -N ""
-cat ~/.ssh/github_mindspen.pub    # wklej jako Deploy key (bez prawa zapisu)
-printf 'Host github.com\n  IdentityFile ~/.ssh/github_mindspen\n' >> ~/.ssh/config
+ssh-keygen -t ed25519 -f ~/.ssh/github_mindspen -N "" -C "vps-mindspen"
+cat ~/.ssh/github_mindspen.pub        # skopiuj całą linię „ssh-ed25519 …”
+```
+
+2. Na GitHubie: repozytorium `mindspen` → **Settings** (zakładka repozytorium, nie konta) → **Deploy keys** →
+   **Add deploy key** → *Title*: np. `VPS`, *Key*: wklejona linia, **Allow write access — zostaw odznaczone** →
+   **Add key**.
+
+3. Powiedz SSH, którego klucza używać dla GitHuba. Łączymy się przez **port 443** (`ssh.github.com`) zamiast
+   zwykłego 22 — wielu dostawców VPS blokuje wychodzące połączenia na port 22 (objaw:
+   `ssh: connect to host github.com port 22: Connection timed out`), a 443 działa zawsze:
+
+```bash
+printf 'Host github.com\n  HostName ssh.github.com\n  Port 443\n  User git\n  IdentityFile ~/.ssh/github_mindspen\n  IdentitiesOnly yes\n' >> ~/.ssh/config
+chmod 600 ~/.ssh/config
+ssh -T git@github.com     # przy pierwszym połączeniu potwierdź odcisk serwera: yes
+```
+
+Poprawna odpowiedź: `Hi TWOJ_LOGIN/mindspen! You've successfully authenticated, but GitHub does not provide shell
+access.` — nazwa repozytorium (a nie samego konta) potwierdza, że działa właśnie klucz wdrożeniowy.
+
+4. Pobierz kod:
+
+```bash
 git clone git@github.com:TWOJ_LOGIN/mindspen.git ~/mindspen
 ```
+
+> **Czym jest `git@github.com`?** To zwykły adres SSH w postaci `użytkownik@serwer`: wszyscy łączą się z GitHubem
+> jako wspólny użytkownik `git`, a GitHub rozpoznaje, kto się łączy, po kluczu. Dzięki wpisowi w `~/.ssh/config`
+> adres `github.com` prowadzi w rzeczywistości do `ssh.github.com` na port 443 z kluczem `github_mindspen`, więc
+> polecenia `git clone`/`git pull` (także w `update.sh`) nie wymagają żadnych zmian.
+
+**Gdy coś nie działa:**
+
+- `Permission denied (publickey)` — klucz nie jest dodany do *tego* repozytorium albo w `~/.ssh/config` jest
+  literówka w ścieżce. Szczegóły: `ssh -vT git@github.com` (szukaj linii z `github_mindspen`).
+- `Connection timed out` także na porcie 443 — VPS nie wychodzi do internetu albo blokuje go lokalny firewall;
+  sprawdź `curl -sI https://github.com | head -1`, `ufw status` i `iptables -S OUTPUT`.
+- `Key is already in use` przy dodawaniu na GitHubie — ten sam klucz jest już podpięty gdzie indziej (np. do konta
+  albo innego repozytorium); każdy deploy key musi być osobny — wygeneruj nowy pod inną nazwą pliku.
+- W `~/.ssh/config` był już wpis `Host github.com` (np. dla innego projektu) — zamiast drugiego takiego wpisu
+  użyj osobnego aliasu, np. `Host github-mindspen` (reszta jak wyżej), i klonuj przez
+  `git clone git@github-mindspen:TWOJ_LOGIN/mindspen.git ~/mindspen`.
 
 **Opcja B: bez GitHuba.** Na komputerze utwórz paczkę i wyślij ją na VPS:
 
