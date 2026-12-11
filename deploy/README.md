@@ -224,11 +224,36 @@ zawsze świeże, więc nowa wersja dociera przy następnym otwarciu.
 ## 7. Telefon
 
 Zbuduj wersję release z własnym podpisem (adres `https://mindspen.com` jest już wpisany jako domyślny
-na ekranie logowania). Na komputerze, jednorazowo:
+na ekranie logowania). Na komputerze, jednorazowo — **jedna z dwóch możliwości**:
+
+**a) Nowy plik z kluczem:**
 
 ```powershell
 keytool -genkeypair -v -keystore $HOME\mindspen-release.jks -alias mindspen -keyalg RSA -keysize 4096 -validity 10000
 ```
+
+**b) Istniejący plik keystore innej Twojej aplikacji** (np. `keystore.jks` z innego projektu). Jeden plik może
+przechowywać wiele kluczy pod różnymi nazwami (aliasami) — dodaj do niego **osobny klucz** dla Mind's Pen;
+`keytool` zapyta o dotychczasowe hasło pliku, a klucze innych aplikacji zostaną nietknięte:
+
+```powershell
+keytool -genkeypair -v -keystore C:\sciezka\do\keystore.jks -alias mindspen -keyalg RSA -keysize 4096 -validity 10000
+```
+```powershell
+keytool -list -keystore C:\sciezka\do\keystore.jks
+```
+
+Wtedy w `mindspen.keystore` poniżej wpisz ścieżkę do tego pliku, a w `mindspen.keystorePassword` — jego hasło.
+Osobny klucz zamiast podpisywania obu aplikacji tym samym: wyciek albo przekazanie jednej aplikacji komuś innemu
+nie dotyka drugiej, a Android nie traktuje ich jako „tego samego autora” (wspólne uprawnienia i dane).
+Użycie dokładnie tego samego klucza (tego samego aliasu) też zadziała — Android i Google Play na to pozwalają — ale
+nie jest zalecane. Zaleta wariantu b): jeden plik i jedno hasło pliku do zabezpieczenia.
+
+> **Klucza nie da się później zmienić.** Aktualizacja instaluje się na telefonie tylko z tym samym podpisem
+> (przy instalacji z pliku APK nie ma mechanizmu wymiany klucza; Google Play ma), więc wybierz wariant przed
+> pierwszą instalacją wersji release. Wersje debug są podpisywane automatycznym kluczem deweloperskim i tej
+> decyzji nie przesądzają. Kopia pliku `.jks` i haseł poza komputerem chroni **wszystkie** aplikacje
+> podpisane kluczami z tego pliku.
 
 Dopisz do `%USERPROFILE%\.gradle\gradle.properties` (poza repozytorium; plik `.jks` i hasła przechowuj bezpiecznie —
 bez nich nie zaktualizujesz aplikacji na telefonach):
