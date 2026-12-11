@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { detectShortcut } from './blockShortcuts';
 import { keyBetween } from './fractionalIndex';
+import { formatSize, sha256Hex } from './hash';
 import { uuidv7 } from './ids';
 import { adjustMarks, normalizeMarks, segments, splitMarks, toggleMark } from './marks';
 import { fold, words } from './textFold';
@@ -37,6 +38,20 @@ describe('identyfikatory', () => {
     expect(id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
     expect(parseInt(id.replace(/-/g, '').slice(0, 12), 16)).toBe(Date.UTC(2026, 11, 11));
     expect(uuidv7()).not.toBe(uuidv7());
+  });
+});
+
+describe('pliki', () => {
+  it('SHA-256 jako hex małymi literami (jak na serwerze)', async () => {
+    expect(await sha256Hex(new TextEncoder().encode('abc').buffer as ArrayBuffer)).toBe(
+      'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad',
+    );
+  });
+
+  it('rozmiar dla ludzi', () => {
+    expect(formatSize(512)).toBe('512 B');
+    expect(formatSize(1536)).toBe('1,5 KB');
+    expect(formatSize(3.2 * 1024 * 1024)).toBe('3,2 MB');
   });
 });
 

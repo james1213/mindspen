@@ -1,6 +1,7 @@
 package app.mindspen.android.data
 
 import android.content.Context
+import androidx.room.AutoMigration
 import androidx.room.Dao
 import androidx.room.Database
 import androidx.room.Embedded
@@ -37,11 +38,13 @@ class Converters {
 @Entity(tableName = "search")
 data class SearchEntry(val blockId: String, val noteId: String, val text: String)
 
-/** Notatka na liście: tytuł = pierwszy blok, podgląd = kolejny niepusty. */
+/** Notatka na liście: tytuł = pierwszy niepusty blok, podgląd = kolejny; liczba zdjęć i plików, gdy brak tekstu. */
 data class NoteListItem(
     @Embedded val note: NoteRecord,
     val title: String?,
     val snippet: String?,
+    val images: Int = 0,
+    val files: Int = 0,
 )
 
 @Dao
@@ -91,10 +94,12 @@ interface NoteDao {
     @Query(
         """
         SELECT n.*,
-            (SELECT b.text FROM blocks b WHERE b.noteId = n.id AND b.deleted = 0
+            (SELECT b.text FROM blocks b WHERE b.noteId = n.id AND b.deleted = 0 AND b.text != ''
              ORDER BY b.position, b.id LIMIT 1) AS title,
             (SELECT b.text FROM blocks b WHERE b.noteId = n.id AND b.deleted = 0 AND b.text != ''
-             ORDER BY b.position, b.id LIMIT 1 OFFSET 1) AS snippet
+             ORDER BY b.position, b.id LIMIT 1 OFFSET 1) AS snippet,
+            (SELECT COUNT(*) FROM blocks b WHERE b.noteId = n.id AND b.deleted = 0 AND b.type = 'image') AS images,
+            (SELECT COUNT(*) FROM blocks b WHERE b.noteId = n.id AND b.deleted = 0 AND b.type = 'file') AS files
         FROM notes n
         WHERE n.deleted = 0 AND n.trashedAt IS NULL
         ORDER BY n.pinned DESC, n.editedAt DESC
@@ -105,10 +110,12 @@ interface NoteDao {
     @Query(
         """
         SELECT n.*,
-            (SELECT b.text FROM blocks b WHERE b.noteId = n.id AND b.deleted = 0
+            (SELECT b.text FROM blocks b WHERE b.noteId = n.id AND b.deleted = 0 AND b.text != ''
              ORDER BY b.position, b.id LIMIT 1) AS title,
             (SELECT b.text FROM blocks b WHERE b.noteId = n.id AND b.deleted = 0 AND b.text != ''
-             ORDER BY b.position, b.id LIMIT 1 OFFSET 1) AS snippet
+             ORDER BY b.position, b.id LIMIT 1 OFFSET 1) AS snippet,
+            (SELECT COUNT(*) FROM blocks b WHERE b.noteId = n.id AND b.deleted = 0 AND b.type = 'image') AS images,
+            (SELECT COUNT(*) FROM blocks b WHERE b.noteId = n.id AND b.deleted = 0 AND b.type = 'file') AS files
         FROM notes n
         WHERE n.deleted = 0 AND n.trashedAt IS NULL AND n.id IN (SELECT noteId FROM search WHERE search MATCH :query)
         ORDER BY n.pinned DESC, n.editedAt DESC
@@ -184,6 +191,24 @@ interface AttachmentDao {
 
     @Query("SELECT id FROM attachments WHERE noteId = :noteId")
     suspend fun idsForNote(noteId: String): List<String>
+
+    @Query("SELECT * FROM attachments WHERE id = :id AND deleted = 0")
+    fun observe(id: String): Flow<AttachmentRecord?>
+}
+
+@Dao
+interface UploadDao {
+    @Upsert
+    suspend fun upsert(upload: PendingUpload)
+
+    @Query("SELECT * FROM uploads ORDER BY createdAt")
+    suspend fun all(): List<PendingUpload>
+
+    @Query("DELETE FROM uploads WHERE sha256 = :sha256")
+    suspend fun delete(sha256: String)
+
+    @Query("SELECT EXISTS(SELECT 1 FROM uploads WHERE sha256 = :sha256)")
+    fun observePending(sha256: String): Flow<Boolean>
 }
 
 @Dao
@@ -238,10 +263,12 @@ interface MetaDao {
     entities = [
         NotebookRecord::class, NotebookMemberRecord::class, NoteRecord::class, BlockRecord::class,
         SearchEntry::class, TagRecord::class, NoteTagRecord::class, AttachmentRecord::class,
-        OutboxEntry::class, SyncMeta::class,
+        OutboxEntry::class, SyncMeta::class, PendingUpload::class,
     ],
-    version = 1,
+    version = 2,
     exportSchema = true,
+    // 0.2: tabela uploads (pliki czekające na wysyłkę)
+    autoMigrations = [AutoMigration(from = 1, to = 2)],
 )
 @TypeConverters(Converters::class)
 abstract class AppDatabase : RoomDatabase() {
@@ -255,6 +282,7 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun attachments(): AttachmentDao
     abstract fun outbox(): OutboxDao
     abstract fun meta(): MetaDao
+    abstract fun uploads(): UploadDao
 
     companion object {
         fun create(context: Context, name: String? = "mindspen.db"): AppDatabase {

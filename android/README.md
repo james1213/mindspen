@@ -1,4 +1,4 @@
-# Android — wersja 0.1.2
+# Android — wersja 0.2
 
 Kotlin 2.5, Jetpack Compose (Material 3), Room, WorkManager, OkHttp, kotlinx.serialization.
 AGP 9.5, `minSdk` 26 (Android 8), `compileSdk` 37.1, Compose BOM 2026.12. Implementuje kontrakt z [`../api`](../api/README.md).
@@ -16,6 +16,12 @@ AGP 9.5, `minSdk` 26 (Android 8), `compileSdk` 37.1, Compose BOM 2026.12. Implem
   - długie przytrzymanie ikony → „Nowa notatka”,
   - kafelek **Szybka notatka** w szybkich ustawieniach (dodaj go przez edycję kafelków),
   - **Udostępnij → Szybka notatka** z dowolnej aplikacji (tekst, link).
+- **Zdjęcia i pliki** (0.2): przycisk 📎 nad klawiaturą → **Zrób zdjęcie**, **Z galerii** (kilka naraz), **Plik**;
+  **Udostępnij → Szybka notatka** ze zdjęciem albo plikiem (także kilkoma) z dowolnej aplikacji. Zdjęcia są
+  zmniejszane do 2560 px (JPEG 85%, obrót z EXIF, bez danych EXIF, np. GPS; małe PNG/GIF/WebP bez zmian)
+  i dostają miniaturę 512 px; limit 100 MB. W notatce miniatura (dotknięcie — pełny ekran z przybliżaniem),
+  pliki otwierają się w innej aplikacji. Pliki z innych urządzeń: najpierw miniatura, oryginał przy otwarciu.
+  Wysyłka zawsze przed rekordem załącznika; „Wysyłanie…” widać na miniaturze.
 - **Nic nie ginie**: jeśli serwer odrzuci nową notatkę (np. brak uprawnień do notatnika), wraca ona
   jako nowa w Skrzynce; nowy blok odrzucony w cudzej notatce trafia do notatki „Odzyskane” w Skrzynce.
 - **Synchronizacja offline**: wszystko zapisuje się najpierw w telefonie (Room), zmiany czekają w kolejce
@@ -47,19 +53,24 @@ Wersja debug ma identyfikator `app.mindspen.android.debug` i pozwala na HTTP; we
 |---|---|
 | `FractionalIndexTest`, `IdsTest` | zgodność z wektorami z `api/fixtures` (te same co serwer) |
 | `RecordsSerializationTest` | każdy rekord ze scenariuszy serwera odczytuje się i zapisuje bez utraty pól |
-| `ClientSyncTest` (Robolectric) | scalanie zmian w outboxie, `text` i `marks` zawsze razem, nowa wersja bazowa po wysyłce, niewysłane zmiany na wierzchu po pobraniu, utrata dostępu, usunięcie członkostwa, ratowanie odrzuconych notatek i bloków (bez zapętlenia, gdy serwer odrzuca wszystko), wyszukiwanie bez polskich znaków |
+| `ClientSyncTest` (Robolectric) | scalanie zmian w outboxie, `text` i `marks` zawsze razem, nowa wersja bazowa po wysyłce, niewysłane zmiany na wierzchu po pobraniu, utrata dostępu, usunięcie członkostwa, ratowanie odrzuconych notatek i bloków (bez zapętlenia, gdy serwer odrzuca wszystko), wyszukiwanie bez polskich znaków; pliki wysyłane przed rekordem załącznika, bez ponownej wysyłki, plik za duży nie blokuje synchronizacji, usuwanie zdjęcia z załącznikiem |
+| `AttachmentNamesTest` | nazwy plików załączników, adresowanie plików skrótem SHA-256 |
 | `TextEditsTest` | przesuwanie formatowania przy pisaniu, podział bloku, skróty Markdown, link zaproszenia |
 
 Przetestowane ręcznie na emulatorze (Android 16) z serwerem deweloperskim: logowanie, edytor i skróty
 (także przy pisaniu z pełną prędkością adb — bez gubienia znaków), Backspace, wysyłka na serwer, notatka
 z „innego urządzenia” pojawiająca się sama, wyszukiwanie, szybki zapis (skrót, kafelek, Udostępnij).
+W 0.2: aktualizacja z 0.1.2 na emulatorze (migracja bazy 1 → 2, dane i sesja zostają), zdjęcie dodane w wersji
+webowej widoczne w notatce, zdjęcie 4000×3000 z obrotem w EXIF dodane przez „Plik” → 1920×2560 z miniaturą,
+podgląd na pełnym ekranie.
 
 ## Budowa kodu
 
 ```
 app.mindspen.android
 ├── core/      indeksy kolejności, identyfikatory, ujednolicanie tekstu do wyszukiwania, skróty, edycje tekstu
-├── data/      rekordy (te same klasy = tabele Room = JSON z API), baza, LocalStore (zmiany + outbox), NotesRepository
+├── data/      rekordy (te same klasy = tabele Room = JSON z API), baza, LocalStore (zmiany + outbox), NotesRepository,
+│              BlobStore (pliki w telefonie), AttachmentImporter (zdjęcia: zmniejszanie, obrót, miniatury)
 ├── sync/      SyncEngine (push/pull, nakładanie niewysłanych zmian), SyncScheduler + SyncWorker, SyncSocket
 ├── api/       ApiClient (REST, odświeżanie tokenów)
 ├── auth/      SessionStore (DataStore + Android Keystore)
@@ -81,10 +92,9 @@ Decyzje:
   dokładnie w chwili rozpoczęcia wysyłki mogła dokleić się do wpisu już wysyłanego i zginąć (wykryte w wersji webowej).
 - **Własny indeks wyszukiwania** (`search`, FTS4) z tekstem po ujednoliceniu — SQLite nie zamienia „ł” na „l”.
 
-## Na później (0.2)
+## Na później
 
 - Widżet na ekranie głównym (Glance).
-- Zdjęcia i załączniki (aparat, galeria, Udostępnij obraz) z miniaturami.
 - Formatowanie zaznaczonego tekstu, wcięcia list, przeciąganie bloków.
 - Notatniki, kosz i udostępnianie w interfejsie (serwer już to obsługuje).
 - Notatka głosowa.

@@ -18,11 +18,14 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.encodeToJsonElement
+import android.net.Uri
 import app.mindspen.android.core.AppJson
 import app.mindspen.android.core.BlockShortcuts
 import app.mindspen.android.core.Ids
 import app.mindspen.android.core.TextEdits
 import app.mindspen.android.data.BlockRecord
+import app.mindspen.android.data.FileTooLargeException
+import app.mindspen.android.data.ImportedFile
 import app.mindspen.android.data.Mark
 import app.mindspen.android.data.NotesRepository
 import app.mindspen.android.data.NotesRepository.Companion.obj
@@ -42,6 +45,7 @@ class EditorBlock(
     text: String,
     marks: List<Mark>,
     val conflictOf: String?,
+    val attachmentId: String? = null,
 ) {
     var type by mutableStateOf(type)
     var level by mutableStateOf(level)
@@ -63,6 +67,8 @@ class EditorViewModel(
     private val appScope: CoroutineScope,
     val noteId: String,
     isNew: Boolean,
+    /** Przygotowanie pliku (zmniejszenie zdjęcia, skrót, zapis w telefonie) — AttachmentImporter. */
+    private val importFile: suspend (Uri) -> ImportedFile = { error("brak") },
 ) : ViewModel() {
 
     val blocks = mutableStateListOf<EditorBlock>()
@@ -74,12 +80,16 @@ class EditorViewModel(
         private set
     var loaded by mutableStateOf(false)
         private set
+    /** Krótki komunikat dla użytkownika (np. plik za duży). */
+    var message by mutableStateOf<String?>(null)
+        private set
 
     private val ops = Channel<suspend () -> Unit>(Channel.UNLIMITED)
     private val textSaves = mutableMapOf<String, Job>()
     /** Bloki ze zmianami jeszcze niezapisanymi w bazie — zmiany z bazy ich nie nadpisują. */
     private val pendingWrites = mutableMapOf<String, Int>()
     private val deleted = mutableSetOf<String>()
+    private var importsInProgress = 0
     private val transformations = mutableMapOf<String, InputTransformation>()
 
     init {
@@ -184,6 +194,12 @@ class EditorViewModel(
         if (block.type != "paragraph") return changeType(block, "paragraph", null)
         if (i == 0) return
         val prev = blocks[i - 1]
+        if (prev.type == "divider") {
+            blocks.removeAt(i - 1)
+            delete(prev.id)
+            return
+        }
+        if (prev.type in NotesRepository.NON_TEXT) return // zdjęcia nie łączymy z tekstem
         val joinAt = prev.text.length
         val appended = block.text
         prev.state.edit {
@@ -234,6 +250,64 @@ class EditorViewModel(
         }
     }
 
+    // ------------------------------------------------------------------ zdjęcia i pliki
+
+    /**
+     * Dodaje pliki jako bloki za blokiem z kursorem. Działa w zasięgu aplikacji — wyjście z ekranu
+     * w trakcie przygotowywania zdjęć niczego nie przerywa.
+     */
+    fun addAttachments(uris: List<Uri>) {
+        if (uris.isEmpty()) return
+        var anchorId = blocks.firstOrNull { it.id == focusedId }?.id ?: blocks.lastOrNull()?.id
+        importsInProgress++
+        appScope.launch(Dispatchers.Main.immediate) {
+          try {
+            val errors = mutableListOf<String>()
+            for (uri in uris) {
+                val imported = try {
+                    importFile(uri)
+                } catch (e: Exception) {
+                    errors += if (e is FileTooLargeException) "Plik jest większy niż 100 MB." else "Nie udało się dodać pliku."
+                    continue
+                }
+                val b = EditorBlock(Ids.v7(), if (imported.isImage) "image" else "file", null, 0, false, "", emptyList(),
+                    null, Ids.v7())
+                val index = anchorId?.let { id -> blocks.indexOfFirst { it.id == id } + 1 } ?: 0
+                blocks.add(index.coerceIn(0, blocks.size), b)
+                val after = anchorId
+                enqueue(b.id) { repo.addAttachment(noteId, after, imported, b.id, b.attachmentId!!) }
+                anchorId = b.id
+            }
+            if (errors.isNotEmpty()) message = errors.distinct().joinToString(" ")
+            // Za ostatnim zdjęciem pusty akapit, żeby od razu dało się pisać dalej
+            val i = blocks.indexOfFirst { it.id == anchorId }
+            if (i < 0 || blocks[i].type !in NotesRepository.NON_TEXT) return@launch
+            val next = blocks.getOrNull(i + 1)
+            if (next != null && next.type !in NotesRepository.NON_TEXT) {
+                requestFocus(next, 0)
+            } else {
+                val p = EditorBlock(Ids.v7(), "paragraph", null, 0, false, "", emptyList(), null)
+                blocks.add(i + 1, p)
+                enqueueCreate(afterId = anchorId, block = p)
+                requestFocus(p, 0)
+            }
+          } finally {
+            importsInProgress--
+          }
+        }
+    }
+
+    fun removeAttachment(block: EditorBlock) {
+        blocks.remove(block)
+        deleted += block.id
+        enqueue(block.id) { repo.deleteAttachmentBlock(noteId, block.id) }
+        if (blocks.isEmpty()) appendParagraph()
+    }
+
+    fun consumeMessage() {
+        message = null
+    }
+
     fun togglePin() {
         pinned = !pinned
         val value = pinned
@@ -247,7 +321,8 @@ class EditorViewModel(
 
     override fun onCleared() {
         flushAll()
-        ops.trySend { repo.discardIfEmpty(noteId) }
+        // Zdjęcie jeszcze się przygotowuje — notatka nie jest „pusta”, nawet jeśli nie ma w niej tekstu
+        if (importsInProgress == 0) ops.trySend { repo.discardIfEmpty(noteId) }
         ops.close()
     }
 
@@ -308,7 +383,7 @@ class EditorViewModel(
 
     private fun enqueue(id: String, op: suspend () -> Unit) {
         pendingWrites[id] = (pendingWrites[id] ?: 0) + 1
-        ops.trySend {
+        val queued = ops.trySend {
             try {
                 op()
             } finally {
@@ -316,6 +391,8 @@ class EditorViewModel(
                 if (left <= 0) pendingWrites.remove(id) else pendingWrites[id] = left
             }
         }
+        // Ekran już zamknięty (np. zdjęcie przygotowywało się w tle) — zapis i tak musi się odbyć
+        if (queued.isFailure) appScope.launch { runCatching { op() }.onFailure { Log.e("Editor", "Zapis nieudany", it) } }
     }
 
     private fun requestFocus(block: EditorBlock, cursor: Int) {
@@ -363,5 +440,5 @@ class EditorViewModel(
     }
 
     private fun toEditor(r: BlockRecord) =
-        EditorBlock(r.id, r.type, r.level, r.indent, r.checked, r.text, r.marks, r.conflictOf)
+        EditorBlock(r.id, r.type, r.level, r.indent, r.checked, r.text, r.marks, r.conflictOf, r.attachmentId)
 }

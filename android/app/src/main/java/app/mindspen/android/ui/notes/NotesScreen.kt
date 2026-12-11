@@ -185,7 +185,13 @@ private fun NoteRow(item: NoteListItem, onOpen: () -> Unit, onTogglePin: () -> U
                     Spacer(Modifier.width(6.dp))
                 }
                 Text(
-                    item.title?.takeIf { it.isNotBlank() } ?: "Nowa notatka",
+                    item.title?.takeIf { it.isNotBlank() } ?: when {
+                        item.images == 1 -> "Zdjęcie"
+                        item.images > 1 -> "Zdjęcia (${item.images})"
+                        item.files == 1 -> "Plik"
+                        item.files > 1 -> "Pliki (${item.files})"
+                        else -> "Nowa notatka"
+                    },
                     style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold,
                     maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
                 )

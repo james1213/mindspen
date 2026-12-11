@@ -2,6 +2,7 @@ import { liveQuery, type Subscription } from 'dexie';
 import { detectShortcut } from '../../core/blockShortcuts';
 import { uuidv7 } from '../../core/ids';
 import { adjustMarks, normalizeMarks, shiftMarks, splitMarks, toggleMark } from '../../core/marks';
+import type { ImportedFile } from '../../data/attachments';
 import type { NotesRepo } from '../../data/notesRepo';
 import type { BlockRecord, BlockType, Mark, MarkType } from '../../data/records';
 
@@ -20,6 +21,7 @@ export interface EditorBlock {
   text: string;
   marks: Mark[];
   conflictOf: string | null;
+  attachmentId: string | null;
 }
 
 /** Prośba o ustawienie kursora w bloku (token odróżnia kolejne prośby o to samo miejsce). */
@@ -59,6 +61,8 @@ export class EditorModel {
     private readonly repo: NotesRepo,
     readonly noteId: string,
     private readonly isNew: boolean,
+    /** Przygotowanie pliku (zmniejszenie zdjęcia, skrót, zapis lokalny) — patrz data/attachments.ts. */
+    private readonly importFile: (file: File) => Promise<ImportedFile> = () => Promise.reject(new Error('brak')),
   ) {}
 
   // ------------------------------------------------------------------ cykl życia i React
@@ -91,6 +95,62 @@ export class EditorModel {
       next: (rows) => this.merge(rows),
       error: (e) => console.error(e),
     });
+  }
+
+  // ------------------------------------------------------------------ zdjęcia i pliki
+
+  /**
+   * Dodaje pliki jako bloki za `afterId` (domyślnie za blokiem z kursorem). Zwraca komunikaty o plikach,
+   * których nie udało się dodać (np. za duże).
+   */
+  async addFiles(files: File[], afterId: string | null = this.focusedId): Promise<string[]> {
+    const errors: string[] = [];
+    let anchor = afterId && this.block(afterId) ? afterId : (this.blocks[this.blocks.length - 1]?.id ?? null);
+    for (const file of files) {
+      let imported: ImportedFile;
+      try {
+        imported = await this.importFile(file);
+      } catch (e) {
+        errors.push(e instanceof Error ? e.message : `Nie udało się dodać „${file.name}”`);
+        continue;
+      }
+      if (this.disposed) break;
+      const b: EditorBlock = {
+        id: uuidv7(), type: imported.isImage ? 'image' : 'file', level: null, indent: 0, checked: false, text: '',
+        marks: [], conflictOf: null, attachmentId: uuidv7(),
+      };
+      const index = anchor ? this.blocks.findIndex((x) => x.id === anchor) + 1 : 0;
+      this.blocks.splice(index, 0, b);
+      const after = anchor;
+      this.enqueue(b.id, () => this.repo.addAttachment(this.noteId, after, imported, b.id, b.attachmentId!));
+      anchor = b.id;
+      this.changed();
+    }
+    // Za ostatnim zdjęciem zostawiamy pusty akapit, żeby od razu dało się pisać dalej
+    const i = this.blocks.findIndex((x) => x.id === anchor);
+    if (anchor && i >= 0 && !NON_TEXT_TYPES.has(this.blocks[i].type)) return errors;
+    const next = this.blocks[i + 1];
+    if (next && !NON_TEXT_TYPES.has(next.type)) {
+      this.requestFocus(next.id, 0);
+    } else if (anchor) {
+      const p: EditorBlock = {
+        id: uuidv7(), type: 'paragraph', level: null, indent: 0, checked: false, text: '', marks: [], conflictOf: null,
+        attachmentId: null,
+      };
+      this.blocks.splice(i + 1, 0, p);
+      this.enqueueCreate(anchor, p);
+      this.requestFocus(p.id, 0);
+    }
+    return errors;
+  }
+
+  /** Usuwa blok zdjęcia/pliku razem z załącznikiem. */
+  removeAttachment(id: string) {
+    this.blocks = this.blocks.filter((x) => x.id !== id);
+    this.deleted.add(id);
+    this.enqueue(id, () => this.repo.deleteAttachmentBlock(this.noteId, id));
+    if (this.blocks.length === 0) this.appendParagraph();
+    this.changed();
   }
 
   /** Zamknięcie notatki: zapis zaległego tekstu; pusta nowa notatka znika. */
@@ -174,7 +234,7 @@ export class EditorModel {
     lines.forEach((line, n) => {
       const created: EditorBlock = {
         id: uuidv7(), type, level: null, indent: listLike ? b.indent : 0, checked: false, text: line,
-        marks: n === 0 && lines.length === 1 ? afterMarks : [], conflictOf: null,
+        marks: n === 0 && lines.length === 1 ? afterMarks : [], conflictOf: null, attachmentId: null,
       };
       this.blocks.splice(++index, 0, created);
       this.enqueueCreate(anchor.id, created);
@@ -442,6 +502,7 @@ export class EditorModel {
   private appendParagraph(): EditorBlock {
     const b: EditorBlock = {
       id: uuidv7(), type: 'paragraph', level: null, indent: 0, checked: false, text: '', marks: [], conflictOf: null,
+      attachmentId: null,
     };
     const after = this.blocks[this.blocks.length - 1]?.id ?? null;
     this.blocks.push(b);
@@ -509,7 +570,7 @@ export class EditorModel {
 function toEditor(r: BlockRecord): EditorBlock {
   return {
     id: r.id, type: r.type, level: r.level, indent: r.indent, checked: r.checked, text: r.text,
-    marks: r.marks ?? [], conflictOf: r.conflictOf,
+    marks: r.marks ?? [], conflictOf: r.conflictOf, attachmentId: r.attachmentId,
   };
 }
 

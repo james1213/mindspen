@@ -23,14 +23,27 @@ class FakeServer(private val userId: String) : SyncApi {
     val readOnlyNotes = mutableSetOf<String>()
     /** Odrzuca każdy nowy blok (serwer w złym stanie) — klient nie może się zapętlić. */
     var rejectAllNewBlocks = false
+    val blobs = mutableMapOf<String, ByteArray>()
+    /** Kolejność zdarzeń: „blob:<sha>” i „push:<entity>” — do sprawdzania, że pliki idą przed rekordami. */
+    val events = mutableListOf<String>()
+    val tooLarge = mutableSetOf<String>()
     /** Wywoływane w trakcie push — symuluje pisanie użytkownika w czasie wysyłki. */
     var duringPush: (suspend () -> Unit)? = null
+
+    override suspend fun hasBlob(sha256: String) = sha256 in blobs
+
+    override suspend fun putBlob(sha256: String, file: java.io.File) {
+        if (sha256 in tooLarge) throw app.mindspen.android.api.ApiException(413, "payload_too_large", "Too large")
+        events += "blob:$sha256"
+        blobs[sha256] = file.readBytes()
+    }
 
     override suspend fun push(changes: List<JsonObject>): List<JsonObject> {
         duringPush?.invoke()
         duringPush = null
         return changes.map { c ->
             pushed += c
+            events += "push:${c["entity"]!!.jsonPrimitive.content}"
             val entity = c["entity"]!!.jsonPrimitive.content
             val id = c["id"]!!.jsonPrimitive.content
             val patch = c["patch"]!!.jsonObject

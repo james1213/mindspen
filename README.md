@@ -15,8 +15,8 @@ Najważniejsze założenia:
 |---|---|---|---|
 | [`api/`](api/README.md) | **Kontrakt**: model danych, protokół synchronizacji, `openapi.yaml`, wspólne przypadki testowe | OpenAPI 3.0, JSON | ✅ wersja 0.1 |
 | [`server/`](server/README.md) | API, logowanie, synchronizacja, pliki | Java 21, Spring Boot 4, PostgreSQL 18 | ✅ wersja 0.3 (bez wdrożenia) |
-| [`android/`](android/README.md) | Aplikacja na Androida z szybkim zapisem (skrót, kafelek, „Udostępnij”) | Kotlin, Jetpack Compose, Room, WorkManager | 🚧 wersja 0.1 |
-| [`web/`](web/README.md) | Aplikacja webowa (PWA), wspólna z wersją na Windows | TypeScript, React, Vite, IndexedDB | 🚧 wersja 0.1 |
+| [`android/`](android/README.md) | Aplikacja na Androida z szybkim zapisem (skrót, kafelek, „Udostępnij”) | Kotlin, Jetpack Compose, Room, WorkManager | 🚧 wersja 0.2 (zdjęcia i pliki) |
+| [`web/`](web/README.md) | Aplikacja webowa (PWA), wspólna z wersją na Windows | TypeScript, React, Vite, IndexedDB | 🚧 wersja 0.2 (zdjęcia i pliki) |
 | `desktop/` | Aplikacja na Windows opakowująca `web/` | Tauri 2 | ⏳ |
 | [`deploy/`](deploy/README.md) | Wdrożenie na VPS | Docker Compose, PostgreSQL 18, nginx + certbot, restic | ✅ gotowe do uruchomienia |
 

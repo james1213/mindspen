@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, type KeyboardEvent } from 'react';
 import type { MarkType } from '../../data/records';
+import { AttachmentBlock } from './AttachmentBlock';
 import { caretOnEdgeLine, getSelection, matches, readText, render, setSelection } from './dom';
 import { LIST_TYPES, type EditorBlock, type EditorModel, type FocusRequest } from './editorModel';
 
@@ -10,13 +11,14 @@ interface Props {
   number: number;
   focus: FocusRequest | null;
   placeholder?: string;
+  onFileErrors: (errors: string[]) => void;
 }
 
 const BULLETS = ['•', '◦', '▪'];
 const MARK_KEYS: Record<string, MarkType> = { b: 'bold', i: 'italic', u: 'underline' };
 
 /** Jeden blok notatki: znacznik listy / pole wyboru i edytowalny tekst. */
-export function BlockView({ model, block, number, focus, placeholder }: Props) {
+export function BlockView({ model, block, number, focus, placeholder, onFileErrors }: Props) {
   const ref = useRef<HTMLDivElement>(null);
   const composing = useRef(false);
   const id = block.id;
@@ -139,14 +141,7 @@ export function BlockView({ model, block, number, focus, placeholder }: Props) {
   })();
 
   if (block.type === 'divider') return <div className="block block-divider" data-block-id={id}><hr /></div>;
-  if (block.type === 'image' || block.type === 'file') {
-    return (
-      <div className="block block-attachment" data-block-id={id}>
-        {block.type === 'image' ? 'Obraz' : 'Plik'} — podgląd załączników będzie w kolejnej wersji
-        {block.text && <div className="caption">{block.text}</div>}
-      </div>
-    );
-  }
+  if (block.type === 'image' || block.type === 'file') return <AttachmentBlock model={model} block={block} />;
 
   const cls = ['block', `block-${block.type}`];
   if (block.type === 'heading') cls.push(`level-${block.level ?? 1}`);
@@ -185,6 +180,9 @@ export function BlockView({ model, block, number, focus, placeholder }: Props) {
           onKeyDown={onKeyDown}
           onPaste={(e) => {
             e.preventDefault();
+            // Wklejone zdjęcie (np. zrzut ekranu) albo pliki → nowe bloki za tym
+            const files = [...e.clipboardData.files];
+            if (files.length > 0) return void model.addFiles(files, id).then(onFileErrors);
             const el = ref.current;
             const sel = el && getSelection(el);
             if (sel) model.paste(id, sel.start, sel.end, e.clipboardData.getData('text/plain'));

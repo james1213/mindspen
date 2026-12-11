@@ -3,7 +3,8 @@ import { keyBetween } from '../core/fractionalIndex';
 import { uuidv7 } from '../core/ids';
 import { words } from '../core/textFold';
 import type { LocalStore } from './localStore';
-import type { BlockRecord, BlockType, Mark, NoteRecord, Patch } from './records';
+import type { ImportedFile } from './attachments';
+import type { AttachmentRecord, BlockRecord, BlockType, Mark, NoteRecord, Patch } from './records';
 
 export interface NoteListItem {
   note: NoteRecord;
@@ -64,7 +65,15 @@ export class NotesRepo {
     notes.sort(byListOrder);
     return Promise.all(
       notes.map(async (note) => {
-        const lines = (await this.blocks(note.id)).map((b) => b.text.trim()).filter((t) => t.length > 0);
+        const blocks = await this.blocks(note.id);
+        const lines = blocks.map((b) => b.text.trim()).filter((t) => t.length > 0);
+        if (lines.length === 0) {
+          // Notatka z samym zdjęciem/plikiem — tytuł zamiast „Bez tytułu”
+          const images = blocks.filter((b) => b.type === 'image').length;
+          const files = blocks.filter((b) => b.type === 'file').length;
+          if (images > 0) lines.push(images === 1 ? 'Zdjęcie' : `Zdjęcia (${images})`);
+          else if (files > 0) lines.push(files === 1 ? 'Plik' : `Pliki (${files})`);
+        }
         return { note, title: lines[0] ?? '', preview: lines.slice(1, 3).join(' · ') };
       }),
     );
@@ -109,7 +118,10 @@ export class NotesRepo {
   async insertBlockAfter(
     noteId: string,
     afterBlockId: string | null,
-    fields: { id: string; type: BlockType; text: string; marks: Mark[]; level: number | null; indent: number },
+    fields: {
+      id: string; type: BlockType; text: string; marks: Mark[]; level: number | null; indent: number;
+      attachmentId?: string | null;
+    },
   ): Promise<void> {
     await this.store.tx(async () => {
       const blocks = await this.blocks(noteId);
@@ -124,6 +136,38 @@ export class NotesRepo {
       await this.touch(noteId);
     });
     this.onChange();
+  }
+
+  /** Nowy załącznik (zdjęcie albo plik) jako blok za `afterBlockId`. Plik musi być już zaimportowany (importFile). */
+  async addAttachment(
+    noteId: string, afterBlockId: string | null, file: ImportedFile, blockId: string = uuidv7(),
+    attachmentId: string = uuidv7(),
+  ) {
+    await this.store.tx(async () => {
+      await this.store.create('attachment', {
+        id: attachmentId, noteId, sha256: file.sha256, mimeType: file.mimeType, fileName: file.fileName,
+        size: file.size, width: file.width, height: file.height, thumbnailSha256: file.thumbnailSha256,
+      });
+      await this.insertBlockAfter(noteId, afterBlockId, {
+        id: blockId, type: file.isImage ? 'image' : 'file', text: '', marks: [], level: null, indent: 0, attachmentId,
+      });
+    });
+    this.onChange();
+  }
+
+  /** Usuwa blok zdjęcia/pliku razem z rekordem załącznika (bajty serwer usunie sam, gdy nikt ich nie używa). */
+  async deleteAttachmentBlock(noteId: string, blockId: string): Promise<void> {
+    await this.store.tx(async () => {
+      const block = await this.db.blocks.get(blockId);
+      await this.updateBlock(noteId, blockId, { deleted: true });
+      if (block?.attachmentId) await this.store.update('attachment', block.attachmentId, { deleted: true });
+    });
+    this.onChange();
+  }
+
+  async attachment(id: string): Promise<AttachmentRecord | undefined> {
+    const a = await this.db.attachments.get(id);
+    return a && !a.deleted ? a : undefined;
   }
 
   async deleteBlock(noteId: string, blockId: string): Promise<void> {
@@ -152,7 +196,7 @@ export class NotesRepo {
   async discardIfEmpty(noteId: string): Promise<boolean> {
     const note = await this.db.notes.get(noteId);
     if (!note || note.deleted || note.trashedAt !== null) return false;
-    if ((await this.blocks(noteId)).some((b) => b.text.trim().length > 0 || b.type === 'divider')) return false;
+    if ((await this.blocks(noteId)).some((b) => b.text.trim().length > 0 || ['divider', 'image', 'file'].includes(b.type))) return false;
     if (note.version === 0) await this.store.deleteNoteLocally(noteId);
     else await this.moveToTrash(noteId);
     return true;

@@ -17,6 +17,10 @@ class FakeServer implements SyncApi {
   pushes: Json[][] = [];
   reject: (change: Json) => string | undefined = () => undefined;
   gone = false;
+  blobs = new Map<string, Blob>();
+  /** Kolejność zdarzeń: „blob:<sha>” i „push:<entity>” — do sprawdzania, że pliki idą przed rekordami. */
+  events: string[] = [];
+  tooLarge = new Set<string>();
   /** Wywoływane w trakcie wysyłki — symuluje pisanie użytkownika, gdy żądanie jest w drodze. */
   duringPush: (() => Promise<void>) | undefined;
 
@@ -30,8 +34,19 @@ class FakeServer implements SyncApi {
     this.log.push({ seq: ++this.seq, revoked: { entity, id } });
   }
 
+  async hasBlob(sha256: string) {
+    return this.blobs.has(sha256);
+  }
+
+  async putBlob(sha256: string, data: Blob) {
+    if (this.tooLarge.has(sha256)) throw new ApiError(413, 'payload_too_large', 'Too large');
+    this.events.push(`blob:${sha256}`);
+    this.blobs.set(sha256, data);
+  }
+
   async push(changes: Json[]): Promise<Json[]> {
     this.pushes.push(changes);
+    for (const c of changes) this.events.push(`push:${c.entity}`);
     await this.duringPush?.();
     return changes.map((c) => {
       const reason = this.reject(c);
@@ -75,19 +90,83 @@ let store: LocalStore;
 let repo: NotesRepo;
 let engine: SyncEngine;
 let db: AppDb;
+const localFiles = new Map<string, Blob>();
 
 beforeEach(async () => {
   db = new AppDb(`test-${++n}`);
   server = new FakeServer();
   store = new LocalStore(db, () => ME);
   repo = new NotesRepo(store, () => INBOX, () => {});
-  engine = new SyncEngine(store, server, () => ME, () => INBOX);
+  localFiles.clear();
+  engine = new SyncEngine(store, server, () => ME, () => INBOX, async (sha) => localFiles.get(sha));
   server.serverWrite(meta(INBOX, 'notebook', { kind: 'inbox', name: 'Skrzynka', icon: null, ownerId: ME }));
   server.serverWrite(meta('m1', 'notebookMember', { notebookId: INBOX, userId: ME, role: 'owner', displayName: 'Ja' }));
   await engine.sync();
 });
 
 const blockTexts = async (noteId: string) => (await repo.blocks(noteId)).map((b) => b.text);
+
+const SHA_A = 'a'.repeat(64);
+const SHA_T = 'b'.repeat(64);
+
+/** Plik „zaimportowany” jak przez importFile: bajty lokalnie + wpis w kolejce wysyłki. */
+async function importFake(sha: string, thumb?: string) {
+  localFiles.set(sha, new Blob(['zdjecie']));
+  await db.uploads.put({ sha256: sha, addedAt: Date.now() });
+  if (thumb) {
+    localFiles.set(thumb, new Blob(['mini']));
+    await db.uploads.put({ sha256: thumb, addedAt: Date.now() });
+  }
+  return {
+    isImage: true, sha256: sha, mimeType: 'image/jpeg', fileName: 'kot.jpg', size: 7, width: 800, height: 600,
+    thumbnailSha256: thumb ?? null,
+  };
+}
+
+describe('zdjęcia i pliki (api/README.md, rozdział 7)', () => {
+  it('pliki trafiają na serwer przed rekordem załącznika; blok wskazuje załącznik', async () => {
+    const id = await repo.createNote('Kot');
+    const file = await importFake(SHA_A, SHA_T);
+    await repo.addAttachment(id, (await repo.blocks(id))[0].id, file);
+    await engine.sync();
+    const firstAttachment = server.events.indexOf('push:attachment');
+    expect(server.events.indexOf(`blob:${SHA_A}`)).toBeLessThan(firstAttachment);
+    expect(server.events.indexOf(`blob:${SHA_T}`)).toBeLessThan(firstAttachment);
+    expect(await db.uploads.count()).toBe(0);
+    const [, img] = await repo.blocks(id);
+    expect(img.type).toBe('image');
+    expect(server.records.get(img.attachmentId!)).toMatchObject({ sha256: SHA_A, thumbnailSha256: SHA_T, width: 800 });
+  });
+
+  it('plik, który serwer już ma, nie jest wysyłany drugi raz', async () => {
+    server.blobs.set(SHA_A, new Blob(['juz jest']));
+    const id = await repo.createNote('');
+    await repo.addAttachment(id, null, await importFake(SHA_A));
+    await engine.sync();
+    expect(server.events.filter((e) => e.startsWith('blob:'))).toEqual([]);
+  });
+
+  it('plik odrzucony jako za duży nie blokuje reszty synchronizacji', async () => {
+    server.tooLarge.add(SHA_A);
+    const id = await repo.createNote('Notatka z dużym plikiem');
+    await repo.addAttachment(id, null, await importFake(SHA_A));
+    await engine.sync();
+    expect(await db.outbox.count()).toBe(0);
+    expect(await db.uploads.count()).toBe(0);
+  });
+
+  it('usunięcie bloku zdjęcia usuwa też załącznik; notatka z samym zdjęciem ma tytuł „Zdjęcie”', async () => {
+    const id = await repo.createNote('');
+    const blockId = '01900000-0000-7000-8000-0000000000e1';
+    await repo.addAttachment(id, null, await importFake(SHA_A), blockId);
+    expect((await repo.list('')).find((i) => i.note.id === id)?.title).toBe('Zdjęcie');
+    expect(await repo.discardIfEmpty(id)).toBe(false); // notatka ze zdjęciem nie jest „pusta”
+    const attachmentId = (await db.blocks.get(blockId))!.attachmentId!;
+    await repo.deleteAttachmentBlock(id, blockId);
+    expect((await db.attachments.get(attachmentId))?.deleted).toBe(true);
+    expect(await repo.blocks(id)).toHaveLength(1);
+  });
+});
 
 describe('synchronizacja klienta (api/README.md, 6.3)', () => {
   it('notatka utworzona offline trafia na serwer: najpierw notatka, potem bloki; outbox pustoszeje', async () => {

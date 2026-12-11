@@ -1,6 +1,8 @@
 package app.mindspen.android.capture
 
 import android.content.Intent
+import android.net.Uri
+import androidx.core.content.IntentCompat
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
@@ -66,17 +68,28 @@ class QuickCaptureActivity : ComponentActivity() {
         }
         enableEdgeToEdge()
         val shared = sharedText(intent)
+        streams = sharedStreams(intent)
         setContent {
             MindsPenTheme {
-                QuickCapture(initial = shared, onDone = ::save, onOpenApp = {
+                QuickCapture(initial = shared, attachments = streams.size, onDone = ::save, onOpenApp = {
                     startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                 })
             }
         }
     }
 
+    /** Udostępnione zdjęcia/pliki (Udostępnij → Szybka notatka). */
+    private var streams: List<Uri> = emptyList()
+
+    private fun sharedStreams(intent: Intent?): List<Uri> = when (intent?.action) {
+        Intent.ACTION_SEND -> listOfNotNull(IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java))
+        Intent.ACTION_SEND_MULTIPLE ->
+            IntentCompat.getParcelableArrayListExtra(intent, Intent.EXTRA_STREAM, Uri::class.java).orEmpty()
+        else -> emptyList()
+    }
+
     private fun sharedText(intent: Intent?): String {
-        if (intent?.action != Intent.ACTION_SEND) return ""
+        if (intent?.action != Intent.ACTION_SEND && intent?.action != Intent.ACTION_SEND_MULTIPLE) return ""
         val subject = intent.getStringExtra(Intent.EXTRA_SUBJECT)?.trim().orEmpty()
         val text = intent.getStringExtra(Intent.EXTRA_TEXT)?.trim().orEmpty()
         return listOf(subject, text).filter { it.isNotEmpty() }.distinct().joinToString("\n")
@@ -86,21 +99,27 @@ class QuickCaptureActivity : ComponentActivity() {
         if (saved) return
         saved = true
         val container = (application as MindsPenApp).container
-        if (text.isBlank()) {
+        if (text.isBlank() && streams.isEmpty()) {
             finish()
             return
         }
         lifecycleScope.launch {
-            container.notes.quickCapture(text)
+            // Pliki odczytujemy, póki ekran jest otwarty — uprawnienie do udostępnionego pliku kończy się razem z nim
+            var failed = 0
+            val files = streams.mapNotNull { uri ->
+                runCatching { container.importer.import(uri) }.getOrElse { failed++; null }
+            }
+            container.notes.quickCapture(text, files)
             container.scheduler.syncNow()
-            Toast.makeText(this@QuickCaptureActivity, "Zapisano w Skrzynce", Toast.LENGTH_SHORT).show()
+            val info = if (failed > 0) "Zapisano w Skrzynce (nie udało się dodać plików: $failed)" else "Zapisano w Skrzynce"
+            Toast.makeText(this@QuickCaptureActivity, info, Toast.LENGTH_SHORT).show()
             finish()
         }
     }
 }
 
 @Composable
-private fun QuickCapture(initial: String, onDone: (String) -> Unit, onOpenApp: () -> Unit) {
+private fun QuickCapture(initial: String, attachments: Int, onDone: (String) -> Unit, onOpenApp: () -> Unit) {
     var value by remember { mutableStateOf(TextFieldValue(initial, TextRange(initial.length))) }
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { focus.requestFocus() }
@@ -130,9 +149,16 @@ private fun QuickCapture(initial: String, onDone: (String) -> Unit, onOpenApp: (
                     textStyle = MaterialTheme.typography.bodyLarge,
                     modifier = Modifier.fillMaxWidth().heightIn(min = 120.dp).focusRequester(focus),
                 )
+                if (attachments > 0) {
+                    Text(
+                        if (attachments == 1) "Dołączony 1 plik" else "Dołączone pliki: $attachments",
+                        style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                    )
+                }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
                     TextButton(onClick = onOpenApp) { Text("Otwórz Mind's Pen") }
-                    Button(onClick = { onDone(value.text) }, enabled = value.text.isNotBlank()) { Text("Zapisz") }
+                    Button(onClick = { onDone(value.text) }, enabled = value.text.isNotBlank() || attachments > 0) { Text("Zapisz") }
                 }
             }
         }

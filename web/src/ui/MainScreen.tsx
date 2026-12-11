@@ -74,7 +74,8 @@ export function MainScreen({ url }: { url: URL }) {
     <div className={`main${noteId ? ' has-note' : ''}`}>
       <NotesList selectedId={noteId} onOpen={(id) => navigate(`/n/${id}`)} onNew={() => void newNote()} />
       {noteId ? (
-        <Editor key={noteId} noteId={noteId} isNew={createdHere.has(noteId)} onBack={back} onTrashed={trashed} />
+        <Editor key={noteId} noteId={noteId} isNew={createdHere.has(noteId)} onBack={back} onTrashed={trashed}
+          onMessage={(text) => setToast({ text })} />
       ) : (
         <section className="editor empty-editor only-wide">
           <p>Wybierz notatkę z listy albo</p>

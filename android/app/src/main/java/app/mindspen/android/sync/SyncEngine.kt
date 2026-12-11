@@ -26,6 +26,9 @@ import app.mindspen.android.data.applyPatch
 interface SyncApi {
     suspend fun push(changes: List<JsonObject>): List<JsonObject>
     suspend fun changes(cursor: Long, notebookId: String?): JsonObject
+    /** Czy serwer ma plik i czy wolno nam go czytać (HEAD /blobs/{sha256}). */
+    suspend fun hasBlob(sha256: String): Boolean
+    suspend fun putBlob(sha256: String, file: java.io.File)
 }
 
 enum class SyncStatus { IDLE, SYNCING, OFFLINE }
@@ -39,6 +42,8 @@ class SyncEngine(
     private val api: SyncApi,
     private val myUserId: () -> String?,
     private val myInbox: () -> String? = { null },
+    /** Plik z pamięci telefonu do wysyłki (null = brak). */
+    private val localFile: (String) -> java.io.File? = { null },
 ) {
     private val db = store.db
     private val mutex = Mutex()
@@ -65,6 +70,8 @@ class SyncEngine(
     private suspend fun push() {
         rescueNotes.clear()
         while (true) {
+            // Pliki przed rekordami: załącznik nie może trafić na serwer przed swoimi bajtami
+            uploadPending()
             // Odczyt paczki i oznaczenie „w drodze” w jednej transakcji: zmiana zapisana w międzyczasie
             // nie może dokleić się do wpisu, który już jest wysyłany (zginęłaby po odpowiedzi serwera)
             val batch = db.withTransaction {
@@ -82,6 +89,25 @@ class SyncEngine(
                 batch.zip(results).forEach { (entry, result) -> applyResult(entry, result, rescued) }
                 if (rescued.isNotEmpty()) createRescueNote(rescued)
             }
+        }
+    }
+
+    /** Wysyła pliki dodane na tym telefonie (api/README.md, rozdział 7: HEAD, a gdy brak — PUT). */
+    suspend fun uploadPending() {
+        for (u in db.uploads().all()) {
+            val file = localFile(u.sha256)?.takeIf { it.isFile }
+            if (file == null) {
+                Log.w("Sync", "Brak lokalnej kopii pliku ${u.sha256} — nie da się go wysłać")
+            } else if (!api.hasBlob(u.sha256)) {
+                try {
+                    api.putBlob(u.sha256, file)
+                } catch (e: ApiException) {
+                    // Plik za duży albo uszkodzony — ponawianie nic nie da; reszta synchronizacji musi iść dalej
+                    if (e.status != 413 && e.code != "hash_mismatch") throw e
+                    Log.w("Sync", "Serwer nie przyjął pliku ${u.sha256}: ${e.code}")
+                }
+            }
+            db.uploads().delete(u.sha256)
         }
     }
 

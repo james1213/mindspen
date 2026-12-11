@@ -25,3 +25,7 @@ export const ItalicIcon = icon(<path d="M10 5h8M6 19h8M14 5l-4 14" />);
 export const CloudOffIcon = icon(<path d="M3 3l18 18M7 18h10a4 4 0 001.6-.3M21 14.5A4 4 0 0017 9h-1A6 6 0 006.2 8.2M5 10.5A4 4 0 007 18" />);
 export const SyncIcon = icon(<path d="M20 11a8 8 0 00-14.6-4M4 4v4h4M4 13a8 8 0 0014.6 4M20 20v-4h-4" />);
 export const LogoutIcon = icon(<path d="M9 21H5a2 2 0 01-2-2V5a2 2 0 012-2h4M16 17l5-5-5-5M21 12H9" />);
+export const PaperclipIcon = icon(<path d="M21 11.5l-8.5 8.5a5 5 0 01-7-7L14 4.5a3.5 3.5 0 015 5L10.5 18a2 2 0 01-3-3L15 7.5" />);
+export const FileIcon = icon(<><path d="M14 3H7a2 2 0 00-2 2v14a2 2 0 002 2h10a2 2 0 002-2V8z" /><path d="M14 3v5h5" /></>);
+export const CloseIcon = icon(<path d="M6 6l12 12M18 6L6 18" />);
+export const DownloadIcon = icon(<path d="M12 4v11M7 10l5 5 5-5M5 20h14" />);

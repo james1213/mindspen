@@ -13,7 +13,8 @@ const me = () => session.user;
 
 export const db = new AppDb();
 export const store = new LocalStore(db, () => me()?.id ?? 'unknown');
-const engine = new SyncEngine(store, syncApi, () => me()?.id, () => me()?.inboxNotebookId);
+const engine = new SyncEngine(store, syncApi, () => me()?.id, () => me()?.inboxNotebookId,
+  (sha) => db.files.get(sha).then((f) => f?.data));
 export const scheduler = new SyncScheduler(engine, () => session.current.status === 'loggedIn');
 export const repo = new NotesRepo(store, () => me()?.inboxNotebookId, () => scheduler.request());
 const socket = new SyncSocket(tokens, (initial) => scheduler.request(initial ? 0 : 300));
@@ -22,6 +23,7 @@ session.wipeLocalData = async () => {
   socket.stop();
   scheduler.stop();
   await db.transaction('rw', db.syncTables, () => Promise.all(db.syncTables.map((t) => t.clear())));
+  await db.files.clear();
 };
 
 let running = false;

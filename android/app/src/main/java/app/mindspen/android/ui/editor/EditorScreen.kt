@@ -1,5 +1,28 @@
 package app.mindspen.android.ui.editor
 
+import android.content.Context
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.material.icons.automirrored.filled.InsertDriveFile
+import androidx.compose.material.icons.filled.AttachFile
+import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.PhotoCamera
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalContext
+import androidx.core.content.FileProvider
+import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -66,9 +89,19 @@ import app.mindspen.android.AppContainer
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun EditorScreen(container: AppContainer, noteId: String, isNew: Boolean, onBack: () -> Unit) {
-    val vm: EditorViewModel = viewModel(key = noteId) { EditorViewModel(container.notes, container.scope, noteId, isNew) }
+    val vm: EditorViewModel = viewModel(key = noteId) {
+        EditorViewModel(container.notes, container.scope, noteId, isNew, container.importer::import)
+    }
+    val snackbar = remember { SnackbarHostState() }
+    LaunchedEffect(vm.message) {
+        vm.message?.let {
+            snackbar.showSnackbar(it)
+            vm.consumeMessage()
+        }
+    }
 
     Scaffold(
+        snackbarHost = { SnackbarHost(snackbar) },
         topBar = {
             TopAppBar(
                 title = {},
@@ -86,7 +119,11 @@ fun EditorScreen(container: AppContainer, noteId: String, isNew: Boolean, onBack
         Column(Modifier.fillMaxSize().padding(padding).imePadding()) {
             LazyColumn(modifier = Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(horizontal = 20.dp)) {
                 itemsIndexed(vm.blocks, key = { _, b -> b.id }) { index, block ->
-                    BlockRow(vm, block, number = listNumber(vm.blocks, index))
+                    if (block.type == "image" || block.type == "file") {
+                        AttachmentBlockView(container, vm, block)
+                    } else {
+                        BlockRow(vm, block, number = listNumber(vm.blocks, index))
+                    }
                 }
                 item {
                     // Dotknięcie pod tekstem = pisz dalej
@@ -192,9 +229,17 @@ private fun styleFor(b: EditorBlock): TextStyle {
     }
 }
 
-/** Trzy przyciski nad klawiaturą — tylko to, czego używa się najczęściej. */
+/** Przyciski nad klawiaturą — tylko to, czego używa się najczęściej: listy, nagłówek i dodanie zdjęcia/pliku. */
 @Composable
 private fun Toolbar(vm: EditorViewModel) {
+    val context = LocalContext.current
+    var menu by remember { mutableStateOf(false) }
+    var cameraUri by rememberSaveable { mutableStateOf<Uri?>(null) }
+    val camera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
+        cameraUri?.let { if (ok) vm.addAttachments(listOf(it)) }
+    }
+    val gallery = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia()) { vm.addAttachments(it) }
+    val files = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { vm.addAttachments(it) }
     Surface(tonalElevation = 2.dp) {
         Column {
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
@@ -202,9 +247,47 @@ private fun Toolbar(vm: EditorViewModel) {
                 IconButton(onClick = { vm.toggleType("checkbox") }) { Icon(Icons.Default.CheckBox, "Lista zadań") }
                 IconButton(onClick = { vm.toggleType("bullet") }) { Icon(Icons.AutoMirrored.Filled.FormatListBulleted, "Lista") }
                 IconButton(onClick = { vm.toggleType("heading") }) { Icon(Icons.Default.Title, "Nagłówek") }
+                Box {
+                    IconButton(onClick = { menu = true }) { Icon(Icons.Default.AttachFile, "Dodaj zdjęcie lub plik") }
+                    DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                        DropdownMenuItem(
+                            text = { Text("Zrób zdjęcie") },
+                            leadingIcon = { Icon(Icons.Default.PhotoCamera, null) },
+                            onClick = {
+                                menu = false
+                                val uri = newCameraUri(context)
+                                cameraUri = uri
+                                camera.launch(uri)
+                            },
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Z galerii") },
+                            leadingIcon = { Icon(Icons.Default.Image, null) },
+                            onClick = {
+                                menu = false
+                                gallery.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                            },
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Plik") },
+                            leadingIcon = { Icon(Icons.AutoMirrored.Filled.InsertDriveFile, null) },
+                            onClick = {
+                                menu = false
+                                files.launch(arrayOf("*/*"))
+                            },
+                        )
+                    }
+                }
             }
         }
     }
+}
+
+/** Plik na zdjęcie z aparatu (katalog tymczasowy aplikacji, udostępniony aparatowi przez FileProvider). */
+private fun newCameraUri(context: Context): Uri {
+    val dir = File(context.cacheDir, "camera").apply { mkdirs() }
+    val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.ROOT).format(Date())
+    return FileProvider.getUriForFile(context, "${context.packageName}.files", File(dir, "IMG_$stamp.jpg"))
 }
 
 /** Wyświetla formatowanie (marks) bez zmiany tekstu — indeksy znaków się nie przesuwają. */

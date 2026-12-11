@@ -19,6 +19,9 @@ export class ApiError extends Error {
 /** Dostęp do serwera potrzebny synchronizacji (w testach — atrapa). */
 export interface SyncApi {
   push(changes: Json[]): Promise<Json[]>;
+  /** Czy serwer ma plik i czy wolno nam go czytać (HEAD /blobs/{sha256}). */
+  hasBlob(sha256: string): Promise<boolean>;
+  putBlob(sha256: string, data: Blob): Promise<void>;
   changes(cursor: number, notebookId?: string): Promise<{ records: Json[]; revoked?: Json[]; cursor: number; hasMore: boolean }>;
 }
 
@@ -39,6 +42,8 @@ export class SyncEngine {
     private readonly api: SyncApi,
     private readonly myUserId: () => string | undefined,
     private readonly myInbox: () => string | undefined,
+    /** Bajty pliku z pamięci przeglądarki (do wysyłki). */
+    private readonly readFile: (sha256: string) => Promise<Blob | undefined> = async () => undefined,
   ) {}
 
   private get db() {
@@ -58,6 +63,8 @@ export class SyncEngine {
     // Wpisy, które zostały „w locie” po zamknięciu karty, wysyłamy ponownie (ten sam opId — serwer nie powtórzy zmiany)
     await this.db.outbox.where('order').above(0).modify({ inFlight: 0 });
     for (;;) {
+      // Pliki przed rekordami: załącznik nie może trafić na serwer przed swoimi bajtami
+      await this.uploadPending();
       // Odczyt paczki i oznaczenie „w drodze” w jednej transakcji: zmiana zapisana w międzyczasie
       // nie może dokleić się do wpisu, który już jest wysyłany (zginęłaby po odpowiedzi serwera)
       const batch = await this.db.transaction('rw', this.db.outbox, async () => {
@@ -78,6 +85,25 @@ export class SyncEngine {
         for (let i = 0; i < batch.length; i++) await this.applyResult(batch[i], results[i], rescued);
         if (rescued.length > 0) await this.createRescueNote(rescued);
       });
+    }
+  }
+
+  /** Wysyła pliki dodane na tym urządzeniu (api/README.md, rozdział 7: HEAD, a gdy brak — PUT). */
+  async uploadPending(): Promise<void> {
+    for (const u of await this.db.uploads.toArray()) {
+      const data = await this.readFile(u.sha256);
+      if (!data) {
+        console.warn(`Brak lokalnej kopii pliku ${u.sha256} — nie da się go wysłać`);
+      } else if (!(await this.api.hasBlob(u.sha256))) {
+        try {
+          await this.api.putBlob(u.sha256, data);
+        } catch (e) {
+          // Plik za duży albo uszkodzony — ponawianie nic nie da; reszta synchronizacji musi iść dalej
+          if (!(e instanceof ApiError) || (e.status !== 413 && e.code !== 'hash_mismatch')) throw e;
+          console.warn(`Serwer nie przyjął pliku ${u.sha256}: ${e.code ?? e.status}`);
+        }
+      }
+      await this.db.uploads.delete(u.sha256);
     }
   }
 

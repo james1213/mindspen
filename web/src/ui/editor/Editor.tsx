@@ -1,9 +1,10 @@
 import { useLiveQuery } from 'dexie-react-hooks';
-import { useEffect, useState, useSyncExternalStore, type MouseEvent, type ReactNode } from 'react';
-import { repo } from '../../container';
+import { useEffect, useRef, useState, useSyncExternalStore, type DragEvent, type MouseEvent, type ReactNode } from 'react';
+import { db, repo } from '../../container';
+import { importFile } from '../../data/attachments';
 import type { BlockType, MarkType } from '../../data/records';
 import {
-  BackIcon, BoldIcon, CheckListIcon, HeadingIcon, ItalicIcon, ListIcon, NumberedIcon, PinIcon, TrashIcon,
+  BackIcon, BoldIcon, CheckListIcon, HeadingIcon, ItalicIcon, ListIcon, NumberedIcon, PaperclipIcon, PinIcon, TrashIcon,
 } from '../icons';
 import { BlockView } from './BlockView';
 import { getSelection } from './dom';
@@ -14,14 +15,16 @@ interface Props {
   isNew: boolean;
   onBack: () => void;
   onTrashed: (noteId: string) => void;
+  /** Krótki komunikat dla użytkownika (np. plik za duży). */
+  onMessage: (text: string) => void;
 }
 
 /** Edytor notatki: nagłówek z akcjami, pasek formatowania i bloki. */
-export function Editor({ noteId, isNew, onBack, onTrashed }: Props) {
+export function Editor({ noteId, isNew, onBack, onTrashed, onMessage }: Props) {
   const [model, setModel] = useState<EditorModel | null>(null);
 
   useEffect(() => {
-    const m = new EditorModel(repo, noteId, isNew);
+    const m = new EditorModel(repo, noteId, isNew, (file) => importFile(db, file));
     setModel(m);
     void m.load();
     return () => void m.dispose();
@@ -34,11 +37,18 @@ export function Editor({ noteId, isNew, onBack, onTrashed }: Props) {
   }, [note, onBack]);
 
   if (!model || model.noteId !== noteId) return <div className="editor" />;
-  return <EditorBody model={model} onBack={onBack} onTrashed={onTrashed} />;
+  return <EditorBody model={model} onBack={onBack} onTrashed={onTrashed} onMessage={onMessage} />;
 }
 
-function EditorBody({ model, onBack, onTrashed }: { model: EditorModel } & Pick<Props, 'onBack' | 'onTrashed'>) {
+function EditorBody({ model, onBack, onTrashed, onMessage }: { model: EditorModel } & Pick<Props, 'onBack' | 'onTrashed' | 'onMessage'>) {
   useSyncExternalStore(model.subscribe, model.getSnapshot);
+  const fileInput = useRef<HTMLInputElement>(null);
+  const [dragging, setDragging] = useState(false);
+  const fileErrors = (errors: string[]) => errors.length > 0 && onMessage(errors.join(' '));
+  const addFiles = (files: File[], afterId?: string | null) => {
+    if (files.length > 0) void model.addFiles(files, afterId === undefined ? model.focusedId : afterId).then(fileErrors);
+  };
+  const hasFiles = (e: DragEvent) => [...e.dataTransfer.types].includes('Files');
   const numbers = listNumbers(model.blocks);
 
   /** Zaznaczenie w bloku z kursorem — dla przycisków formatowania. */
@@ -84,6 +94,14 @@ function EditorBody({ model, onBack, onTrashed }: { model: EditorModel } & Pick<
           <ToolButton label="Kursywa (Ctrl+I)" className="only-wide" onClick={() => mark('italic')}>
             <ItalicIcon />
           </ToolButton>
+          <span className="toolbar-sep" />
+          <ToolButton label="Dodaj zdjęcie lub plik" onClick={() => fileInput.current?.click()}>
+            <PaperclipIcon />
+          </ToolButton>
+          <input ref={fileInput} type="file" multiple hidden onChange={(e) => {
+            addFiles([...(e.target.files ?? [])]);
+            e.target.value = '';
+          }} />
         </div>
         <div className="spacer" />
         <ToolButton label={model.pinned ? 'Odepnij' : 'Przypnij na górze listy'} active={model.pinned}
@@ -97,7 +115,23 @@ function EditorBody({ model, onBack, onTrashed }: { model: EditorModel } & Pick<
           <TrashIcon />
         </ToolButton>
       </header>
-      <div className="editor-scroll">
+      <div
+        className={`editor-scroll${dragging ? ' dragging' : ''}`}
+        onDragOver={(e) => {
+          if (!hasFiles(e)) return;
+          e.preventDefault();
+          setDragging(true);
+        }}
+        onDragLeave={(e) => e.currentTarget === e.target && setDragging(false)}
+        onDrop={(e) => {
+          if (!hasFiles(e)) return;
+          e.preventDefault();
+          setDragging(false);
+          // Za blokiem, na który upuszczono pliki (albo na końcu notatki)
+          const target = (e.target as HTMLElement).closest<HTMLElement>('[data-block-id]')?.dataset.blockId;
+          addFiles([...e.dataTransfer.files], target ?? model.blocks[model.blocks.length - 1]?.id ?? null);
+        }}
+      >
         <article className="note" aria-label="Notatka">
           {model.blocks.map((b, i) => (
             <BlockView
@@ -107,6 +141,7 @@ function EditorBody({ model, onBack, onTrashed }: { model: EditorModel } & Pick<
               number={numbers[i]}
               focus={model.focus}
               placeholder={i === 0 && model.blocks.length === 1 ? 'Zacznij pisać…' : undefined}
+              onFileErrors={fileErrors}
             />
           ))}
           <div className="note-end" onClick={() => model.focusEnd()} />

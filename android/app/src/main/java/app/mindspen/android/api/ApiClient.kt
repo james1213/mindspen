@@ -14,11 +14,15 @@ import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody.Companion.asRequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
 import app.mindspen.android.auth.SessionStore
 import app.mindspen.android.core.AppJson
 import app.mindspen.android.sync.SyncApi
+import java.io.File
 import java.io.IOException
+import java.util.concurrent.TimeUnit
 
 /** Błąd HTTP z polem `code` (Problem Details — api/README.md, rozdział 9). */
 class ApiException(val status: Int, val code: String, message: String) : IOException(message)
@@ -50,6 +54,9 @@ data class TokenResponse(
 class ApiClient(private val http: OkHttpClient, private val session: SessionStore) : SyncApi {
 
     private val json = "application/json".toMediaType()
+    private val octetStream = "application/octet-stream".toMediaType()
+    /** Pliki do 100 MB przez wolną sieć komórkową — dłuższe limity czasu niż dla zwykłych zapytań. */
+    private val blobHttp = http.newBuilder().readTimeout(5, TimeUnit.MINUTES).writeTimeout(5, TimeUnit.MINUTES).build()
     private val refreshMutex = Mutex()
 
     private data class Raw(val status: Int, val body: String)
@@ -109,6 +116,55 @@ class ApiClient(private val http: OkHttpClient, private val session: SessionStor
         val query = "?cursor=$cursor" + (notebookId?.let { "&notebookId=$it" } ?: "")
         return authed("GET", "/sync/changes$query", null)
     }
+
+    // ------------------------------------------------------------------ pliki (api/README.md, rozdział 7)
+
+    override suspend fun hasBlob(sha256: String): Boolean {
+        val code = blobCall { token, base -> Request.Builder().url("$base/blobs/$sha256").head().auth(token).build() }
+            .use { it.code }
+        return when (code) {
+            in 200..299 -> true
+            404 -> false
+            else -> throw ApiException(code, "http_$code", "Błąd serwera ($code)")
+        }
+    }
+
+    override suspend fun putBlob(sha256: String, file: File) {
+        blobCall { token, base ->
+            Request.Builder().url("$base/blobs/$sha256").put(file.asRequestBody(octetStream)).auth(token).build()
+        }.use { if (!it.isSuccessful) throw problem(Raw(it.code, it.body.string())) }
+    }
+
+    /** Pobiera plik do [target] (przez plik tymczasowy — bez połówek przy zerwanym połączeniu). */
+    suspend fun downloadBlob(sha256: String, target: File) {
+        blobCall { token, base -> Request.Builder().url("$base/blobs/$sha256").get().auth(token).build() }.use { r ->
+            if (!r.isSuccessful) throw problem(Raw(r.code, r.body.string()))
+            withContext(Dispatchers.IO) {
+                val tmp = File(target.parentFile, "${target.name}.part")
+                tmp.outputStream().use { out -> r.body.byteStream().use { it.copyTo(out) } }
+                if (!tmp.renameTo(target)) {
+                    tmp.delete()
+                    throw IOException("Nie udało się zapisać pliku")
+                }
+            }
+        }
+    }
+
+    /** Żądanie z tokenem; po 401 odświeża token i ponawia raz. Wołający zamyka odpowiedź. */
+    private suspend fun blobCall(build: (token: String, base: String) -> Request): Response {
+        val s = session.current() ?: throw SessionExpiredException()
+        val base = s.serverUrl.trimEnd('/') + "/api/v1"
+        val first = call(build(s.accessToken, base))
+        if (first.code != 401) return first
+        first.close()
+        if (!refresh(s.accessToken)) throw SessionExpiredException()
+        val fresh = session.current() ?: throw SessionExpiredException()
+        return call(build(fresh.accessToken, base))
+    }
+
+    private suspend fun call(request: Request): Response = withContext(Dispatchers.IO) { blobHttp.newCall(request).execute() }
+
+    private fun Request.Builder.auth(token: String) = header("Authorization", "Bearer $token")
 
     // ------------------------------------------------------------------ tokeny
 

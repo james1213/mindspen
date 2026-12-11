@@ -1,5 +1,6 @@
 package app.mindspen.android.data
 
+import androidx.room.withTransaction
 import kotlinx.coroutines.flow.Flow
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -69,7 +70,7 @@ class NotesRepository(
     /** Wstawia blok za [afterBlockId] (null = na początku notatki). */
     suspend fun insertBlockAfter(
         noteId: String, afterBlockId: String?, type: String, text: String, marks: List<Mark> = emptyList(),
-        level: Int? = null, indent: Int = 0, id: String = Ids.v7(),
+        level: Int? = null, indent: Int = 0, id: String = Ids.v7(), attachmentId: String? = null,
     ): BlockRecord {
         val blocks = db.blocks().forNote(noteId)
         val index = blocks.indexOfFirst { it.id == afterBlockId }
@@ -85,10 +86,57 @@ class NotesRepository(
             obj(
                 "id" to id, "noteId" to noteId, "position" to position, "type" to type, "text" to text,
                 "marks" to AppJson.encodeToJsonElement(marks), "level" to level, "indent" to indent,
+                "attachmentId" to attachmentId,
             ),
         )
         touch(noteId)
         return RecordCodec.decode("block", created) as BlockRecord
+    }
+
+    /** Nowy załącznik (zdjęcie albo plik) jako blok za [afterBlockId]. Plik musi być już zaimportowany. */
+    suspend fun addAttachment(
+        noteId: String, afterBlockId: String?, file: ImportedFile, blockId: String = Ids.v7(), attachmentId: String = Ids.v7(),
+    ) {
+        store.db.withTransaction {
+            store.create(
+                "attachment",
+                obj(
+                    "id" to attachmentId, "noteId" to noteId, "sha256" to file.sha256, "mimeType" to file.mimeType,
+                    "fileName" to file.fileName, "size" to file.size, "width" to file.width, "height" to file.height,
+                    "thumbnailSha256" to file.thumbnailSha256,
+                ),
+            )
+            insertBlockAfter(noteId, afterBlockId, if (file.isImage) "image" else "file", "", id = blockId,
+                attachmentId = attachmentId)
+        }
+    }
+
+    /** Usuwa blok zdjęcia/pliku razem z rekordem załącznika (bajty serwer usunie sam, gdy nikt ich nie używa). */
+    suspend fun deleteAttachmentBlock(noteId: String, blockId: String) {
+        store.db.withTransaction {
+            val block = db.blocks().get(blockId)
+            deleteBlock(noteId, blockId)
+            block?.attachmentId?.let { store.update("attachment", it, obj("deleted" to true)) }
+        }
+    }
+
+    fun observeAttachment(id: String): Flow<AttachmentRecord?> = db.attachments().observe(id)
+
+    fun observeUploadPending(sha256: String): Flow<Boolean> = db.uploads().observePending(sha256)
+
+    /** Szybki zapis z załącznikami (Udostępnij zdjęcie/plik): tekst + pliki w nowej notatce w Skrzynce. */
+    suspend fun quickCapture(text: String, files: List<ImportedFile>): String? {
+        if (text.isBlank() && files.isEmpty()) return null
+        val noteId = createNote(text)
+        var after = db.blocks().forNote(noteId).lastOrNull()?.takeIf { it.text.isNotBlank() }?.id
+        // Pusta notatka (same pliki) ma jeden pusty akapit — pliki idą przed nim
+        for (f in files) {
+            val blockId = Ids.v7()
+            addAttachment(noteId, after, f, blockId)
+            after = blockId
+        }
+        onChange()
+        return noteId
     }
 
     suspend fun deleteBlock(noteId: String, blockId: String) {
@@ -114,7 +162,7 @@ class NotesRepository(
     /** Pusta, jeszcze niewysłana notatka znika bez śladu (np. ktoś otworzył „+” i się rozmyślił). */
     suspend fun discardIfEmpty(noteId: String) {
         val note = db.notes().get(noteId) ?: return
-        if (note.version == 0L && db.blocks().forNote(noteId).all { it.text.isBlank() }) {
+        if (note.version == 0L && db.blocks().forNote(noteId).all { it.text.isBlank() && it.type !in NON_TEXT }) {
             store.deleteNoteLocally(noteId)
         }
     }
@@ -125,6 +173,9 @@ class NotesRepository(
     }
 
     companion object {
+        /** Bloki bez tekstu do edycji: kreska, zdjęcie, plik. */
+        val NON_TEXT = setOf("divider", "image", "file")
+
         /** Zapytanie FTS: każde słowo jako prefiks („zak mle” → „zak* mle*”). */
         fun ftsQuery(query: String): String? {
             val words = TextFold.fold(query).split(Regex("[^\\p{L}\\p{N}]+")).filter { it.isNotBlank() }

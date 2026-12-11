@@ -11,6 +11,19 @@ export interface SearchEntry {
   words: string[];
 }
 
+/** Plik w pamięci przeglądarki (oryginał albo miniatura), adresowany skrótem SHA-256 jak na serwerze. */
+export interface FileEntry {
+  sha256: string;
+  data: Blob;
+  addedAt: number;
+}
+
+/** Plik dodany na tym urządzeniu, który trzeba jeszcze wysłać na serwer (przed rekordem załącznika). */
+export interface UploadEntry {
+  sha256: string;
+  addedAt: number;
+}
+
 export interface MetaEntry {
   key: string;
   value: string;
@@ -28,6 +41,8 @@ export class AppDb extends Dexie {
   outbox!: EntityTable<OutboxEntry, 'opId'>;
   search!: EntityTable<SearchEntry, 'blockId'>;
   meta!: EntityTable<MetaEntry, 'key'>;
+  files!: EntityTable<FileEntry, 'sha256'>;
+  uploads!: EntityTable<UploadEntry, 'sha256'>;
 
   constructor(name = 'mindspen') {
     super(name);
@@ -43,6 +58,8 @@ export class AppDb extends Dexie {
       search: 'blockId, noteId, *words',
       meta: 'key',
     });
+    // 0.2: zdjęcia i załączniki
+    this.version(2).stores({ files: 'sha256', uploads: 'sha256' });
   }
 
   /** Tabela dla rodzaju rekordu. */
@@ -63,7 +80,7 @@ export class AppDb extends Dexie {
   get syncTables(): Table[] {
     return [
       this.notebooks, this.members, this.notes, this.blocks, this.tags, this.noteTags, this.attachments,
-      this.outbox, this.search, this.meta,
+      this.outbox, this.search, this.meta, this.uploads,
     ];
   }
 }

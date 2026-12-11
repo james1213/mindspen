@@ -1,4 +1,4 @@
-# Web — wersja 0.1
+# Web — wersja 0.2
 
 Aplikacja webowa (PWA) — ta sama posłuży później jako aplikacja na Windows (Tauri).
 TypeScript, React 19, Vite 8, Dexie (IndexedDB), `openapi-fetch` z typami wygenerowanymi z [`../api/openapi.yaml`](../api/openapi.yaml).
@@ -19,6 +19,12 @@ Implementuje kontrakt z [`../api`](../api/README.md) tak samo jak aplikacja na A
 - **Szybki zapis**: przycisk „Nowa notatka” / „+” na telefonie, **Ctrl+Alt+N** z dowolnego miejsca;
   po zainstalowaniu (PWA) — skrót „Nowa notatka” na ikonie i **Udostępnij → Mind's Pen** na Androidzie.
   Pusta nowa notatka znika po wyjściu.
+- **Zdjęcia i pliki** (0.2): przycisk 📎 na pasku, **wklejanie** (np. zrzut ekranu — Ctrl+V) i **przeciąganie** plików
+  na notatkę. Zdjęcia są zmniejszane do 2560 px (JPEG 85%, bez danych EXIF, np. GPS; małe PNG/GIF/WebP bez zmian)
+  i dostają miniaturę 512 px; limit 100 MB na plik. W notatce widać miniaturę (kliknięcie — pełny rozmiar
+  i „Pobierz”), pliki mają kartę z nazwą i rozmiarem. Pliki z innych urządzeń: najpierw miniatura, oryginał dopiero
+  przy otwarciu (api/README.md, rozdział 7). Dodane offline czekają w kolejce i wysyłają się **przed** rekordem
+  załącznika; „Wysyłanie…” widać na miniaturze.
 - **Przypinanie**, **kosz z „Cofnij”**.
 - **Local-first i offline**: wszystko zapisuje się najpierw w przeglądarce (IndexedDB), zmiany czekają
   w kolejce (outbox) i wysyłają się ~1 s po edycji, po odzyskaniu sieci, po powrocie do karty i co 5 minut.
@@ -61,12 +67,15 @@ npm run typecheck
 | Test | Co sprawdza |
 |---|---|
 | `core/core.test.ts` | `keyBetween` na wektorach z `api/fixtures` (te same co serwer i Android), UUIDv7, wyszukiwanie bez polskich znaków, skróty Markdown, przesuwanie/scalanie/przełączanie formatowania |
-| `sync/syncEngine.test.ts` | outbox (kolejność, scalanie, `text` + `marks` razem), zmiany pisane w trakcie wysyłki, niewysłane zmiany na wierzchu po pobraniu, ratowanie odrzuconych notatek i bloków (bez zapętlenia), utrata dostępu, usunięte członkostwo, `410`, wyszukiwanie, znikanie pustej notatki |
+| `data/attachments.test.ts` | nazwy plików (rozszerzenie po przekodowaniu, limit 255 znaków) |
+| `sync/syncEngine.test.ts` | pliki wysyłane przed rekordem załącznika, bez ponownej wysyłki pliku, który serwer ma, plik odrzucony jako za duży nie blokuje synchronizacji, usuwanie zdjęcia z załącznikiem; outbox (kolejność, scalanie, `text` + `marks` razem), zmiany pisane w trakcie wysyłki, niewysłane zmiany na wierzchu po pobraniu, ratowanie odrzuconych notatek i bloków (bez zapętlenia), utrata dostępu, usunięte członkostwo, `410`, wyszukiwanie, znikanie pustej notatki |
 
 Przetestowane ręcznie w Chrome z serwerem deweloperskim: logowanie i rejestracja z zaproszenia, szybkie pisanie
 ze skrótami i pogrubieniem (wszystko trafia na serwer), zmiana „z innego urządzenia” pojawiająca się sama,
 Backspace/łączenie bloków, wyszukiwanie, kosz z „Cofnij”, widok telefonu, `/new?text=…` (Udostępnij),
 wersja produkcyjna z nagłówkiem Content-Security-Policy z nginx (bez błędów), wylogowanie.
+W 0.2: zdjęcie 3000×2000 zmniejszone do 2560×1707 z miniaturą, plik PDF, wysyłka na serwer, pobranie
+po wyczyszczeniu pamięci (najpierw tylko miniatura, oryginał po otwarciu podglądu), usuwanie, zdjęcie z Androida.
 
 Po zmianie `api/openapi.yaml`: `npm run gen:api` (typy w `src/api/schema.d.ts`).
 
@@ -74,8 +83,8 @@ Po zmianie `api/openapi.yaml`: `npm run gen:api` (typy w `src/api/schema.d.ts`).
 
 ```
 src/
-├── core/       indeksy kolejności, UUIDv7, ujednolicanie tekstu, skróty Markdown, formatowanie (marks)
-├── data/       rekordy, baza IndexedDB (Dexie), LocalStore (zmiany + outbox), NotesRepo (operacje dla interfejsu)
+├── core/       indeksy kolejności, UUIDv7, ujednolicanie tekstu, skróty Markdown, formatowanie, SHA-256, zdjęcia
+├── data/       rekordy, baza IndexedDB (Dexie), LocalStore (zmiany + outbox), NotesRepo, attachments (import plików)
 ├── sync/       SyncEngine (push/pull), SyncScheduler (kiedy synchronizować), SyncSocket (WebSocket)
 ├── api/        klient REST z typami z openapi.yaml, tokeny i ich odświeżanie
 ├── auth/       sesja (logowanie, rejestracja, wylogowanie, praca offline)
@@ -96,9 +105,10 @@ Decyzje:
   w chwili rozpoczęcia wysyłki doklejała się do wpisu już wysyłanego i ginęła (wykryte przy szybkim pisaniu).
 - Bez `React.StrictMode`: podwójne montowanie w trybie deweloperskim skasowałoby nową notatkę jako „pustą”.
 
-## Na później (0.2)
+## Na później
 
-- Obrazy i załączniki (wklejanie, przeciąganie, miniatury), kosz i notatniki w interfejsie, udostępnianie.
+- Kosz i notatniki w interfejsie, udostępnianie.
+- Podpisy pod zdjęciami, „Udostępnij” zdjęć do zainstalowanej PWA, czyszczenie starych plików z pamięci przeglądarki.
 - Cofnij/Ponów w edytorze, zaznaczanie wielu bloków, przeciąganie bloków.
 - Linki (wstawianie), tagi.
 - Aplikacja na Windows (Tauri) z tego samego kodu.

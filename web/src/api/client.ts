@@ -104,11 +104,32 @@ export function withLock<T>(name: string, fn: () => Promise<T>): Promise<T> {
   return locks ? (locks.request(name, fn) as Promise<T>) : fn();
 }
 
+/** Pobiera plik z serwera (GET /blobs/{sha256} wymaga nagłówka Authorization, więc nie przez <img src>). */
+export async function downloadBlob(sha256: string): Promise<Blob> {
+  const res = await tokens.fetch(new Request(`${API_BASE}/blobs/${sha256}`));
+  if (!res.ok) throw await toError(res);
+  return res.blob();
+}
+
 /** Synchronizacja przez API. */
 export const syncApi: SyncApi = {
   async push(changes) {
     const r = await api.POST('/sync/push', { body: { changes } as never });
     return unwrap(r).results as unknown as Record<string, unknown>[];
+  },
+  async hasBlob(sha256) {
+    const res = await tokens.fetch(new Request(`${API_BASE}/blobs/${sha256}`, { method: 'HEAD' }));
+    if (res.status === 404) return false;
+    if (!res.ok) throw await toError(res);
+    return true;
+  },
+  async putBlob(sha256, data) {
+    const res = await tokens.fetch(new Request(`${API_BASE}/blobs/${sha256}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/octet-stream' },
+      body: data,
+    }));
+    if (!res.ok) throw await toError(res);
   },
   async changes(cursor, notebookId) {
     const r = await api.GET('/sync/changes', { params: { query: { cursor, limit: 500, notebookId } } });

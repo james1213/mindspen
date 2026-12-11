@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Pliki udostępniane innym aplikacjom przez FileProvider: zdjęcie z aparatu i plik otwierany „w innej aplikacji”. -->
+<paths>
+    <cache-path name="camera" path="camera/" />
+    <cache-path name="open" path="open/" />
+</paths>

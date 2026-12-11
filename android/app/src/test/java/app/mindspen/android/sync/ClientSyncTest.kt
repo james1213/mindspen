@@ -21,7 +21,9 @@ import app.mindspen.android.core.AppJson
 import app.mindspen.android.core.Ids
 import app.mindspen.android.data.AppDatabase
 import app.mindspen.android.data.LocalStore
+import app.mindspen.android.data.ImportedFile
 import app.mindspen.android.data.Mark
+import app.mindspen.android.data.PendingUpload
 import app.mindspen.android.data.NotesRepository
 import app.mindspen.android.data.NotesRepository.Companion.obj
 
@@ -36,6 +38,18 @@ class ClientSyncTest {
     private lateinit var notes: NotesRepository
     private lateinit var server: FakeServer
     private lateinit var engine: SyncEngine
+    private lateinit var blobDir: java.io.File
+
+    /** Plik „zaimportowany” jak przez AttachmentImporter: bajty w katalogu + wpis w kolejce wysyłki. */
+    private suspend fun importFake(sha: String, thumb: String? = null): ImportedFile {
+        java.io.File(blobDir, sha).writeText("zdjecie")
+        db.uploads().upsert(PendingUpload(sha, 1))
+        thumb?.let {
+            java.io.File(blobDir, it).writeText("mini")
+            db.uploads().upsert(PendingUpload(it, 2))
+        }
+        return ImportedFile(true, sha, "image/jpeg", "kot.jpg", 7, 800, 600, thumb)
+    }
 
     @Before
     fun setUp() {
@@ -43,7 +57,8 @@ class ClientSyncTest {
         store = LocalStore(db) { me }
         notes = NotesRepository(store, { inbox }) {}
         server = FakeServer(me)
-        engine = SyncEngine(store, server, { me }, { inbox })
+        blobDir = kotlin.io.path.createTempDirectory("blobs").toFile()
+        engine = SyncEngine(store, server, { me }, { inbox }) { java.io.File(blobDir, it) }
     }
 
     @After
@@ -199,6 +214,59 @@ class ClientSyncTest {
         val patch = AppJson.parseToJsonElement(db.outbox().allPendingFor("block", block.id).single().patch).jsonObject
         assertEquals("Ważne!", patch["text"]!!.jsonPrimitive.content)
         assertEquals(1, patch["marks"]!!.jsonArray.size)
+    }
+
+    @Test
+    fun filesAreUploadedBeforeAttachmentRecord() = runTest {
+        val sha = "a".repeat(64)
+        val thumb = "b".repeat(64)
+        val noteId = notes.createNote("Kot")
+        notes.addAttachment(noteId, notes.blocks(noteId).single().id, importFake(sha, thumb))
+        engine.sync()
+
+        val firstAttachment = server.events.indexOf("push:attachment")
+        assertTrue(server.events.indexOf("blob:$sha") in 0 until firstAttachment)
+        assertTrue(server.events.indexOf("blob:$thumb") in 0 until firstAttachment)
+        assertTrue(db.uploads().all().isEmpty())
+        val image = notes.blocks(noteId).last()
+        assertEquals("image", image.type)
+        assertEquals(sha, server.records["attachment:${image.attachmentId}"]!!["sha256"]!!.jsonPrimitive.content)
+    }
+
+    @Test
+    fun fileAlreadyOnServerIsNotUploadedAgain() = runTest {
+        val sha = "c".repeat(64)
+        server.blobs[sha] = byteArrayOf(1)
+        val noteId = notes.createNote("")
+        notes.addAttachment(noteId, null, importFake(sha))
+        engine.sync()
+        assertTrue(server.events.none { it.startsWith("blob:") })
+    }
+
+    @Test
+    fun tooLargeFileDoesNotBlockSync() = runTest {
+        val sha = "d".repeat(64)
+        server.tooLarge += sha
+        val noteId = notes.createNote("Duży plik")
+        notes.addAttachment(noteId, null, importFake(sha))
+        engine.sync()
+        assertEquals(0, db.outbox().count())
+        assertTrue(db.uploads().all().isEmpty())
+    }
+
+    @Test
+    fun deletingImageBlockDeletesAttachmentAndListShowsPhotoTitle() = runTest {
+        val noteId = notes.createNote("")
+        val blockId = Ids.v7()
+        notes.addAttachment(noteId, null, importFake("e".repeat(64)), blockId)
+        val item = notes.observeNotes("").first().single { it.note.id == noteId }
+        assertEquals(1, item.images)
+        notes.discardIfEmpty(noteId) // notatka ze zdjęciem nie jest „pusta”
+        assertTrue(db.notes().get(noteId) != null)
+
+        val attachmentId = db.blocks().get(blockId)!!.attachmentId!!
+        notes.deleteAttachmentBlock(noteId, blockId)
+        assertTrue(db.attachments().get(attachmentId)!!.deleted)
     }
 
     @Test

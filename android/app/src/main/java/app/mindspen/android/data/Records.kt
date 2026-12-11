@@ -172,6 +172,10 @@ data class OutboxEntry(
     val createdAt: Long,
 )
 
+/** Plik dodany na tym telefonie, który trzeba jeszcze wysłać na serwer (przed rekordem załącznika). */
+@Entity(tableName = "uploads")
+data class PendingUpload(@PrimaryKey val sha256: String, val createdAt: Long)
+
 /** Proste ustawienia synchronizacji (np. kursor). */
 @Entity(tableName = "sync_meta")
 data class SyncMeta(@PrimaryKey val key: String, val value: String)
