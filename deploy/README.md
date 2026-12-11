@@ -6,7 +6,7 @@ szyfrowane przez **restic** poza VPS.
 
 ```
 Internet ──443──► nginx (certbot) ──► /api/*  → 127.0.0.1:8081 (serwer w Dockerze) ──► db (sieć Dockera)
-                                  └► reszta  → /var/www/mindspen (strona, później aplikacja webowa)
+                                  └► reszta  → /var/www/mindspen (aplikacja webowa z web/)
 ```
 
 Serwer nasłuchuje tylko na `127.0.0.1`, a baza wyłącznie w sieci Dockera — z internetu nie da się do nich
@@ -17,8 +17,19 @@ dostać z pominięciem nginx. Inne strony na Twoim nginx nie są ruszane.
 ## 1. Co jest potrzebne
 
 - VPS z nginx i certbotem (masz) oraz ok. **1,5 GB wolnej pamięci RAM** (serwer do 1 GB + baza).
-- **Domena albo subdomena** dla Mind's Pen, np. `mindspen.twojadomena.pl` — rekord **A** (i **AAAA** przy IPv6)
-  wskazujący na VPS. Ustaw go na początku: certbot potrzebuje działającego DNS.
+- **Domena `mindspen.com` wskazująca na VPS.** W panelu DNS u rejestratora ustaw (najlepiej na samym początku,
+  bo certbot potrzebuje działającego DNS):
+
+  | Typ | Nazwa (host) | Wartość |
+  |---|---|---|
+  | A | `@` (czyli `mindspen.com`) | adres IPv4 VPS |
+  | A | `www` | adres IPv4 VPS |
+  | AAAA | `@` i `www` | adres IPv6 VPS — tylko jeśli VPS ma IPv6 i nginx na nim nasłuchuje |
+
+  Usuń inne rekordy A/AAAA/CNAME dla `@` i `www`, które rejestrator mógł dodać domyślnie (np. stronę „parking”).
+  Rekordów MX i TXT nie ruszaj. Swój adres IPv4 sprawdzisz na VPS poleceniem `curl -4 ifconfig.me`.
+  Sprawdzenie DNS na komputerze (PowerShell): `Resolve-DnsName mindspen.com` i `Resolve-DnsName www.mindspen.com`
+  — oba mają pokazać adres VPS (zwykle po kilku minutach, czasem do kilku godzin).
 - **Miejsce na kopie zapasowe poza VPS**, np. Hetzner Storage Box (SFTP) albo Backblaze B2.
 
 ## 2. Przygotowanie VPS (jednorazowo)
@@ -58,7 +69,7 @@ sudo usermod -aG docker $USER     # wyloguj się i zaloguj ponownie, żeby zadzi
 Narzędzia do kopii zapasowych i skryptów:
 
 ```bash
-sudo apt-get install -y restic rsync git jq curl
+sudo apt-get install -y restic rsync git jq curl dnsutils
 ```
 
 Porty 80 i 443 masz już otwarte dla nginx — nic więcej nie trzeba otwierać.
@@ -103,7 +114,7 @@ cp .env.example .env && chmod 600 .env
 openssl rand -hex 24        # → POSTGRES_PASSWORD
 openssl rand -base64 32     # → JWT_SECRET
 openssl rand -base64 32     # → RESTIC_PASSWORD (zapisz też poza VPS, np. w menedżerze haseł!)
-nano .env                   # uzupełnij DOMAIN, hasła, ADMIN_EMAIL, ADMIN_PASSWORD (SERVER_PORT zmień, jeśli 8081 jest zajęty)
+nano .env                   # uzupełnij hasła, ADMIN_EMAIL, ADMIN_PASSWORD (SERVER_PORT zmień, jeśli 8081 jest zajęty)
 sudo mkdir -p data/blobs && sudo chown 10001:10001 data/blobs   # katalog plików dla serwera
 ```
 
@@ -121,24 +132,25 @@ Po pierwszym starcie **usuń `ADMIN_PASSWORD` z `.env`** — konto już istnieje
 
 ## 6. nginx i certyfikat
 
-Strona informacyjna (później aplikacja webowa) — katalog należy do Ciebie, więc `update.sh` odświeży go bez `sudo`:
+Aplikacja webowa — katalog należy do Ciebie, więc `update.sh` odświeży go bez `sudo`. Budowanie odbywa się
+w kontenerze Node (obraz `node:22-alpine`), więc nie trzeba instalować Node na VPS; pierwsze trwa 1–2 minuty:
 
 ```bash
 sudo mkdir -p /var/www/mindspen && sudo chown $USER /var/www/mindspen
-rsync -a --delete ~/mindspen/deploy/site/ /var/www/mindspen/
+cd ~/mindspen/deploy && ./build-web.sh
 ```
 
-Konfiguracja nginx z [nginx/mindspen.conf](nginx/mindspen.conf) — podstaw swoją domenę (i port, jeśli zmieniony):
+Konfiguracja nginx z [nginx/mindspen.conf](nginx/mindspen.conf) — `mindspen.com` obsługuje API i stronę,
+a `www.mindspen.com` przekierowuje na `mindspen.com`. Jeśli zmieniłeś `SERVER_PORT`, popraw port w bloku `upstream`.
 
 ```bash
 cd ~/mindspen/deploy
-DOMAIN=mindspen.twojadomena.pl; PORT=8081
-sed "s/mindspen.example.com/$DOMAIN/g; s/127.0.0.1:8081/127.0.0.1:$PORT/" nginx/mindspen.conf \
-  | sudo tee /etc/nginx/sites-available/mindspen > /dev/null
+sudo cp nginx/mindspen.conf /etc/nginx/sites-available/mindspen
 sudo ln -s /etc/nginx/sites-available/mindspen /etc/nginx/sites-enabled/mindspen
 sudo nginx -t && sudo systemctl reload nginx     # nginx -t sprawdza konfigurację, zanim cokolwiek się zmieni
-sudo certbot --nginx -d $DOMAIN                  # certyfikat + przekierowanie HTTP → HTTPS
-curl https://$DOMAIN/api/v1/health               # → {"status":"ok",…}
+sudo certbot --nginx -d mindspen.com -d www.mindspen.com   # certyfikat + przekierowanie HTTP → HTTPS
+curl https://mindspen.com/api/v1/health          # → {"status":"ok",…}
+curl -sI https://www.mindspen.com | head -3      # → 301 i „location: https://mindspen.com/”
 ```
 
 > Jeśli `certbot --nginx` zgłasza brak wtyczki nginx, doinstaluj ją: `sudo apt-get install -y python3-certbot-nginx`.
@@ -150,24 +162,28 @@ Co ustawia ta konfiguracja: przekazywanie `/api/*` do serwera, WebSocket dla pow
 pliki do 110 MB przesyłane strumieniowo, prawdziwy adres klienta dla limitu prób logowania
 (nadpisywany, więc nie da się go podrobić), nagłówki bezpieczeństwa (HSTS, nosniff).
 
-Strona `https://TWOJA_DOMENA` pokazuje na razie informację o serwerze (aplikacja webowa będzie tam później).
+Pod `https://mindspen.com` działa teraz aplikacja webowa — zaloguj się kontem administratora. W Chrome i Edge
+można ją zainstalować jak zwykły program (ikona „Zainstaluj” w pasku adresu), a na Androidzie — „Dodaj do ekranu
+głównego”; wtedy pojawia się też w menu „Udostępnij”. Konfiguracja nginx ustawia dla niej nagłówki bezpieczeństwa
+(m.in. Content-Security-Policy) i pamięć podręczną: pliki z `/assets/` na rok, `index.html` i service worker
+zawsze świeże, więc nowa wersja dociera przy następnym otwarciu.
 
 ## 7. Telefon
 
-Najprościej: zbuduj wersję release z adresem serwera i własnym podpisem. Na komputerze, jednorazowo:
+Zbuduj wersję release z własnym podpisem (adres `https://mindspen.com` jest już wpisany jako domyślny
+na ekranie logowania). Na komputerze, jednorazowo:
 
 ```powershell
-keytool -genkeypair -v -keystore $HOME\mindspen-release.jks -alias notatki -keyalg RSA -keysize 4096 -validity 10000
+keytool -genkeypair -v -keystore $HOME\mindspen-release.jks -alias mindspen -keyalg RSA -keysize 4096 -validity 10000
 ```
 
 Dopisz do `%USERPROFILE%\.gradle\gradle.properties` (poza repozytorium; plik `.jks` i hasła przechowuj bezpiecznie —
 bez nich nie zaktualizujesz aplikacji na telefonach):
 
 ```properties
-mindspen.serverUrl=https://TWOJA_DOMENA
 mindspen.keystore=C:/Users/TWOJ_UZYTKOWNIK/mindspen-release.jks
 mindspen.keystorePassword=...
-mindspen.keyAlias=notatki
+mindspen.keyAlias=mindspen
 mindspen.keyPassword=...
 ```
 
@@ -186,9 +202,9 @@ Plik APK możesz też wysłać rodzinie (wymaga zgody na instalację z nieznanyc
 Rodzina: jako administrator utwórz zaproszenie (na razie przez API — w aplikacji pojawi się w kolejnej wersji):
 
 ```bash
-TOKEN=$(curl -s https://TWOJA_DOMENA/api/v1/auth/login -H 'Content-Type: application/json' \
+TOKEN=$(curl -s https://mindspen.com/api/v1/auth/login -H 'Content-Type: application/json' \
   -d '{"email":"TWOJ_EMAIL","password":"TWOJE_HASLO","client":"desktop","deviceName":"terminal"}' | jq -r .accessToken)
-curl -s https://TWOJA_DOMENA/api/v1/invites -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' -d '{}' | jq -r .url
+curl -s https://mindspen.com/api/v1/invites -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' -d '{}' | jq -r .url
 ```
 
 Wyślij link; w aplikacji „Mam zaproszenie” → wklej link → imię, e-mail, hasło.
@@ -233,17 +249,17 @@ cd ~/mindspen/deploy && ./restore.sh            # najnowsza kopia; ./restore.sh 
 ## 9. Aktualizacje
 
 ```bash
-cd ~/mindspen/deploy && ./update.sh     # git pull + przebudowa + restart + strona (migracje bazy wykonują się same)
+cd ~/mindspen/deploy && ./update.sh     # git pull + przebudowa serwera + aplikacja webowa (migracje bazy wykonują się same)
 ```
 
 Obraz PostgreSQL odświeżysz przez `docker compose pull && docker compose up -d`.
 
 ## 10. Monitorowanie i problemy
 
-- **Czy działa:** ustaw darmowe sprawdzanie adresu `https://TWOJA_DOMENA/api/v1/health` (np. UptimeRobot).
+- **Czy działa:** ustaw darmowe sprawdzanie adresu `https://mindspen.com/api/v1/health` (np. UptimeRobot).
 - **Logi:** `docker compose logs -f server` (albo `db`); nginx: `sudo tail -f /var/log/nginx/error.log`.
 - **502 Bad Gateway:** serwer jeszcze startuje albo port w nginx nie zgadza się z `SERVER_PORT` (`docker compose ps`).
-- **Brak certyfikatu:** sprawdź, że domena wskazuje na VPS (`dig +short TWOJA_DOMENA`).
+- **Brak certyfikatu:** sprawdź, że domena wskazuje na VPS (`dig +short mindspen.com`).
 - **Stan kontenerów:** `docker compose ps`; zużycie pamięci: `docker stats`.
 
 ## Co jest zabezpieczone

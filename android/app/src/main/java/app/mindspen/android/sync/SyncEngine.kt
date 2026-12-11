@@ -42,6 +42,8 @@ class SyncEngine(
 ) {
     private val db = store.db
     private val mutex = Mutex()
+    /** Notatki „Odzyskane” utworzone w bieżącej wysyłce. */
+    private val rescueNotes = mutableSetOf<String>()
     private val _status = MutableStateFlow(SyncStatus.IDLE)
     val status: StateFlow<SyncStatus> = _status
 
@@ -61,10 +63,14 @@ class SyncEngine(
     // ------------------------------------------------------------------ push
 
     private suspend fun push() {
+        rescueNotes.clear()
         while (true) {
-            val batch = db.outbox().nextBatch(500)
+            // Odczyt paczki i oznaczenie „w drodze” w jednej transakcji: zmiana zapisana w międzyczasie
+            // nie może dokleić się do wpisu, który już jest wysyłany (zginęłaby po odpowiedzi serwera)
+            val batch = db.withTransaction {
+                db.outbox().nextBatch(500).also { b -> db.outbox().markInFlight(b.map { it.opId }) }
+            }
             if (batch.isEmpty()) return
-            db.outbox().markInFlight(batch.map { it.opId })
             val results = try {
                 api.push(batch.map(::toChange))
             } catch (e: Exception) {
@@ -125,7 +131,10 @@ class SyncEngine(
                 val noteId = block?.get("noteId")?.jsonPrimitive?.content
                 val noteRequeued = noteId != null && db.outbox().allPendingFor("note", noteId)
                     .any { it.baseVersion == 0L }
-                if (noteRequeued) {
+                if (noteId != null && noteId in rescueNotes) {
+                    // Serwer nie przyjął nawet bloku notatki „Odzyskane” — nie tworzymy kolejnych w nieskończoność
+                    store.delete("block", entry.recordId)
+                } else if (noteRequeued) {
                     store.requeueCreate("block", entry.recordId, JsonObject(emptyMap()))
                 } else {
                     block?.get("text")?.jsonPrimitive?.content?.takeIf { it.isNotBlank() }?.let(rescued::add)
@@ -139,6 +148,7 @@ class SyncEngine(
     private suspend fun createRescueNote(lines: List<String>) {
         val inbox = myInbox() ?: return
         val noteId = Ids.v7()
+        rescueNotes += noteId
         val now = store.now()
         store.create("note", JsonObject(mapOf("id" to JsonPrimitive(noteId), "notebookId" to JsonPrimitive(inbox),
             "editedAt" to JsonPrimitive(now))))

@@ -1,0 +1,23 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "server",
+      "runtimeExecutable": "cmd",
+      "runtimeArgs": [
+        "/c",
+        "cd /d C:\\Projekty\\Aplikacja_do_notatek\\server && set PORT=18080&& .\\gradlew.bat bootTestRun"
+      ],
+      "port": 18080
+    },
+    {
+      "name": "web",
+      "runtimeExecutable": "cmd",
+      "runtimeArgs": [
+        "/c",
+        "cd /d C:\\Projekty\\Aplikacja_do_notatek\\web && set MINDSPEN_API=http://localhost:18080&& npm run dev"
+      ],
+      "port": 5173
+    }
+  ]
+}

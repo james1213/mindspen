@@ -5,6 +5,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.After
@@ -20,6 +21,7 @@ import app.mindspen.android.core.AppJson
 import app.mindspen.android.core.Ids
 import app.mindspen.android.data.AppDatabase
 import app.mindspen.android.data.LocalStore
+import app.mindspen.android.data.Mark
 import app.mindspen.android.data.NotesRepository
 import app.mindspen.android.data.NotesRepository.Companion.obj
 
@@ -171,6 +173,32 @@ class ClientSyncTest {
         assertEquals(1, rescued.size)
         assertEquals("Odzyskane — serwer nie przyjął tych zmian", rescued.single().title)
         assertEquals(0, db.outbox().count())
+    }
+
+    @Test
+    fun serverRejectingEveryBlockDoesNotLoop() = runTest {
+        val noteId = notes.createNote("Lista")
+        engine.sync()
+        notes.insertBlockAfter(noteId, notes.blocks(noteId).last().id, "paragraph", "Nie zgub mnie")
+        server.rejectAllNewBlocks = true
+        engine.sync() // kończy się, zamiast tworzyć kolejne notatki „Odzyskane”
+
+        assertEquals(0, db.outbox().count())
+        assertEquals(2, notes.observeNotes("").first().size) // pierwotna + jedna „Odzyskane”
+    }
+
+    @Test
+    fun textAndMarksAreAlwaysSentTogether() = runTest {
+        val noteId = notes.createNote("Ważne")
+        val block = notes.blocks(noteId).single()
+        val bold = listOf(Mark("bold", 0, 5))
+        notes.updateText(noteId, block.id, "Ważne", bold)
+        engine.sync()
+
+        notes.updateText(noteId, block.id, "Ważne!", bold) // zmienił się tylko tekst
+        val patch = AppJson.parseToJsonElement(db.outbox().allPendingFor("block", block.id).single().patch).jsonObject
+        assertEquals("Ważne!", patch["text"]!!.jsonPrimitive.content)
+        assertEquals(1, patch["marks"]!!.jsonArray.size)
     }
 
     @Test

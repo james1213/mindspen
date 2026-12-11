@@ -1,0 +1,239 @@
+import { keyBetween } from '../core/fractionalIndex';
+import { uuidv7 } from '../core/ids';
+import type { LocalStore } from '../data/localStore';
+import type { Entity, OutboxEntry } from '../data/records';
+
+type Json = Record<string, unknown>;
+
+/** Błąd HTTP z serwera (Problem Details). */
+export class ApiError extends Error {
+  constructor(
+    readonly status: number,
+    readonly code: string | undefined,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+/** Dostęp do serwera potrzebny synchronizacji (w testach — atrapa). */
+export interface SyncApi {
+  push(changes: Json[]): Promise<Json[]>;
+  changes(cursor: number, notebookId?: string): Promise<{ records: Json[]; revoked?: Json[]; cursor: number; hasMore: boolean }>;
+}
+
+export const CURSOR = 'cursor';
+const RESCUABLE = new Set(['forbidden', 'parent_not_found', 'parent_deleted']);
+
+/**
+ * Synchronizacja po stronie klienta — api/README.md, rozdziały 6.1–6.3 (odpowiednik SyncEngine.kt):
+ * wysyłka outboxa (push), pobranie zmian (pull), nakładanie niewysłanych zmian na stan z serwera.
+ * Wywołujący dba o to, żeby naraz działała tylko jedna synchronizacja (patrz scheduler.ts).
+ */
+export class SyncEngine {
+  /** Notatki „Odzyskane” utworzone w bieżącej wysyłce. */
+  private readonly rescueNotes = new Set<string>();
+
+  constructor(
+    private readonly store: LocalStore,
+    private readonly api: SyncApi,
+    private readonly myUserId: () => string | undefined,
+    private readonly myInbox: () => string | undefined,
+  ) {}
+
+  private get db() {
+    return this.store.db;
+  }
+
+  async sync(): Promise<void> {
+    await this.push();
+    await this.pull();
+    if ((await this.db.outbox.count()) > 0) await this.push(); // zmiany zrobione w trakcie pobierania
+  }
+
+  // ------------------------------------------------------------------ push
+
+  async push(): Promise<void> {
+    this.rescueNotes.clear();
+    // Wpisy, które zostały „w locie” po zamknięciu karty, wysyłamy ponownie (ten sam opId — serwer nie powtórzy zmiany)
+    await this.db.outbox.where('order').above(0).modify({ inFlight: 0 });
+    for (;;) {
+      // Odczyt paczki i oznaczenie „w drodze” w jednej transakcji: zmiana zapisana w międzyczasie
+      // nie może dokleić się do wpisu, który już jest wysyłany (zginęłaby po odpowiedzi serwera)
+      const batch = await this.db.transaction('rw', this.db.outbox, async () => {
+        const entries = await this.db.outbox.orderBy('order').limit(500).toArray();
+        await this.db.outbox.bulkUpdate(entries.map((e) => ({ key: e.opId, changes: { inFlight: 1 as const } })));
+        return entries;
+      });
+      if (batch.length === 0) return;
+      let results: Json[];
+      try {
+        results = await this.api.push(batch.map(toChange));
+      } catch (e) {
+        await this.db.outbox.where('order').above(0).modify({ inFlight: 0 });
+        throw e;
+      }
+      await this.store.tx(async () => {
+        const rescued: string[] = [];
+        for (let i = 0; i < batch.length; i++) await this.applyResult(batch[i], results[i], rescued);
+        if (rescued.length > 0) await this.createRescueNote(rescued);
+      });
+    }
+  }
+
+  private async applyResult(entry: OutboxEntry, result: Json, rescued: string[]): Promise<void> {
+    await this.db.outbox.delete(entry.opId);
+    const record = result.record as Json | undefined;
+    if (record) {
+      await this.applyServerRecord(record, true);
+    } else if (result.status === 'rejected') {
+      const reason = result.reason as string | undefined;
+      console.warn(`Serwer odrzucił ${entry.entity} ${entry.recordId}: ${reason}`);
+      if (entry.baseVersion === 0) await this.rescueRejectedCreate(entry, reason, rescued);
+    }
+    const copy = result.conflictCopy as Json | undefined;
+    if (copy) await this.applyServerRecord(copy, false);
+  }
+
+  /**
+   * Nowy rekord odrzucony przez serwer nie może po prostu zniknąć — to czyjś tekst:
+   * notatka wraca jako nowa w Skrzynce; blok bez miejsca trafia do notatki „Odzyskane”.
+   */
+  private async rescueRejectedCreate(entry: OutboxEntry, reason: string | undefined, rescued: string[]) {
+    const inbox = this.myInbox();
+    if (!inbox || !reason || !RESCUABLE.has(reason)) return this.removeLocal(entry.entity, entry.recordId);
+    if (entry.entity === 'note') {
+      const note = await this.store.get('note', entry.recordId);
+      if (!note || note.notebookId === inbox) return this.removeLocal('note', entry.recordId); // bez zapętlenia
+      await this.store.requeueCreate('note', entry.recordId, { notebookId: inbox });
+      return;
+    }
+    if (entry.entity === 'block') {
+      const block = await this.store.get('block', entry.recordId);
+      const noteId = block?.noteId as string | undefined;
+      const noteRequeued = noteId !== undefined && (await this.store.pendingFor('note', noteId)).some((e) => e.baseVersion === 0);
+      if (noteId !== undefined && this.rescueNotes.has(noteId)) {
+        // Serwer nie przyjął nawet bloku notatki „Odzyskane” — nie tworzymy kolejnych w nieskończoność
+        await this.store.delete('block', entry.recordId);
+      } else if (noteRequeued) {
+        await this.store.requeueCreate('block', entry.recordId, {});
+      } else {
+        const text = String(block?.text ?? '');
+        if (text.trim()) rescued.push(text);
+        await this.store.delete('block', entry.recordId);
+      }
+      return;
+    }
+    await this.removeLocal(entry.entity, entry.recordId);
+  }
+
+  private async createRescueNote(lines: string[]) {
+    const inbox = this.myInbox();
+    if (!inbox) return;
+    const noteId = uuidv7();
+    this.rescueNotes.add(noteId);
+    await this.store.create('note', { id: noteId, notebookId: inbox, editedAt: this.store.now() });
+    let position: string | null = null;
+    for (const text of ['Odzyskane — serwer nie przyjął tych zmian', ...lines]) {
+      position = keyBetween(position, null);
+      await this.store.create('block', { id: uuidv7(), noteId, position, text });
+    }
+  }
+
+  // ------------------------------------------------------------------ pull
+
+  async pull(): Promise<void> {
+    let cursor = Number((await this.db.meta.get(CURSOR))?.value ?? 0);
+    const initial = cursor === 0;
+    const newMemberships = new Set<string>();
+    for (;;) {
+      let page;
+      try {
+        page = await this.api.changes(cursor);
+      } catch (e) {
+        if (!(e instanceof ApiError) || e.status !== 410) throw e;
+        await this.resetLocal(); // kursor zbyt stary — synchronizacja od zera
+        cursor = 0;
+        continue;
+      }
+      await this.store.tx(async () => {
+        for (const rec of page.records) {
+          if (!initial && this.isMyLiveMembership(rec) && !(await this.db.members.get(rec.id as string))) {
+            newMemberships.add(rec.notebookId as string);
+          }
+          await this.applyServerRecord(rec, false);
+        }
+        for (const rv of page.revoked ?? []) await this.removeLocal(rv.entity as Entity, rv.id as string);
+        cursor = page.cursor;
+        await this.db.meta.put({ key: CURSOR, value: String(cursor) });
+      });
+      if (!page.hasMore) break;
+    }
+    for (const notebookId of newMemberships) await this.backfill(notebookId);
+  }
+
+  /** Nowe członkostwo: pobieramy dotychczasową zawartość udostępnionego notatnika. */
+  private async backfill(notebookId: string) {
+    let cursor = 0;
+    for (;;) {
+      const page = await this.api.changes(cursor, notebookId);
+      await this.store.tx(async () => {
+        for (const rec of page.records) await this.applyServerRecord(rec, false);
+      });
+      cursor = page.cursor;
+      if (!page.hasMore) break;
+    }
+  }
+
+  // ------------------------------------------------------------------ stan lokalny
+
+  /**
+   * Zapisuje stan z serwera i nakłada na niego niewysłane zmiany tego rekordu.
+   * Po odpowiedzi na push (`rebase`) niewysłane zmiany dostają nową wersję bazową;
+   * po pull — nie (serwer musi wiedzieć, że powstały na starszej wersji).
+   */
+  private async applyServerRecord(record: Json, rebase: boolean) {
+    const entity = record.entity as Entity;
+    const id = record.id as string;
+    if (entity === 'notebookMember' && record.userId === this.myUserId() && record.deleted === true) {
+      await this.store.deleteNotebookLocally(record.notebookId as string);
+      await this.store.delete(entity, id);
+      return;
+    }
+    const pending = await this.store.pendingFor(entity, id);
+    const merged = pending.reduce<Json>((acc, e) => ({ ...acc, ...e.patch }), record);
+    await this.store.put(merged);
+    if (rebase && pending.length > 0) {
+      const version = Number(record.version);
+      await this.db.outbox.bulkUpdate(pending.map((e) => ({ key: e.opId, changes: { baseVersion: version } })));
+    }
+  }
+
+  private async removeLocal(entity: Entity, id: string) {
+    if (entity === 'note') await this.store.deleteNoteLocally(id);
+    else await this.store.delete(entity, id);
+  }
+
+  private isMyLiveMembership(r: Json) {
+    return r.entity === 'notebookMember' && r.userId === this.myUserId() && r.deleted !== true;
+  }
+
+  /** Czyści lokalne dane poza rekordami z niewysłanymi zmianami (po 410 — kursor zbyt stary). */
+  private async resetLocal() {
+    await this.store.tx(async () => {
+      const keep = new Set((await this.db.outbox.toArray()).map((e) => `${e.entity}:${e.recordId}`));
+      const entities: Entity[] = ['notebook', 'notebookMember', 'note', 'block', 'tag', 'noteTag', 'attachment'];
+      for (const entity of entities) {
+        const table = this.db.table_(entity);
+        const ids = (await table.toCollection().primaryKeys()).filter((id) => !keep.has(`${entity}:${id}`));
+        await table.bulkDelete(ids);
+        if (entity === 'block') await this.db.search.bulkDelete(ids);
+      }
+      await this.db.meta.put({ key: CURSOR, value: '0' });
+    });
+  }
+}
+
+function toChange(e: OutboxEntry): Json {
+  return { opId: e.opId, entity: e.entity, id: e.recordId, baseVersion: e.baseVersion, patch: e.patch };
+}

@@ -1,0 +1,237 @@
+import { beforeEach, describe, expect, it } from 'vitest';
+import { AppDb } from '../data/db';
+import { LocalStore } from '../data/localStore';
+import { NotesRepo } from '../data/notesRepo';
+import { ApiError, SyncEngine, type SyncApi } from './syncEngine';
+
+type Json = Record<string, unknown>;
+const ME = '01900000-0000-7000-8000-00000000000a';
+const INBOX = '01900000-0000-7000-8000-0000000000b1';
+const SHARED = '01900000-0000-7000-8000-0000000000b2';
+
+/** Atrapa serwera: przyjmuje zmiany (ostatni zapis wygrywa) i oddaje je w pull; odrzucenia — przez `reject`. */
+class FakeServer implements SyncApi {
+  records = new Map<string, Json>();
+  log: { seq: number; record?: Json; revoked?: Json }[] = [];
+  seq = 0;
+  pushes: Json[][] = [];
+  reject: (change: Json) => string | undefined = () => undefined;
+  gone = false;
+  /** Wywoływane w trakcie wysyłki — symuluje pisanie użytkownika, gdy żądanie jest w drodze. */
+  duringPush: (() => Promise<void>) | undefined;
+
+  serverWrite(record: Json) {
+    const r: Json = { ...record, seq: ++this.seq };
+    this.records.set(r.id as string, r);
+    this.log.push({ seq: this.seq, record: r });
+  }
+
+  revoke(entity: string, id: string) {
+    this.log.push({ seq: ++this.seq, revoked: { entity, id } });
+  }
+
+  async push(changes: Json[]): Promise<Json[]> {
+    this.pushes.push(changes);
+    await this.duringPush?.();
+    return changes.map((c) => {
+      const reason = this.reject(c);
+      if (reason) return { opId: c.opId, status: 'rejected', reason };
+      const current = this.records.get(c.id as string);
+      const next = {
+        ...(current ?? { id: c.id, entity: c.entity, createdBy: ME, deleted: false }),
+        ...(c.patch as Json),
+        version: ((current?.version as number) ?? 0) + 1,
+        updatedAt: '2026-12-11T10:00:00.000Z',
+        updatedBy: ME,
+      };
+      this.serverWrite(next);
+      return { opId: c.opId, status: 'applied', record: this.records.get(c.id as string) };
+    });
+  }
+
+  async changes(cursor: number) {
+    if (this.gone) {
+      this.gone = false;
+      throw new ApiError(410, 'cursor_expired', 'Gone');
+    }
+    const page = this.log.filter((e) => e.seq > cursor);
+    return {
+      records: page.filter((e) => e.record).map((e) => e.record!),
+      revoked: page.filter((e) => e.revoked).map((e) => e.revoked!),
+      cursor: this.seq,
+      hasMore: false,
+    };
+  }
+}
+
+const meta = (id: string, entity: string, extra: Json): Json => ({
+  id, entity, version: 1, createdAt: '2026-12-01T00:00:00.000Z', createdBy: ME, updatedAt: '2026-12-01T00:00:00.000Z',
+  updatedBy: ME, deleted: false, ...extra,
+});
+
+let n = 0;
+let server: FakeServer;
+let store: LocalStore;
+let repo: NotesRepo;
+let engine: SyncEngine;
+let db: AppDb;
+
+beforeEach(async () => {
+  db = new AppDb(`test-${++n}`);
+  server = new FakeServer();
+  store = new LocalStore(db, () => ME);
+  repo = new NotesRepo(store, () => INBOX, () => {});
+  engine = new SyncEngine(store, server, () => ME, () => INBOX);
+  server.serverWrite(meta(INBOX, 'notebook', { kind: 'inbox', name: 'Skrzynka', icon: null, ownerId: ME }));
+  server.serverWrite(meta('m1', 'notebookMember', { notebookId: INBOX, userId: ME, role: 'owner', displayName: 'Ja' }));
+  await engine.sync();
+});
+
+const blockTexts = async (noteId: string) => (await repo.blocks(noteId)).map((b) => b.text);
+
+describe('synchronizacja klienta (api/README.md, 6.3)', () => {
+  it('notatka utworzona offline trafia na serwer: najpierw notatka, potem bloki; outbox pustoszeje', async () => {
+    const id = await repo.createNote('Zakupy\n- mleko');
+    const outbox = await db.outbox.orderBy('order').toArray();
+    expect(outbox.map((e) => [e.entity, e.baseVersion])).toEqual([['note', 0], ['block', 0], ['block', 0]]);
+    await engine.sync();
+    expect(await db.outbox.count()).toBe(0);
+    expect((await db.notes.get(id))?.version).toBe(1);
+    const blocks = await repo.blocks(id);
+    expect(blocks.map((b) => [b.type, b.text])).toEqual([['paragraph', 'Zakupy'], ['bullet', 'mleko']]);
+    expect(server.records.get(blocks[1].id)?.type).toBe('bullet');
+  });
+
+  it('kolejne zmiany tego samego rekordu scalają się w jeden wpis outboxa', async () => {
+    const id = await repo.createNote('a');
+    await engine.sync();
+    const [b] = await repo.blocks(id);
+    await repo.updateText(id, b.id, 'ab', []);
+    await repo.updateText(id, b.id, 'abc', []);
+    const entries = await db.outbox.where('[entity+recordId]').equals(['block', b.id]).toArray();
+    expect(entries).toHaveLength(1);
+    expect(entries[0]).toMatchObject({ baseVersion: 1, patch: { text: 'abc', marks: [] } });
+  });
+
+  it('pisanie w trakcie wysyłki: nowa zmiana zostaje na wierzchu i dostaje nową wersję bazową', async () => {
+    const id = await repo.createNote('a');
+    await engine.sync();
+    const [b] = await repo.blocks(id);
+    await repo.updateText(id, b.id, 'ab', []);
+    server.duringPush = async () => {
+      server.duringPush = undefined;
+      await repo.updateText(id, b.id, 'abc', []);
+    };
+    await engine.push();
+    expect((await db.blocks.get(b.id))?.text).toBe('abc');
+    // druga runda push wysłała już zmianę zrobioną w trakcie
+    expect(server.records.get(b.id)?.text).toBe('abc');
+    expect(server.pushes.at(-1)?.[0]).toMatchObject({ entity: 'block', baseVersion: 2 });
+  });
+
+  it('pull nie nadpisuje niewysłanej zmiany i nie zmienia jej wersji bazowej', async () => {
+    const id = await repo.createNote('wspólne');
+    await engine.sync();
+    const [b] = await repo.blocks(id);
+    await repo.updateBlock(id, b.id, { checked: true, type: 'checkbox' });
+    server.serverWrite({ ...server.records.get(b.id)!, text: 'zmienione gdzie indziej', version: 2 });
+    await engine.pull();
+    const local = await db.blocks.get(b.id);
+    expect(local).toMatchObject({ text: 'zmienione gdzie indziej', type: 'checkbox', checked: true, version: 2 });
+    const [entry] = await db.outbox.where('[entity+recordId]').equals(['block', b.id]).toArray();
+    expect(entry.baseVersion).toBe(1);
+  });
+
+  it('odrzucona nowa notatka w cudzym notatniku wraca jako nowa w Skrzynce', async () => {
+    const id = await repo.createNote('ważna myśl');
+    await store.update('note', id, { notebookId: SHARED });
+    server.reject = (c) => (c.entity === 'note' && (c.patch as Json).notebookId === SHARED ? 'forbidden' : undefined);
+    await engine.sync();
+    expect((await db.notes.get(id))?.notebookId).toBe(INBOX);
+    expect(server.records.get(id)?.notebookId).toBe(INBOX);
+    expect(await blockTexts(id)).toEqual(['ważna myśl']);
+  });
+
+  it('odrzucony nowy blok w notatce bez dostępu trafia do notatki „Odzyskane”', async () => {
+    const noteId = '01900000-0000-7000-8000-0000000000c1';
+    server.serverWrite(meta(noteId, 'note', { notebookId: SHARED, pinned: false, trashedAt: null, editedAt: '2026-12-01T00:00:00.000Z' }));
+    await engine.pull();
+    await repo.insertBlockAfter(noteId, null, { id: '01900000-0000-7000-8000-0000000000d1', type: 'paragraph', text: 'mój tekst', marks: [], level: null, indent: 0 });
+    server.reject = (c) => (c.entity === 'block' && (c.patch as Json).noteId === noteId ? 'forbidden' : undefined);
+    await engine.push();
+    server.reject = () => undefined;
+    await engine.sync();
+    const list = await repo.list('');
+    const rescue = list.find((i) => i.title.startsWith('Odzyskane'));
+    expect(rescue?.preview).toContain('mój tekst');
+  });
+
+  it('blok dopisany offline do notatki usuniętej na innym urządzeniu trafia do „Odzyskane”', async () => {
+    const id = await repo.createNote('lista');
+    await engine.sync();
+    await repo.insertBlockAfter(id, null, { id: '01900000-0000-7000-8000-0000000000d3', type: 'paragraph', text: 'dopisane offline', marks: [], level: null, indent: 0 });
+    server.reject = (c) => (c.entity === 'block' && (c.patch as Json).noteId === id ? 'parent_deleted' : undefined);
+    await engine.sync();
+    const rescue = (await repo.list('')).find((i) => i.title.startsWith('Odzyskane'));
+    expect(rescue?.preview).toContain('dopisane offline');
+  });
+
+  it('serwer odrzucający każdy blok nie zapętla ratowania', async () => {
+    const id = await repo.createNote('');
+    await engine.sync();
+    await repo.insertBlockAfter(id, null, { id: '01900000-0000-7000-8000-0000000000d2', type: 'paragraph', text: 'x', marks: [], level: null, indent: 0 });
+    server.reject = (c) => (c.entity === 'block' ? 'forbidden' : undefined);
+    await engine.sync();
+    expect(await db.outbox.count()).toBe(0);
+    expect(await db.notes.count()).toBe(2); // pierwotna + jedna „Odzyskane”, nie więcej
+  });
+
+  it('utrata dostępu (revoked) usuwa notatkę z blokami', async () => {
+    const id = await repo.createNote('tajne');
+    await engine.sync();
+    server.revoke('note', id);
+    await engine.pull();
+    expect(await db.notes.get(id)).toBeUndefined();
+    expect(await repo.blocks(id)).toEqual([]);
+  });
+
+  it('usunięte członkostwo kasuje lokalnie cały notatnik', async () => {
+    const noteId = '01900000-0000-7000-8000-0000000000c2';
+    server.serverWrite(meta(SHARED, 'notebook', { kind: 'regular', name: 'Rodzina', icon: null, ownerId: 'x' }));
+    server.serverWrite(meta('m2', 'notebookMember', { notebookId: SHARED, userId: ME, role: 'editor', displayName: 'Ja' }));
+    server.serverWrite(meta(noteId, 'note', { notebookId: SHARED, pinned: false, trashedAt: null, editedAt: '2026-12-01T00:00:00.000Z' }));
+    await engine.pull();
+    expect(await db.notes.get(noteId)).toBeDefined();
+    server.serverWrite({ ...server.records.get('m2')!, deleted: true, version: 2 });
+    await engine.pull();
+    expect(await db.notes.get(noteId)).toBeUndefined();
+    expect(await db.notebooks.get(SHARED)).toBeUndefined();
+  });
+
+  it('410 (kursor zbyt stary): czyści bazę, ale zachowuje niewysłane zmiany', async () => {
+    const synced = await repo.createNote('wysłana');
+    await engine.sync();
+    const pending = await repo.createNote('jeszcze nie');
+    server.records.delete(synced); // serwer „zapomniał” — nie wróci w pełnym pull
+    server.log = server.log.filter((e) => e.record?.id !== synced);
+    server.gone = true;
+    await engine.pull();
+    expect(await db.notes.get(synced)).toBeUndefined();
+    expect(await db.notes.get(pending)).toBeDefined();
+    expect(await db.outbox.count()).toBeGreaterThan(0);
+  });
+
+  it('wyszukiwanie po początkach słów, bez polskich znaków', async () => {
+    const a = await repo.createNote('Żółty rower');
+    await repo.createNote('Zakupy');
+    expect((await repo.list('zolt row')).map((i) => i.note.id)).toEqual([a]);
+    expect(await repo.list('xyz')).toEqual([]);
+  });
+
+  it('pusta nowa notatka znika bez śladu', async () => {
+    const id = await repo.createNote('');
+    expect(await repo.discardIfEmpty(id)).toBe(true);
+    expect(await db.notes.get(id)).toBeUndefined();
+    expect(await db.outbox.count()).toBe(0);
+  });
+});

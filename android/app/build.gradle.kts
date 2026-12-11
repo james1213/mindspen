@@ -15,8 +15,8 @@ android {
         applicationId = "app.mindspen.android"
         minSdk = 26
         targetSdk = 36
-        versionCode = 2
-        versionName = "0.1.1"
+        versionCode = 3
+        versionName = "0.1.2"
     }
 
     // Podpis wersji release (opcjonalny): ścieżka i hasła w ~/.gradle/gradle.properties, nigdy w repozytorium:
@@ -41,9 +41,9 @@ android {
             buildConfigField("String", "DEFAULT_SERVER_URL", "\"http://10.0.2.2:8080\"")
         }
         release {
-            // Adres VPS podpowiadany na ekranie logowania: -Pmindspen.serverUrl=https://mindspen.twojadomena.pl
+            // Adres serwera podpowiadany na ekranie logowania; inny: -Pmindspen.serverUrl=https://…
             // (albo wpis w ~/.gradle/gradle.properties)
-            val serverUrl = providers.gradleProperty("mindspen.serverUrl").getOrElse("https://")
+            val serverUrl = providers.gradleProperty("mindspen.serverUrl").getOrElse("https://mindspen.com")
             buildConfigField("String", "DEFAULT_SERVER_URL", "\"$serverUrl\"")
             if (keystore != null) signingConfig = signingConfigs.getByName("release")
             isMinifyEnabled = true

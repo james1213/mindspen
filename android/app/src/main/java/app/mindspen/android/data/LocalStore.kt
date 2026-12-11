@@ -1,6 +1,7 @@
 package app.mindspen.android.data
 
 import androidx.room.withTransaction
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
@@ -133,8 +134,14 @@ class LocalStore(
     /** Zmienia rekord lokalnie i scala zmianę z niewysłanym wpisem outboxa tego rekordu. */
     suspend fun update(entity: String, id: String, patch: JsonObject): JsonObject? = db.withTransaction {
         val current = get(entity, id) ?: return@withTransaction null
-        val changed = JsonObject(patch.filter { (k, v) -> current[k] != v })
-        if (changed.isEmpty()) return@withTransaction current
+        val changedFields = patch.filter { (k, v) -> current[k] != v }.toMutableMap()
+        if (changedFields.isEmpty()) return@withTransaction current
+        // Kontrakt: `text` i `marks` zawsze razem, jeśli zmieniło się którekolwiek z nich
+        if (entity == "block" && ("text" in changedFields || "marks" in changedFields)) {
+            changedFields["text"] = patch["text"] ?: current["text"] ?: JsonPrimitive("")
+            changedFields["marks"] = patch["marks"] ?: current["marks"] ?: JsonArray(emptyList())
+        }
+        val changed = JsonObject(changedFields)
         val updated = current.applyPatch(changed)
             .applyPatch(JsonObject(mapOf("updatedAt" to JsonPrimitive(now()), "updatedBy" to JsonPrimitive(userId()))))
         put(updated)

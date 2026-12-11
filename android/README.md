@@ -1,4 +1,4 @@
-# Android — wersja 0.1.1
+# Android — wersja 0.1.2
 
 Kotlin 2.5, Jetpack Compose (Material 3), Room, WorkManager, OkHttp, kotlinx.serialization.
 AGP 9.5, `minSdk` 26 (Android 8), `compileSdk` 37.1, Compose BOM 2026.12. Implementuje kontrakt z [`../api`](../api/README.md).
@@ -47,7 +47,7 @@ Wersja debug ma identyfikator `app.mindspen.android.debug` i pozwala na HTTP; we
 |---|---|
 | `FractionalIndexTest`, `IdsTest` | zgodność z wektorami z `api/fixtures` (te same co serwer) |
 | `RecordsSerializationTest` | każdy rekord ze scenariuszy serwera odczytuje się i zapisuje bez utraty pól |
-| `ClientSyncTest` (Robolectric) | scalanie zmian w outboxie, nowa wersja bazowa po wysyłce, niewysłane zmiany na wierzchu po pobraniu, utrata dostępu, usunięcie członkostwa, ratowanie odrzuconych notatek i bloków, wyszukiwanie bez polskich znaków |
+| `ClientSyncTest` (Robolectric) | scalanie zmian w outboxie, `text` i `marks` zawsze razem, nowa wersja bazowa po wysyłce, niewysłane zmiany na wierzchu po pobraniu, utrata dostępu, usunięcie członkostwa, ratowanie odrzuconych notatek i bloków (bez zapętlenia, gdy serwer odrzuca wszystko), wyszukiwanie bez polskich znaków |
 | `TextEditsTest` | przesuwanie formatowania przy pisaniu, podział bloku, skróty Markdown, link zaproszenia |
 
 Przetestowane ręcznie na emulatorze (Android 16) z serwerem deweloperskim: logowanie, edytor i skróty
@@ -77,6 +77,8 @@ Decyzje:
 - **Pola tekstowe na `TextFieldState`**: Enter, skróty Markdown i przesuwanie formatowania działają
   w `InputTransformation` — w tej samej transakcji co znak z klawiatury, więc szybkie pisanie nie gubi liter.
   Formatowanie rysuje `OutputTransformation` (`addStyle`).
+- **Odczyt paczki outboxa i oznaczenie jej „w drodze” w jednej transakcji** (od 0.1.2) — wcześniej zmiana zapisana
+  dokładnie w chwili rozpoczęcia wysyłki mogła dokleić się do wpisu już wysyłanego i zginąć (wykryte w wersji webowej).
 - **Własny indeks wyszukiwania** (`search`, FTS4) z tekstem po ujednoliceniu — SQLite nie zamienia „ł” na „l”.
 
 ## Na później (0.2)

@@ -21,6 +21,8 @@ class FakeServer(private val userId: String) : SyncApi {
     val readOnlyNotebooks = mutableSetOf<String>()
     /** Notatki, w których nie wolno dodawać bloków (np. odebrano uprawnienia). */
     val readOnlyNotes = mutableSetOf<String>()
+    /** Odrzuca każdy nowy blok (serwer w złym stanie) — klient nie może się zapętlić. */
+    var rejectAllNewBlocks = false
     /** Wywoływane w trakcie push — symuluje pisanie użytkownika w czasie wysyłki. */
     var duringPush: (suspend () -> Unit)? = null
 
@@ -36,6 +38,7 @@ class FakeServer(private val userId: String) : SyncApi {
             val current = records[key]
             if (current == null) {
                 val reason = when {
+                    entity == "block" && rejectAllNewBlocks -> "forbidden"
                     entity == "note" && patch["notebookId"]?.jsonPrimitive?.content in readOnlyNotebooks -> "forbidden"
                     entity == "block" && "note:${patch["noteId"]?.jsonPrimitive?.content}" !in records -> "parent_not_found"
                     entity == "block" && patch["noteId"]?.jsonPrimitive?.content in readOnlyNotes -> "forbidden"

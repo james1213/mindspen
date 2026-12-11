@@ -1,0 +1,104 @@
+# Web — wersja 0.1
+
+Aplikacja webowa (PWA) — ta sama posłuży później jako aplikacja na Windows (Tauri).
+TypeScript, React 19, Vite 8, Dexie (IndexedDB), `openapi-fetch` z typami wygenerowanymi z [`../api/openapi.yaml`](../api/openapi.yaml).
+Implementuje kontrakt z [`../api`](../api/README.md) tak samo jak aplikacja na Androida.
+
+## Co działa
+
+- **Logowanie** i **rejestracja z linku zaproszenia** (`/register?invite=…` — link wygenerowany przez serwer prowadzi prosto tutaj).
+- **Lista notatek**: przypięte na górze, potem od ostatnio edytowanych; wyszukiwanie po początkach słów
+  bez polskich znaków („zolt row” znajduje „Żółty rower”).
+- **Edytor blokowy** jak na Androidzie: Enter dzieli blok, Backspace na początku zamienia punkt listy w akapit,
+  a potem łączy z poprzednim blokiem, Delete na końcu dołącza następny, Enter w pustym punkcie kończy listę.
+  Skróty: `- ` lista, `1. ` numerowana, `[] ` zadania, `#`/`##`/`###` nagłówki, `> ` cytat.
+  Na komputerze także: **Ctrl+B / Ctrl+I / Ctrl+U**, **Ctrl+Shift+X** (przekreślenie), **Tab / Shift+Tab** (wcięcie listy),
+  strzałki góra/dół między blokami, wklejanie wielu linii jako wielu bloków (zawsze jako zwykły tekst).
+  Formatowanie z innych urządzeń jest wyświetlane i zachowywane; kopie konfliktowe mają oznaczenie
+  „Wersja z innego urządzenia”.
+- **Szybki zapis**: przycisk „Nowa notatka” / „+” na telefonie, **Ctrl+Alt+N** z dowolnego miejsca;
+  po zainstalowaniu (PWA) — skrót „Nowa notatka” na ikonie i **Udostępnij → Mind's Pen** na Androidzie.
+  Pusta nowa notatka znika po wyjściu.
+- **Przypinanie**, **kosz z „Cofnij”**.
+- **Local-first i offline**: wszystko zapisuje się najpierw w przeglądarce (IndexedDB), zmiany czekają
+  w kolejce (outbox) i wysyłają się ~1 s po edycji, po odzyskaniu sieci, po powrocie do karty i co 5 minut.
+  WebSocket przynosi zmiany z innych urządzeń w kilka sekund. Service worker pozwala otworzyć aplikację bez sieci.
+  Kilka kart naraz: synchronizacja i odświeżanie tokenu idą po kolei (Web Locks), zmiany widać we wszystkich kartach.
+- **Bezpieczeństwo**: access token tylko w pamięci karty, refresh token w ciasteczku `HttpOnly` (nigdy w `localStorage`);
+  wylogowanie usuwa wszystkie dane z przeglądarki; inna osoba logująca się w tej samej przeglądarce
+  nie zobaczy danych poprzedniej.
+
+## Uruchomienie (development)
+
+1. Serwer deweloperski: `server/` → `./gradlew bootTestRun` (patrz [server/README.md](../server/README.md)).
+2. W `web/`:
+
+```powershell
+npm install
+```
+```powershell
+npm run dev
+```
+
+Aplikacja: http://localhost:5173 — zapytania `/api` (także WebSocket) Vite przekazuje do serwera na porcie 8080.
+Inny port serwera (np. gdy 8080 jest zajęty):
+
+```powershell
+$env:MINDSPEN_API = "http://localhost:18080"; npm run dev
+```
+
+Wersja produkcyjna lokalnie (z service workerem): `npm run build`, potem `npm run preview` (port 4173).
+
+## Testy i sprawdzanie
+
+```powershell
+npm test
+```
+```powershell
+npm run typecheck
+```
+
+| Test | Co sprawdza |
+|---|---|
+| `core/core.test.ts` | `keyBetween` na wektorach z `api/fixtures` (te same co serwer i Android), UUIDv7, wyszukiwanie bez polskich znaków, skróty Markdown, przesuwanie/scalanie/przełączanie formatowania |
+| `sync/syncEngine.test.ts` | outbox (kolejność, scalanie, `text` + `marks` razem), zmiany pisane w trakcie wysyłki, niewysłane zmiany na wierzchu po pobraniu, ratowanie odrzuconych notatek i bloków (bez zapętlenia), utrata dostępu, usunięte członkostwo, `410`, wyszukiwanie, znikanie pustej notatki |
+
+Przetestowane ręcznie w Chrome z serwerem deweloperskim: logowanie i rejestracja z zaproszenia, szybkie pisanie
+ze skrótami i pogrubieniem (wszystko trafia na serwer), zmiana „z innego urządzenia” pojawiająca się sama,
+Backspace/łączenie bloków, wyszukiwanie, kosz z „Cofnij”, widok telefonu, `/new?text=…` (Udostępnij),
+wersja produkcyjna z nagłówkiem Content-Security-Policy z nginx (bez błędów), wylogowanie.
+
+Po zmianie `api/openapi.yaml`: `npm run gen:api` (typy w `src/api/schema.d.ts`).
+
+## Budowa kodu
+
+```
+src/
+├── core/       indeksy kolejności, UUIDv7, ujednolicanie tekstu, skróty Markdown, formatowanie (marks)
+├── data/       rekordy, baza IndexedDB (Dexie), LocalStore (zmiany + outbox), NotesRepo (operacje dla interfejsu)
+├── sync/       SyncEngine (push/pull), SyncScheduler (kiedy synchronizować), SyncSocket (WebSocket)
+├── api/        klient REST z typami z openapi.yaml, tokeny i ich odświeżanie
+├── auth/       sesja (logowanie, rejestracja, wylogowanie, praca offline)
+├── ui/         ekrany: logowanie, rejestracja, lista, edytor (editor/: model, blok, obsługa contenteditable)
+└── container.ts  połączenie części (odpowiednik AppContainer.kt)
+```
+
+Decyzje:
+
+- **Rekordy jako zwykłe obiekty JSON** — łatki naturalnie odróżniają „brak pola” od `null`; typy z `openapi.yaml`
+  tylko dla REST.
+- **Każdy blok to osobny `contenteditable`**, którego zawartość rysujemy sami z (tekst, formatowanie) — przeglądarka
+  nie wstawia własnego HTML, a pozycje liczymy w jednostkach UTF-16 jak w kontrakcie. Enter, Backspace, wklejanie
+  i formatowanie przechwytujemy (`keydown` + `beforeinput` dla klawiatur ekranowych); w trakcie składania znaków
+  przez IME (np. klawiatura telefonu) nie ruszamy DOM.
+- **Edytor trzyma stan lokalnie** i zapisuje do bazy w tle przez jedną kolejkę, więc pisanie nigdy nie czeka na bazę.
+- **Odczyt paczki outboxa i oznaczenie jej „w drodze” w jednej transakcji** — bez tego zmiana wpisana dokładnie
+  w chwili rozpoczęcia wysyłki doklejała się do wpisu już wysyłanego i ginęła (wykryte przy szybkim pisaniu).
+- Bez `React.StrictMode`: podwójne montowanie w trybie deweloperskim skasowałoby nową notatkę jako „pustą”.
+
+## Na później (0.2)
+
+- Obrazy i załączniki (wklejanie, przeciąganie, miniatury), kosz i notatniki w interfejsie, udostępnianie.
+- Cofnij/Ponów w edytorze, zaznaczanie wielu bloków, przeciąganie bloków.
+- Linki (wstawianie), tagi.
+- Aplikacja na Windows (Tauri) z tego samego kodu.
