@@ -585,6 +585,8 @@ export interface components {
             updatedBy: components["schemas"]["Uuid"];
             deleted: boolean;
             notebookId: components["schemas"]["Uuid"];
+            /** @description Tytuł nadany przez użytkownika; null = tytułem jest pierwsza niepusta linijka notatki */
+            title: string | null;
             pinned: boolean;
             /**
              * Format: date-time
@@ -815,6 +817,7 @@ export interface components {
         };
         NotePatch: {
             notebookId?: components["schemas"]["Uuid"];
+            title?: string | null;
             pinned?: boolean;
             /** Format: date-time */
             trashedAt?: string | null;

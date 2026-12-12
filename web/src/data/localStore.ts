@@ -46,6 +46,12 @@ export class LocalStore {
     const entity = record.entity as Entity;
     const full = withDefaults(record) as unknown as Json;
     await this.db.table_(entity).put(full);
+    if (entity === 'note') {
+      // Własny tytuł też jest w wyszukiwaniu (osobny wpis indeksu dla notatki)
+      const title = String(full.title ?? '').trim();
+      if (!full.deleted && title) await this.db.search.put({ blockId: `title:${full.id}`, noteId: full.id as string, words: words(title) });
+      else await this.db.search.delete(`title:${full.id}`);
+    }
     if (entity === 'block') {
       const text = String(full.text ?? '');
       if (!full.deleted && text.trim().length > 0) {
@@ -59,6 +65,7 @@ export class LocalStore {
   async delete(entity: Entity, id: string): Promise<void> {
     await this.db.table_(entity).delete(id);
     if (entity === 'block') await this.db.search.delete(id);
+    if (entity === 'note') await this.db.search.delete(`title:${id}`);
     await this.db.outbox.where('[entity+recordId]').equals([entity, id]).delete();
   }
 

@@ -1,4 +1,4 @@
-# Web — wersja 0.3
+# Web — wersja 0.4
 
 Aplikacja webowa (PWA) — ta sama posłuży później jako aplikacja na Windows (Tauri).
 TypeScript, React 19, Vite 8, Dexie (IndexedDB), `openapi-fetch` z typami wygenerowanymi z [`../api/openapi.yaml`](../api/openapi.yaml).
@@ -37,6 +37,9 @@ Implementuje kontrakt z [`../api`](../api/README.md) tak samo jak aplikacja na A
 - **Kosz** (0.3): notatki od ostatnio usuniętych, otwierane tylko do czytania z „Przywróć” i „Usuń na zawsze”,
   „Opróżnij kosz”; po 30 dniach notatki znikają same.
 - **Przypinanie**, „Cofnij” zaraz po przeniesieniu do kosza.
+- **Tytuł notatki** (0.4): osobne pole nad treścią. Puste = tytułem jest pierwsza linijka (widać ją jako szarą
+  podpowiedź); wpisany — własny tytuł na liście i w wyszukiwaniu, a podgląd na liście zaczyna się od pierwszej
+  linijki treści. Wyczyszczenie pola przywraca tytuł z pierwszej linijki. Enter / strzałka w dół — do treści.
 - **Motywy**: menu konta → Motyw… — zgodny z systemem (domyślnie), jasny, ciemny, sepia, czarny (OLED);
   zapamiętany w tej przeglądarce. Numer wersji aplikacji (i serwera) — w stopce listy i w menu konta.
 - **Local-first i offline**: wszystko zapisuje się najpierw w przeglądarce (IndexedDB), zmiany czekają

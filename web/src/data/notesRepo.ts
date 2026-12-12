@@ -172,6 +172,14 @@ export class NotesRepo {
       notes.map(async (note) => {
         const blocks = await this.blocks(note.id);
         const lines = blocks.map((b) => b.text.trim()).filter((t) => t.length > 0);
+        const custom = note.title?.trim();
+        if (custom) {
+          // Własny tytuł — podgląd od pierwszej linijki treści
+          return {
+            note, title: custom, preview: lines.slice(0, 2).join(' · '),
+            notebookName: filter.kind === 'notebook' ? undefined : names.get(note.notebookId),
+          };
+        }
         if (lines.length === 0) {
           // Notatka z samym zdjęciem/plikiem — tytuł zamiast „Bez tytułu”
           const images = blocks.filter((b) => b.type === 'image').length;
@@ -279,6 +287,18 @@ export class NotesRepo {
 
   async deleteBlock(noteId: string, blockId: string): Promise<void> {
     await this.updateBlock(noteId, blockId, { deleted: true });
+  }
+
+  /** Własny tytuł notatki; pusty = znowu pierwsza linijka (null w kontrakcie). */
+  async setTitle(noteId: string, title: string | null): Promise<void> {
+    const value = title?.replace(/\s+/g, ' ').trim().slice(0, 200) || null;
+    await this.store.tx(async () => {
+      const before = await this.db.notes.get(noteId);
+      if (!before || (before.title ?? null) === value) return;
+      await this.store.update('note', noteId, { title: value });
+      await this.touch(noteId);
+    });
+    this.onChange();
   }
 
   async setPinned(noteId: string, pinned: boolean): Promise<void> {

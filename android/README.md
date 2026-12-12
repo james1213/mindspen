@@ -1,4 +1,4 @@
-# Android — wersja 0.3
+# Android — wersja 0.4
 
 Kotlin 2.5, Jetpack Compose (Material 3), Room, WorkManager, OkHttp, kotlinx.serialization.
 AGP 9.5, `minSdk` 26 (Android 8), `compileSdk` 37.1, Compose BOM 2026.12. Implementuje kontrakt z [`../api`](../api/README.md).
@@ -32,6 +32,8 @@ AGP 9.5, `minSdk` 26 (Android 8), `compileSdk` 37.1, Compose BOM 2026.12. Implem
   skopiowania, lista, anulowanie.
 - **Kosz** (0.3): przytrzymanie notatki → „Przywróć” / „Usuń na zawsze”, „Opróżnij kosz” (⋮); notatka z kosza
   otwiera się tylko do czytania; po 30 dniach znika sama (po synchronizacji).
+- **Tytuł notatki** (0.4): osobne pole nad treścią (puste = pierwsza linijka jako podpowiedź; własny tytuł na liście
+  i w wyszukiwaniu). Baza telefonu w wersji 3 (kolumna `notes.title`, automatyczna migracja).
 - **Motywy**: ☰ → Motyw — zgodny z systemem (domyślnie, z kolorami z tapety na Androidzie 12+), jasny, ciemny,
   sepia, czarny (OLED); zapamiętany na telefonie, działa też w szybkim zapisie.
 - **Nic nie ginie**: jeśli serwer odrzuci nową notatkę (np. brak uprawnień do notatnika), wraca ona

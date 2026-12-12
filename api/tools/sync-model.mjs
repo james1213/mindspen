@@ -7,7 +7,7 @@ import { conflictCopyId, nameUuid, noteTagId } from './derived-ids.mjs';
 export const ENTITY_FIELDS = {
   notebook: ['kind', 'name', 'icon', 'ownerId'],
   notebookMember: ['notebookId', 'userId', 'role', 'displayName'],
-  note: ['notebookId', 'pinned', 'trashedAt', 'editedAt'],
+  note: ['notebookId', 'title', 'pinned', 'trashedAt', 'editedAt'],
   block: ['noteId', 'position', 'type', 'text', 'marks', 'level', 'indent', 'checked', 'language',
     'attachmentId', 'conflictOf', 'contentVersion'],
   tag: ['ownerId', 'name'],
@@ -19,7 +19,7 @@ const META_FIELDS = ['version', 'seq', 'createdAt', 'createdBy', 'updatedAt', 'u
 // Pola dozwolone w łatkach (schematy *Patch w openapi.yaml).
 const PATCH_FIELDS = {
   notebook: ['name', 'icon', 'createdAt', 'deleted'],
-  note: ['notebookId', 'pinned', 'trashedAt', 'editedAt', 'createdAt', 'deleted'],
+  note: ['notebookId', 'title', 'pinned', 'trashedAt', 'editedAt', 'createdAt', 'deleted'],
   block: ['noteId', 'position', 'type', 'text', 'marks', 'level', 'indent', 'checked', 'language',
     'attachmentId', 'conflictOf', 'createdAt', 'deleted'],
   tag: ['name', 'createdAt', 'deleted'],
@@ -42,7 +42,7 @@ const CONTENT_FIELDS = ['text', 'marks'];
 
 const DEFAULTS = {
   notebook: { name: null, icon: null },
-  note: { notebookId: null, pinned: false, trashedAt: null },
+  note: { notebookId: null, title: null, pinned: false, trashedAt: null },
   block: {
     noteId: null, position: null, type: 'paragraph', text: '', marks: [], level: null, indent: 0,
     checked: false, language: null, attachmentId: null, conflictOf: null,
@@ -239,6 +239,10 @@ export class SyncServer {
 
     if (!PATCH_FIELDS[entity]) return reject('validation_failed');
     if (Object.keys(patch).some((f) => !PATCH_FIELDS[entity].includes(f))) return reject('validation_failed', rec);
+    // Wartości pól — tu tylko te, których dotyczą scenariusze (pełna walidacja: PatchValidator na serwerze)
+    if ('title' in patch && patch.title !== null && (typeof patch.title !== 'string' || patch.title.length > 200)) {
+      return reject('validation_failed', rec);
+    }
 
     // Reguły 2–3: rekord nie istnieje
     if (!rec) {

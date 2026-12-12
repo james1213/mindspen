@@ -16,7 +16,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.encodeToJsonElement
 import android.net.Uri
@@ -93,6 +97,13 @@ class EditorViewModel(
     /** Bloki ze zmianami jeszcze niezapisanymi w bazie — zmiany z bazy ich nie nadpisują. */
     private val pendingWrites = mutableMapOf<String, Int>()
     private val deleted = mutableSetOf<String>()
+
+    /** Tytuł notatki: pusty = tytułem jest pierwsza linijka (pokazywana jako podpowiedź). */
+    val titleState = TextFieldState()
+    var titleFocused = false
+    private var savedTitle: String? = null
+    /** Podpowiedź w pustym polu tytułu: pierwsza niepusta linijka. */
+    val autoTitle: String get() = blocks.firstOrNull { it.text.isNotBlank() }?.text?.trim().orEmpty()
     private var importsInProgress = 0
     private val transformations = mutableMapOf<String, InputTransformation>()
 
@@ -101,7 +112,21 @@ class EditorViewModel(
             for (op in ops) runCatching { op() }.onFailure { Log.e("Editor", "Zapis nieudany", it) }
         }
         viewModelScope.launch {
-            pinned = repo.note(noteId)?.pinned ?: false
+            val note = repo.note(noteId)
+            pinned = note?.pinned ?: false
+            savedTitle = note?.title
+            titleState.setTextAndPlaceCursorAtEnd(note?.title.orEmpty())
+            // Zapis tytułu po krótkiej przerwie w pisaniu
+            launch { snapshotFlow { titleState.text.toString() }.drop(1).collectLatest { delay(600); saveTitle() } }
+            // Tytuł zmieniony na innym urządzeniu — gdy nikt akurat nie pisze w tym polu
+            launch {
+                repo.observeNote(noteId).collect { n ->
+                    if (n != null && !titleFocused && n.title != savedTitle) {
+                        savedTitle = n.title
+                        titleState.setTextAndPlaceCursorAtEnd(n.title.orEmpty())
+                    }
+                }
+            }
             readOnly = repo.observeReadOnly(noteId).first()
             blocks += repo.blocks(noteId).map(::toEditor)
             if (blocks.isEmpty() && !readOnly) appendParagraph()
@@ -326,7 +351,22 @@ class EditorViewModel(
         ops.trySend { repo.moveToTrash(noteId) }
     }
 
+    fun saveTitle() {
+        if (readOnly) return
+        val value = titleState.text.toString().replace(Regex("\\s+"), " ").trim().take(200).ifEmpty { null }
+        if (value == savedTitle) return
+        savedTitle = value
+        enqueue("title") { repo.setTitle(noteId, value) }
+    }
+
+    /** Enter w polu tytułu: kursor na początek pierwszego bloku tekstu. */
+    fun focusStart() {
+        val first = blocks.firstOrNull { it.type !in NotesRepository.NON_TEXT }
+        if (first != null) requestFocus(first, 0) else if (!readOnly) requestFocus(appendParagraph(), 0)
+    }
+
     override fun onCleared() {
+        saveTitle()
         flushAll()
         // Zdjęcie jeszcze się przygotowuje — notatka nie jest „pusta”, nawet jeśli nie ma w niej tekstu
         if (importsInProgress == 0) ops.trySend { repo.discardIfEmpty(noteId) }

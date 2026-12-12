@@ -117,7 +117,16 @@ export function BlockView({ model, block, number, focus, placeholder, onFileErro
       e.preventDefault();
       model.toggleMark(id, 'strike', sel.start, sel.end);
     } else if (e.key === 'ArrowUp' && !e.shiftKey && !mod && caretOnEdgeLine(el, 'first')) {
-      if (model.focusSibling(id, -1)) e.preventDefault();
+      if (model.focusSibling(id, -1)) {
+        e.preventDefault();
+      } else {
+        // Pierwszy blok — strzałka w górę przechodzi do tytułu
+        const title = document.querySelector<HTMLInputElement>('.note-title-input');
+        if (title && !title.readOnly) {
+          e.preventDefault();
+          title.focus();
+        }
+      }
     } else if (e.key === 'ArrowDown' && !e.shiftKey && !mod && caretOnEdgeLine(el, 'last')) {
       if (model.focusSibling(id, 1)) e.preventDefault();
     }

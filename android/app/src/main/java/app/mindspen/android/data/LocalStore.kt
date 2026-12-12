@@ -30,7 +30,7 @@ class LocalStore(
         /** Pola dozwolone w łatkach (schematy *Patch w openapi.yaml). */
         val PATCH_FIELDS: Map<String, Set<String>> = mapOf(
             "notebook" to setOf("name", "icon", "createdAt", "deleted"),
-            "note" to setOf("notebookId", "pinned", "trashedAt", "editedAt", "createdAt", "deleted"),
+            "note" to setOf("notebookId", "title", "pinned", "trashedAt", "editedAt", "createdAt", "deleted"),
             "block" to setOf(
                 "noteId", "position", "type", "text", "marks", "level", "indent", "checked", "language",
                 "attachmentId", "conflictOf", "createdAt", "deleted",
@@ -64,7 +64,13 @@ class LocalStore(
         when (val r = RecordCodec.decode(entity, json)) {
             is NotebookRecord -> db.notebooks().upsert(r)
             is NotebookMemberRecord -> db.members().upsert(r)
-            is NoteRecord -> db.notes().upsert(r)
+            is NoteRecord -> {
+                db.notes().upsert(r)
+                // Własny tytuł też jest w wyszukiwaniu (osobny wpis indeksu dla notatki)
+                db.search().deleteBlock("title:${r.id}")
+                val title = r.title?.trim().orEmpty()
+                if (!r.deleted && title.isNotEmpty()) db.search().insert(SearchEntry("title:${r.id}", r.id, TextFold.fold(title)))
+            }
             is BlockRecord -> {
                 db.blocks().upsert(r)
                 db.search().deleteBlock(r.id)
@@ -80,7 +86,10 @@ class LocalStore(
         when (entity) {
             "notebook" -> db.notebooks().delete(id)
             "notebookMember" -> db.members().delete(id)
-            "note" -> db.notes().delete(id)
+            "note" -> {
+                db.notes().delete(id)
+                db.search().deleteBlock("title:$id")
+            }
             "block" -> {
                 db.blocks().delete(id)
                 db.search().deleteBlock(id)

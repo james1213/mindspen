@@ -47,6 +47,8 @@ export interface NotebookMemberRecord extends Meta {
 export interface NoteRecord extends Meta {
   entity: 'note';
   notebookId: string;
+  /** Tytuł nadany przez użytkownika; null = tytułem jest pierwsza niepusta linijka. */
+  title: string | null;
   pinned: boolean;
   trashedAt: string | null;
   editedAt: string;
@@ -115,7 +117,7 @@ export interface OutboxEntry {
 /** Pola dozwolone w łatkach (schematy *Patch w openapi.yaml). */
 export const PATCH_FIELDS: Record<Exclude<Entity, 'notebookMember'>, readonly string[]> = {
   notebook: ['name', 'icon', 'createdAt', 'deleted'],
-  note: ['notebookId', 'pinned', 'trashedAt', 'editedAt', 'createdAt', 'deleted'],
+  note: ['notebookId', 'title', 'pinned', 'trashedAt', 'editedAt', 'createdAt', 'deleted'],
   block: [
     'noteId', 'position', 'type', 'text', 'marks', 'level', 'indent', 'checked', 'language',
     'attachmentId', 'conflictOf', 'createdAt', 'deleted',
@@ -131,7 +133,7 @@ export const PATCH_FIELDS: Record<Exclude<Entity, 'notebookMember'>, readonly st
 const DEFAULTS: Record<Entity, Record<string, unknown>> = {
   notebook: { kind: 'regular', icon: null },
   notebookMember: {},
-  note: { pinned: false, trashedAt: null },
+  note: { title: null, pinned: false, trashedAt: null },
   block: {
     type: 'paragraph', text: '', marks: [], level: null, indent: 0, checked: false, language: null,
     attachmentId: null, conflictOf: null, contentVersion: 0,

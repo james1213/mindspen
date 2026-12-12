@@ -31,6 +31,12 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.launch
 import app.mindspen.android.ui.MoveNoteDialog
 import app.mindspen.android.ui.notebookIcon
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -159,6 +165,7 @@ fun EditorScreen(container: AppContainer, noteId: String, isNew: Boolean, onBack
                 Banner("Tylko do odczytu — możesz czytać notatki z notatnika „${notebook.name}”, ale nie zmieniać.") {}
             }
             LazyColumn(modifier = Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(horizontal = 20.dp)) {
+                item(key = "title") { TitleField(vm) }
                 itemsIndexed(vm.blocks, key = { _, b -> b.id }) { index, block ->
                     if (block.type == "image" || block.type == "file") {
                         AttachmentBlockView(container, vm, block, readOnly = vm.readOnly)
@@ -181,6 +188,37 @@ fun EditorScreen(container: AppContainer, noteId: String, isNew: Boolean, onBack
         MoveNoteDialog(notebooks, note?.notebookId, onMove = { id -> scope.launch { container.notes.moveNote(noteId, id) } },
             onDismiss = { moving = false })
     }
+}
+
+/** Tytuł notatki; pusty = pierwsza linijka (szara podpowiedź). Enter przechodzi do treści. */
+@Composable
+private fun TitleField(vm: EditorViewModel) {
+    val colors = MaterialTheme.colorScheme
+    val style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.SemiBold, color = colors.onSurface)
+    BasicTextField(
+        state = vm.titleState,
+        readOnly = vm.readOnly,
+        textStyle = style,
+        cursorBrush = SolidColor(colors.primary),
+        lineLimits = TextFieldLineLimits.SingleLine,
+        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences, imeAction = ImeAction.Next),
+        onKeyboardAction = { vm.focusStart() },
+        modifier = Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 6.dp)
+            .semantics { contentDescription = "Tytuł notatki" }
+            .onFocusChanged {
+                vm.titleFocused = it.isFocused
+                if (!it.isFocused) vm.saveTitle()
+            },
+        decorator = { inner ->
+            Box {
+                if (vm.titleState.text.isEmpty()) {
+                    Text(vm.autoTitle.ifEmpty { "Tytuł" }, style = style.copy(color = colors.onSurfaceVariant.copy(alpha = 0.55f)),
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                inner()
+            }
+        },
+    )
 }
 
 /** Pasek informacji nad notatką (kosz, tylko do odczytu) z opcjonalnymi przyciskami. */

@@ -43,6 +43,7 @@ final class PatchValidator {
             case "deleted", "pinned", "checked" -> v.isBoolean() ? null : "oczekiwano true/false";
             case "createdAt", "editedAt" -> dateTime(v, false);
             case "trashedAt" -> dateTime(v, true);
+            case "title" -> string(v, true, 0, 200);
             case "name" -> string(v, false, 1, entity == EntityType.TAG ? 100 : 200);
             case "icon" -> string(v, true, 0, 16);
             case "text" -> string(v, false, 0, 100_000);

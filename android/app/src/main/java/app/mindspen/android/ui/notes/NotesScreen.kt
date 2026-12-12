@@ -406,7 +406,7 @@ private fun NoteRow(
                     Spacer(Modifier.width(6.dp))
                 }
                 Text(
-                    item.title?.takeIf { it.isNotBlank() } ?: when {
+                    item.heading?.takeIf { it.isNotBlank() } ?: when {
                         item.images == 1 -> "Zdjęcie"
                         item.images > 1 -> "Zdjęcia (${item.images})"
                         item.files == 1 -> "Plik"

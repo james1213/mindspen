@@ -188,7 +188,7 @@ class ClientSyncTest {
         assertNull(db.blocks().get(block.id))
         val rescued = notes.observeNotes("zgub").first()
         assertEquals(1, rescued.size)
-        assertEquals("Odzyskane — serwer nie przyjął tych zmian", rescued.single().title)
+        assertEquals("Odzyskane — serwer nie przyjął tych zmian", rescued.single().heading)
         assertEquals(0, db.outbox().count())
     }
 
@@ -351,6 +351,21 @@ class ClientSyncTest {
         assertTrue(nb.shared)
         assertTrue(notes.observeReadOnly(noteId).first())
         assertEquals(0, notes.emptyTrash(30)) // cudzej notatki z kosza nie usuwamy
+    }
+
+    @Test
+    fun customTitleOnListInSearchAndOnServerAndClearedBackToFirstLine() = runTest {
+        val id = notes.createNote("Mleko\nchleb")
+        assertEquals("Mleko" to "chleb", notes.observeNotes("").first().single { it.note.id == id }.let { it.heading to it.snippet })
+        notes.setTitle(id, "  Zakupy   na sobotę ")
+        assertEquals("Zakupy na sobotę" to "Mleko", notes.observeNotes("").first().single { it.note.id == id }.let { it.heading to it.snippet })
+        assertEquals(listOf(id), notes.observeNotes("sobot").first().map { it.note.id })
+        engine.sync()
+        assertEquals("Zakupy na sobotę", server.records["note:$id"]!!["title"]!!.jsonPrimitive.content)
+        notes.setTitle(id, "   ")
+        assertNull(db.notes().get(id)!!.title)
+        assertEquals("Mleko", notes.observeNotes("").first().single { it.note.id == id }.heading)
+        assertTrue(notes.observeNotes("sobot").first().isEmpty())
     }
 
     @Test

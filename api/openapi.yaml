@@ -1103,6 +1103,7 @@ components:
       - updatedBy
       - deleted
       - notebookId
+      - title
       - pinned
       - trashedAt
       - editedAt
@@ -1139,6 +1140,11 @@ components:
           type: boolean
         notebookId:
           $ref: '#/components/schemas/Uuid'
+        title:
+          description: Tytuł nadany przez użytkownika; null = tytułem jest pierwsza niepusta linijka notatki
+          type: string
+          maxLength: 200
+          nullable: true
         pinned:
           type: boolean
         trashedAt:
@@ -1539,6 +1545,10 @@ components:
       properties:
         notebookId:
           $ref: '#/components/schemas/Uuid'
+        title:
+          type: string
+          maxLength: 200
+          nullable: true
         pinned:
           type: boolean
         trashedAt:

@@ -398,6 +398,13 @@ export class EditorModel {
     }
   }
 
+  /** Enter w polu tytułu: kursor na początek pierwszego bloku tekstu. */
+  focusStart() {
+    const first = this.blocks.find((b) => !NON_TEXT_TYPES.has(b.type));
+    if (first) this.requestFocus(first.id, 0);
+    else if (!this.readOnly) this.requestFocus(this.appendParagraph().id, 0);
+  }
+
   /** Strzałka w górę / w dół na pierwszej / ostatniej linii bloku. */
   focusSibling(id: string, direction: -1 | 1): boolean {
     let i = this.blocks.findIndex((x) => x.id === id) + direction;

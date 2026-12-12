@@ -38,10 +38,11 @@ class Converters {
 @Entity(tableName = "search")
 data class SearchEntry(val blockId: String, val noteId: String, val text: String)
 
-/** Notatka na liście: tytuł = pierwszy niepusty blok, podgląd = kolejny; liczba zdjęć i plików, gdy brak tekstu. */
+/** Notatka na liście: tytuł (własny albo pierwszy niepusty blok), podgląd; liczba zdjęć i plików, gdy brak tekstu. */
 data class NoteListItem(
     @Embedded val note: NoteRecord,
-    val title: String?,
+    /** Tytuł do wyświetlenia (nazwa inna niż pole `title` notatki, które jest w [note]). */
+    val heading: String?,
     val snippet: String?,
     val images: Int = 0,
     val files: Int = 0,
@@ -52,10 +53,14 @@ data class NoteListItem(
 /** Kolumny listy notatek: tytuł, podgląd, liczba zdjęć i plików, nazwa notatnika (wspólne dla wszystkich widoków). */
 private const val NOTE_LIST_COLUMNS = """
     SELECT n.*,
-        (SELECT b.text FROM blocks b WHERE b.noteId = n.id AND b.deleted = 0 AND b.text != ''
-         ORDER BY b.position, b.id LIMIT 1) AS title,
-        (SELECT b.text FROM blocks b WHERE b.noteId = n.id AND b.deleted = 0 AND b.text != ''
-         ORDER BY b.position, b.id LIMIT 1 OFFSET 1) AS snippet,
+        COALESCE(NULLIF(TRIM(n.title), ''), (SELECT b.text FROM blocks b WHERE b.noteId = n.id AND b.deleted = 0
+         AND b.text != '' ORDER BY b.position, b.id LIMIT 1)) AS heading,
+        CASE WHEN NULLIF(TRIM(n.title), '') IS NULL
+            THEN (SELECT b.text FROM blocks b WHERE b.noteId = n.id AND b.deleted = 0 AND b.text != ''
+                  ORDER BY b.position, b.id LIMIT 1 OFFSET 1)
+            ELSE (SELECT b.text FROM blocks b WHERE b.noteId = n.id AND b.deleted = 0 AND b.text != ''
+                  ORDER BY b.position, b.id LIMIT 1)
+        END AS snippet,
         (SELECT COUNT(*) FROM blocks b WHERE b.noteId = n.id AND b.deleted = 0 AND b.type = 'image') AS images,
         (SELECT COUNT(*) FROM blocks b WHERE b.noteId = n.id AND b.deleted = 0 AND b.type = 'file') AS files,
         (SELECT CASE WHEN nb.kind = 'inbox' THEN NULL ELSE nb.name END FROM notebooks nb WHERE nb.id = n.notebookId) AS notebookName
@@ -288,10 +293,10 @@ interface MetaDao {
         SearchEntry::class, TagRecord::class, NoteTagRecord::class, AttachmentRecord::class,
         OutboxEntry::class, SyncMeta::class, PendingUpload::class,
     ],
-    version = 2,
+    version = 3,
     exportSchema = true,
-    // 0.2: tabela uploads (pliki czekające na wysyłkę)
-    autoMigrations = [AutoMigration(from = 1, to = 2)],
+    // 0.2: tabela uploads (pliki czekające na wysyłkę); 0.4: tytuł notatki (notes.title)
+    autoMigrations = [AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3)],
 )
 @TypeConverters(Converters::class)
 abstract class AppDatabase : RoomDatabase() {

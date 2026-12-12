@@ -11,6 +11,7 @@ import {
   PinIcon, RestoreIcon, TrashIcon, UsersIcon,
 } from '../icons';
 import { BlockView } from './BlockView';
+import { TitleField } from './TitleField';
 import { getSelection } from './dom';
 import { EditorModel, LIST_TYPES, type EditorBlock } from './editorModel';
 
@@ -202,6 +203,7 @@ function EditorBody({ model, note, notebook, notebooks, trashed, onBack, onTrash
         }}
       >
         <article className="note" aria-label="Notatka">
+          <TitleField model={model} title={note.title} readOnly={readOnly} />
           {model.blocks.map((b, i) => (
             <BlockView
               key={b.id}

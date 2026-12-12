@@ -123,6 +123,22 @@ async function importFake(sha: string, thumb?: string) {
   };
 }
 
+describe('tytuł notatki', () => {
+  it('domyślnie pierwsza linijka; własny tytuł na liście, w wyszukiwaniu i na serwerze; wyczyszczony wraca do automatu', async () => {
+    const id = await repo.createNote('Mleko\nchleb');
+    expect((await repo.list('')).find((i) => i.note.id === id)).toMatchObject({ title: 'Mleko', preview: 'chleb' });
+    await repo.setTitle(id, '  Zakupy   na sobotę ');
+    expect((await repo.list('')).find((i) => i.note.id === id)).toMatchObject({ title: 'Zakupy na sobotę', preview: 'Mleko · chleb' });
+    expect((await repo.list('sobot')).map((i) => i.note.id)).toEqual([id]);
+    await engine.sync();
+    expect(server.records.get(id)?.title).toBe('Zakupy na sobotę');
+    await repo.setTitle(id, '   ');
+    expect((await db.notes.get(id))?.title).toBeNull();
+    expect((await repo.list('')).find((i) => i.note.id === id)?.title).toBe('Mleko');
+    expect(await repo.list('sobot')).toEqual([]);
+  });
+});
+
 describe('notatniki i kosz (0.3)', () => {
   it('nowy notatnik: lista ze Skrzynką na początku, rola właściciela, wysyłka bez ownerId', async () => {
     const id = await repo.createNotebook('  Zakupy ');

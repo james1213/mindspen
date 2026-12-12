@@ -154,6 +154,8 @@ class NotesRepository(
 
     suspend fun note(noteId: String): NoteRecord? = db.notes().get(noteId)
 
+    fun observeNote(noteId: String): Flow<NoteRecord?> = db.notes().observe(noteId)
+
     /** Nowa notatka (domyślnie w Skrzynce); każda linia tekstu to osobny blok (skróty Markdown działają). */
     suspend fun createNote(text: String = "", notebookId: String? = inboxNotebookId()): String {
         notebookId ?: error("Brak zalogowanego użytkownika")
@@ -263,6 +265,17 @@ class NotesRepository(
     suspend fun deleteBlock(noteId: String, blockId: String) {
         store.update("block", blockId, obj("deleted" to true))
         touch(noteId)
+    }
+
+    /** Własny tytuł notatki; pusty = znowu pierwsza linijka (null w kontrakcie). */
+    suspend fun setTitle(noteId: String, title: String?) {
+        val value = title?.replace(Regex("\\s+"), " ")?.trim()?.take(200)?.ifEmpty { null }
+        val before = db.notes().get(noteId) ?: return
+        if (before.title == value) return
+        store.db.withTransaction {
+            store.update("note", noteId, obj("title" to value))
+            touch(noteId)
+        }
     }
 
     suspend fun setPinned(noteId: String, pinned: Boolean) {

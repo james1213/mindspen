@@ -71,7 +71,7 @@ Każdy synchronizowany rekord ma wspólne pola meta:
 |---|---|---|
 | `notebook` | `kind` (`inbox`/`regular`), `name`, `icon`, `ownerId` | Każdy użytkownik ma dokładnie jedną **Skrzynkę** (`inbox`), tworzoną przez serwer przy rejestracji; nie da się jej usunąć ani udostępnić |
 | `notebookMember` | `notebookId`, `userId`, `role`, `displayName` | Tylko do odczytu przez synchronizację; zmienia się przez `/notebooks/{id}/members` |
-| `note` | `notebookId`, `pinned`, `trashedAt`, `editedAt` | **Brak pola tytułu** — tytułem jest pierwszy blok |
+| `note` | `notebookId`, `title`, `pinned`, `trashedAt`, `editedAt` | `title` = tytuł nadany przez użytkownika (do 200 znaków); `null` = tytułem jest pierwsza niepusta linijka notatki (tak jest domyślnie) |
 | `block` | `noteId`, `position`, `type`, `text`, `marks`, `level`, `indent`, `checked`, `language`, `attachmentId`, `conflictOf`, `contentVersion` | Patrz rozdział 4 |
 | `tag` | `ownerId`, `name` | Tagi są **prywatne** dla użytkownika |
 | `noteTag` | `ownerId`, `noteId`, `tagId` | Id wyliczane (rozdział 2) |

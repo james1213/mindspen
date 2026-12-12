@@ -65,6 +65,8 @@ data class NoteRecord(
     @PrimaryKey val id: String,
     val entity: String = "note",
     val notebookId: String,
+    /** Tytuł nadany przez użytkownika; null = tytułem jest pierwsza niepusta linijka. */
+    val title: String? = null,
     val pinned: Boolean = false,
     val trashedAt: String? = null,
     val editedAt: String,

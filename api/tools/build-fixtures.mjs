@@ -332,6 +332,15 @@ const SCENARIOS = [
     description: 'Skrzynki nie da się usunąć.',
     when: [push(ANNA, change(1, 'notebook', INBOX_ANNA, 1, { deleted: true }))],
   },
+  {
+    name: '27-note-title',
+    description: 'Anna nadaje notatce własny tytuł, a potem go czyści (null = tytuł z pierwszej linijki). Za długi tytuł jest odrzucany.',
+    when: [
+      push(ANNA, change(1, 'note', SHOPPING, 1, { title: 'Zakupy na sobotę' })),
+      push(ANNA, change(2, 'note', SHOPPING, 2, { title: null })),
+      push(ANNA, change(3, 'note', SHOPPING, 3, { title: 'x'.repeat(201) })),
+    ],
+  },
 ];
 
 function buildScenario({ name, description, when }) {
