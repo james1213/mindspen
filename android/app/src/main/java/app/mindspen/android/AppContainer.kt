@@ -32,6 +32,7 @@ class AppContainer(context: Context) {
         .pingInterval(30, TimeUnit.SECONDS)
         .build()
     val session = SessionStore(context, KeystoreCipher())
+    val theme = app.mindspen.android.ui.ThemeStore(context)
     val db = AppDatabase.create(context)
     val store = LocalStore(db) { session.current()?.userId ?: "" }
     val api = ApiClient(http, session)

@@ -6,10 +6,11 @@ import { APP_VERSION } from '../version';
 import type { NoteFilter, NotebookItem } from '../data/notesRepo';
 import { DeleteNotebookDialog, InvitesDialog, NameDialog, ShareDialog } from './FamilyDialogs';
 import {
-  ChevronDownIcon, CloudOffIcon, InboxIcon, LogoutIcon, MailIcon, MoreIcon, NotebookIcon, PinIcon, PlusIcon, SearchIcon,
+  ChevronDownIcon, CloudOffIcon, InboxIcon, LogoutIcon, MailIcon, MoreIcon, NotebookIcon, PaletteIcon, PinIcon, PlusIcon, SearchIcon,
   SyncIcon, TrashIcon, UsersIcon,
 } from './icons';
 import { Menu, Modal } from './Modal';
+import { ThemeDialog } from './ThemeDialog';
 import { navigate } from './router';
 
 interface Props {
@@ -33,7 +34,7 @@ function shortDate(iso: string): string {
 
 type Dialog =
   | { kind: 'create' } | { kind: 'rename'; item: NotebookItem } | { kind: 'share'; item: NotebookItem }
-  | { kind: 'delete'; item: NotebookItem } | { kind: 'emptyTrash' } | { kind: 'invites' };
+  | { kind: 'delete'; item: NotebookItem } | { kind: 'emptyTrash' } | { kind: 'invites' } | { kind: 'theme' };
 
 /** Lista notatek z wyborem notatnika, wyszukiwaniem, przyciskiem „Nowa notatka” i stanem synchronizacji. */
 export function NotesList({ filter, onFilter, selectedId, onOpen, onNew }: Props) {
@@ -104,7 +105,7 @@ export function NotesList({ filter, onFilter, selectedId, onOpen, onNew }: Props
         ))}
         {items && items.length === 0 && <li className="empty-list">{emptyText}</li>}
       </ul>
-      <Footer onInvites={() => setDialog({ kind: 'invites' })} />
+      <Footer onInvites={() => setDialog({ kind: 'invites' })} onTheme={() => setDialog({ kind: 'theme' })} />
       {!trash && current?.role !== 'viewer' && (
         <button type="button" className="fab only-narrow" onClick={onNew} aria-label="Nowa notatka">
           <PlusIcon size={28} />
@@ -136,6 +137,7 @@ export function NotesList({ filter, onFilter, selectedId, onOpen, onNew }: Props
         </Modal>
       )}
       {dialog?.kind === 'invites' && <InvitesDialog onClose={close} />}
+      {dialog?.kind === 'theme' && <ThemeDialog onClose={close} />}
     </nav>
   );
 }
@@ -206,7 +208,7 @@ function NotebookActions({ item, onDialog }: { item: NotebookItem; onDialog: (d:
   );
 }
 
-function Footer({ onInvites }: { onInvites: () => void }) {
+function Footer({ onInvites, onTheme }: { onInvites: () => void; onTheme: () => void }) {
   const status = useSyncExternalStore(scheduler.subscribe, scheduler.getSnapshot);
   const unsent = useLiveQuery(() => db.outbox.count(), []) ?? 0;
   const user = session.user;
@@ -245,6 +247,7 @@ function Footer({ onInvites }: { onInvites: () => void }) {
           {user?.role === 'admin' && (
             <button type="button" role="menuitem" onClick={onInvites}><MailIcon size={16} /> Zaproszenia</button>
           )}
+          <button type="button" role="menuitem" onClick={onTheme}><PaletteIcon size={16} /> Motyw…</button>
           <button type="button" role="menuitem" onClick={() => void logout()}><LogoutIcon size={16} /> Wyloguj</button>
           <div className="menu-sep" />
           <div className="menu-title">Mind's Pen {APP_VERSION}{server ? ` · serwer ${server}` : ''}</div>

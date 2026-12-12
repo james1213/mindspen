@@ -1,5 +1,9 @@
 /* Mind's Pen — wygląd aplikacji webowej. Prosto: dużo światła, jeden kolor akcentu, czytelny tekst. */
-:root {
+/*
+ * Motywy (wybór w menu konta → Motyw): zgodny z systemem (domyślnie), jasny, ciemny, sepia, czarny.
+ * Atrybut data-theme na <html> ustawia theme.ts; bez atrybutu decyduje ustawienie systemu.
+ */
+:root, :root[data-theme='light'] {
   --accent: #2e6b5e;
   --accent-soft: #e3f0ec;
   --bg: #f7faf9;
@@ -9,16 +13,10 @@
   --line: #dde7e4;
   --danger: #b3261e;
   --highlight: #fff1a8;
-  --radius: 10px;
-  color-scheme: light dark;
-  font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
-  font-size: 16px;
-  line-height: 1.5;
-  color: var(--text);
-  background: var(--bg);
+  color-scheme: light;
 }
 @media (prefers-color-scheme: dark) {
-  :root {
+  :root:not([data-theme]) {
     --accent: #7cc4b1;
     --accent-soft: #1f3a33;
     --bg: #131a18;
@@ -28,7 +26,54 @@
     --line: #2c3a36;
     --danger: #f2b8b5;
     --highlight: #5c5200;
+    color-scheme: dark;
   }
+}
+:root[data-theme='dark'] {
+  --accent: #7cc4b1;
+  --accent-soft: #1f3a33;
+  --bg: #131a18;
+  --panel: #1a2320;
+  --text: #e4ece9;
+  --muted: #93a6a1;
+  --line: #2c3a36;
+  --danger: #f2b8b5;
+  --highlight: #5c5200;
+  color-scheme: dark;
+}
+/* Sepia: ciepły papier — łagodniejszy dla oczu wieczorem */
+:root[data-theme='sepia'] {
+  --accent: #8a5a2b;
+  --accent-soft: #efe2cc;
+  --bg: #f4ecd8;
+  --panel: #fbf6ea;
+  --text: #3b2f22;
+  --muted: #7a6a55;
+  --line: #e2d5bb;
+  --danger: #a33a24;
+  --highlight: #f3d98a;
+  color-scheme: light;
+}
+/* Czarny: prawdziwa czerń (ekrany OLED oszczędzają baterię) */
+:root[data-theme='black'] {
+  --accent: #7cc4b1;
+  --accent-soft: #10241f;
+  --bg: #000000;
+  --panel: #0b0f0e;
+  --text: #e8eeec;
+  --muted: #8d9c98;
+  --line: #1f2826;
+  --danger: #f2b8b5;
+  --highlight: #4d4500;
+  color-scheme: dark;
+}
+:root {
+  --radius: 10px;
+  font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  font-size: 16px;
+  line-height: 1.5;
+  color: var(--text);
+  background: var(--bg);
 }
 * { box-sizing: border-box; }
 html, body, #root { height: 100%; margin: 0; }
@@ -305,3 +350,16 @@ a { color: var(--accent); }
 
 .app-version { margin-left: 4px; opacity: .8; }
 .auth-card .version { font-size: .75rem; opacity: .8; }
+
+/* wybór motywu */
+.theme-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 10px; }
+.theme-option {
+  display: flex; flex-direction: column; gap: 8px; padding: 8px; border-radius: 12px; text-align: left;
+  border: 2px solid var(--line); background: var(--bg);
+}
+.theme-option.current { border-color: var(--accent); }
+.theme-option .swatch { height: 56px; border-radius: 8px; display: flex; overflow: hidden; border: 1px solid rgb(127 127 127 / 25%); }
+.theme-option .swatch span { flex: 1; }
+.theme-option .swatch span:first-child { flex: 0 0 35%; }
+.theme-option b { font-size: .9rem; }
+.theme-option small { color: var(--muted); font-size: .75rem; line-height: 1.3; }

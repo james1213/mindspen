@@ -37,6 +37,8 @@ Implementuje kontrakt z [`../api`](../api/README.md) tak samo jak aplikacja na A
 - **Kosz** (0.3): notatki od ostatnio usuniętych, otwierane tylko do czytania z „Przywróć” i „Usuń na zawsze”,
   „Opróżnij kosz”; po 30 dniach notatki znikają same.
 - **Przypinanie**, „Cofnij” zaraz po przeniesieniu do kosza.
+- **Motywy**: menu konta → Motyw… — zgodny z systemem (domyślnie), jasny, ciemny, sepia, czarny (OLED);
+  zapamiętany w tej przeglądarce. Numer wersji aplikacji (i serwera) — w stopce listy i w menu konta.
 - **Local-first i offline**: wszystko zapisuje się najpierw w przeglądarce (IndexedDB), zmiany czekają
   w kolejce (outbox) i wysyłają się ~1 s po edycji, po odzyskaniu sieci, po powrocie do karty i co 5 minut.
   WebSocket przynosi zmiany z innych urządzeń w kilka sekund. Service worker pozwala otworzyć aplikację bez sieci.

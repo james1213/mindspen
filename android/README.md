@@ -32,6 +32,8 @@ AGP 9.5, `minSdk` 26 (Android 8), `compileSdk` 37.1, Compose BOM 2026.12. Implem
   skopiowania, lista, anulowanie.
 - **Kosz** (0.3): przytrzymanie notatki → „Przywróć” / „Usuń na zawsze”, „Opróżnij kosz” (⋮); notatka z kosza
   otwiera się tylko do czytania; po 30 dniach znika sama (po synchronizacji).
+- **Motywy**: ☰ → Motyw — zgodny z systemem (domyślnie, z kolorami z tapety na Androidzie 12+), jasny, ciemny,
+  sepia, czarny (OLED); zapamiętany na telefonie, działa też w szybkim zapisie.
 - **Nic nie ginie**: jeśli serwer odrzuci nową notatkę (np. brak uprawnień do notatnika), wraca ona
   jako nowa w Skrzynce; nowy blok odrzucony w cudzej notatce trafia do notatki „Odzyskane” w Skrzynce.
 - **Synchronizacja offline**: wszystko zapisuje się najpierw w telefonie (Room), zmiany czekają w kolejce

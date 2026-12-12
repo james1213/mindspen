@@ -12,7 +12,7 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
-import app.mindspen.android.ui.MindsPenTheme
+import app.mindspen.android.ui.MindsPenScreen
 import app.mindspen.android.ui.editor.EditorScreen
 import app.mindspen.android.ui.login.LoginScreen
 import app.mindspen.android.ui.notes.NotesScreen
@@ -22,7 +22,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         val container = (application as MindsPenApp).container
-        setContent { MindsPenTheme { AppRoot(container) } }
+        setContent { MindsPenScreen(container.theme) { AppRoot(container) } }
     }
 }
 

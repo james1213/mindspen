@@ -17,6 +17,12 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.material.icons.outlined.Palette
+import androidx.compose.material3.RadioButton
+import androidx.compose.ui.semantics.Role as SemanticsRole
+import app.mindspen.android.ui.ThemeMode
+import app.mindspen.android.ui.ThemeStore
 import androidx.compose.material.icons.automirrored.outlined.Logout
 import androidx.compose.material.icons.automirrored.outlined.Notes
 import androidx.compose.material.icons.filled.Menu
@@ -135,6 +141,7 @@ fun NotesScreen(container: AppContainer, openNote: (id: String, isNew: Boolean) 
                 },
                 onCreate = { scope.launch { drawer.close() }; dialog = "create" },
                 onInvites = { scope.launch { drawer.close() }; dialog = "invites" },
+                onTheme = { scope.launch { drawer.close() }; dialog = "theme" },
                 onSignOut = { scope.launch { container.signOut() } },
             )
         },
@@ -259,6 +266,7 @@ fun NotesScreen(container: AppContainer, openNote: (id: String, isNew: Boolean) 
         "share" -> current?.let { ShareDialog(container, it) { dialog = null } }
         "delete" -> current?.let { DeleteNotebookDialog(container, it, onDone = { filterKey = "all" }, onDismiss = { dialog = null }) }
         "invites" -> InvitesDialog(container) { dialog = null }
+        "theme" -> ThemeDialog(container.theme) { dialog = null }
         "emptyTrash" -> AlertDialog(
             onDismissRequest = { dialog = null },
             title = { Text("Opróżnić kosz?") },
@@ -273,6 +281,34 @@ fun NotesScreen(container: AppContainer, openNote: (id: String, isNew: Boolean) 
     }
 }
 
+/** Wybór motywu: zgodny z systemem, jasny, ciemny, sepia, czarny (zapamiętany na tym telefonie). */
+@Composable
+private fun ThemeDialog(store: ThemeStore, onDismiss: () -> Unit) {
+    val current by store.mode.collectAsStateWithLifecycle()
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Motyw") },
+        text = {
+            Column {
+                ThemeMode.entries.forEach { mode ->
+                    Row(
+                        Modifier.fillMaxWidth().selectable(selected = mode == current, role = SemanticsRole.RadioButton) { store.set(mode) }
+                            .padding(vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        RadioButton(selected = mode == current, onClick = null)
+                        Column(Modifier.padding(start = 12.dp)) {
+                            Text(mode.label, style = MaterialTheme.typography.bodyLarge)
+                            Text(mode.hint, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Gotowe") } },
+    )
+}
+
 /** Świeżo utworzone notatniki — pojawiają się na liście chwilę po przełączeniu filtra. */
 private val justCreated = mutableSetOf<String>()
 
@@ -285,6 +321,7 @@ private fun NotebookDrawer(
     onSelect: (String) -> Unit,
     onCreate: () -> Unit,
     onInvites: () -> Unit,
+    onTheme: () -> Unit,
     onSignOut: () -> Unit,
 ) {
     val session by container.session.session.collectAsStateWithLifecycle()
@@ -327,6 +364,8 @@ private fun NotebookDrawer(
                     NavigationDrawerItem(label = { Text("Zaproszenia") }, selected = false,
                         icon = { Icon(Icons.Outlined.MailOutline, null) }, onClick = onInvites)
                 }
+                NavigationDrawerItem(label = { Text("Motyw") }, selected = false,
+                    icon = { Icon(Icons.Outlined.Palette, null) }, onClick = onTheme)
                 NavigationDrawerItem(
                     label = { Text("Wyloguj (${session?.email ?: ""})", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     selected = false, icon = { Icon(Icons.AutoMirrored.Outlined.Logout, null) }, onClick = onSignOut,

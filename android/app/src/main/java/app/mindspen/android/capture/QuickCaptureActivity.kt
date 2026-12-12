@@ -47,7 +47,7 @@ import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.launch
 import app.mindspen.android.MainActivity
 import app.mindspen.android.MindsPenApp
-import app.mindspen.android.ui.MindsPenTheme
+import app.mindspen.android.ui.MindsPenScreen
 
 /**
  * Szybki zapis: jedno pole tekstowe z klawiaturą od razu. Uruchamiany ze skrótu ikony, kafelka
@@ -70,7 +70,7 @@ class QuickCaptureActivity : ComponentActivity() {
         val shared = sharedText(intent)
         streams = sharedStreams(intent)
         setContent {
-            MindsPenTheme {
+            MindsPenScreen(container.theme) {
                 QuickCapture(initial = shared, attachments = streams.size, onDone = ::save, onOpenApp = {
                     startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                 })
