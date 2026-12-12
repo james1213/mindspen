@@ -314,6 +314,16 @@ class EditorViewModel(
 
     fun linkAt(b: EditorBlock): Mark? = MarkOps.linkAt(b.marks, b.state.selection.min)
 
+    /** Kolor, czcionka albo rozmiar zaznaczenia ([value] = null — domyślny). */
+    fun setStyle(type: String, value: String?) {
+        val b = focusedBlock() ?: return
+        val sel = b.state.selection
+        if (sel.collapsed) return
+        checkpoint()
+        b.marks = MarkOps.setValue(b.marks, type, sel.min, sel.max, value)
+        saveText(b.id)
+    }
+
     /** Link na zakresie albo jego usunięcie (`href` = null). */
     fun setLink(b: EditorBlock, start: Int, end: Int, href: String?) {
         if (end <= start) return

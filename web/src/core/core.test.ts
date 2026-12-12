@@ -4,7 +4,7 @@ import { detectShortcut } from './blockShortcuts';
 import { keyBetween } from './fractionalIndex';
 import { formatSize, sha256Hex } from './hash';
 import { uuidv7 } from './ids';
-import { adjustMarks, normalizeMarks, segments, splitMarks, toggleMark } from './marks';
+import { adjustMarks, normalizeMarks, segments, setMarkValue, splitMarks, toggleMark, valueOn } from './marks';
 import { fold, words } from './textFold';
 
 const fixtures = JSON.parse(readFileSync(new URL('../../../api/fixtures/fractional-index.json', import.meta.url), 'utf8'));
@@ -95,6 +95,21 @@ describe('formatowanie', () => {
     expect(on).toEqual([bold(1, 4)]);
     expect(toggleMark(on, 'bold', 2, 3)).toEqual([bold(1, 2), bold(3, 4)]);
     expect(toggleMark([bold(0, 2)], 'bold', 0, 5)).toEqual([bold(0, 5)]);
+  });
+
+  it('kolor / czcionka / rozmiar: zastąpienie wartości, zdjęcie, scalanie tylko tej samej wartości', () => {
+    const red = setMarkValue([], 'color', 0, 5, 'red');
+    expect(red).toEqual([{ type: 'color', start: 0, end: 5, value: 'red' }]);
+    const blue = setMarkValue(red, 'color', 2, 4, 'blue');
+    expect(blue).toEqual([
+      { type: 'color', start: 0, end: 2, value: 'red' },
+      { type: 'color', start: 2, end: 4, value: 'blue' },
+      { type: 'color', start: 4, end: 5, value: 'red' },
+    ]);
+    expect(valueOn(blue, 'color', 2, 4)).toBe('blue');
+    expect(setMarkValue(blue, 'color', 0, 5, null)).toEqual([]);
+    expect(normalizeMarks([{ type: 'size', start: 0, end: 2, value: 'large' }, { type: 'size', start: 2, end: 4, value: 'large' }]))
+      .toEqual([{ type: 'size', start: 0, end: 4, value: 'large' }]);
   });
 
   it('odcinki do rysowania', () => {

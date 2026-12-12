@@ -118,11 +118,17 @@ Notatka to uporządkowana lista bloków.
 { "type": "link", "start": 6, "end": 12, "href": "https://example.com" }
 ```
 
-- Typy: `bold`, `italic`, `underline`, `strike`, `code`, `highlight`, `link` (`href` wymagany tylko dla `link`).
+- Typy: `bold`, `italic`, `underline`, `strike`, `code`, `highlight`, `link` (`href` wymagany tylko dla `link`)
+  oraz formatowanie z wartością `value` (wymagana dla tych typów, zabroniona dla pozostałych):
+  - `color` — kolor tekstu: `red`, `orange`, `yellow`, `green`, `blue`, `purple`, `gray` (nazwy, nie kody — każda
+    aplikacja dobiera odcień do jasnego/ciemnego motywu),
+  - `font` — rodzaj czcionki: `serif`, `mono` (stała szerokość), `hand` (odręczna); brak = czcionka domyślna,
+  - `size` — rozmiar: `small`, `large`, `huge`; brak = normalny.
+  Na jednym fragmencie może być najwyżej jeden kolor, jedna czcionka i jeden rozmiar.
 - `start`/`end` to indeksy w **jednostkach UTF-16**, zakres `[start, end)`. `String` w Javie i Kotlinie
   oraz JavaScript liczą dokładnie tak samo, więc indeksy są przenośne bez konwersji.
 - **Normalizacja** (klient robi ją przed zapisem): brak pustych zakresów; zakresy tego samego typu
-  (i tego samego `href`) nie nachodzą na siebie ani nie stykają — są scalane; lista posortowana po
+  (i tego samego `href` / `value`) nie nachodzą na siebie ani nie stykają — są scalane; lista posortowana po
   `(start, end, type)`.
 - **`text` i `marks` zawsze wysyłane razem**, jeśli zmieniło się którekolwiek z nich.
 

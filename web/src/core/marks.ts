@@ -1,4 +1,4 @@
-import type { Mark, MarkType } from '../data/records';
+import { MARK_VALUES, type Mark, type MarkType } from '../data/records';
 
 /*
  * Formatowanie w tekście — api/README.md, rozdział 4. Indeksy w jednostkach UTF-16 (tak liczy JavaScript),
@@ -43,7 +43,10 @@ export function shiftMarks(marks: Mark[], by: number): Mark[] {
   return marks.map((m) => ({ ...m, start: m.start + by, end: m.end + by }));
 }
 
-const sameKind = (a: Mark, b: Mark) => a.type === b.type && (a.href ?? null) === (b.href ?? null);
+const sameKind = (a: Mark, b: Mark) =>
+  a.type === b.type && (a.href ?? null) === (b.href ?? null) && (a.value ?? null) === (b.value ?? null);
+
+const hasValue = (t: MarkType) => t in MARK_VALUES;
 
 /**
  * Normalizacja przed zapisem: bez pustych zakresów, zakresy tego samego rodzaju scalone
@@ -52,7 +55,9 @@ const sameKind = (a: Mark, b: Mark) => a.type === b.type && (a.href ?? null) ===
 export function normalizeMarks(marks: Mark[]): Mark[] {
   const sorted = marks
     .filter((m) => m.end > m.start)
-    .map((m) => (m.type === 'link' ? { ...m } : { type: m.type, start: m.start, end: m.end }))
+    .map((m) => (m.type === 'link' ? { type: m.type, start: m.start, end: m.end, href: m.href }
+      : hasValue(m.type) ? { type: m.type, start: m.start, end: m.end, value: m.value }
+        : { type: m.type, start: m.start, end: m.end }))
     .sort((a, b) => a.start - b.start || a.end - b.end || cmp(a.type, b.type));
   const out: Mark[] = [];
   for (const m of sorted) {
@@ -90,6 +95,30 @@ export function toggleMark(marks: Mark[], type: MarkType, start: number, end: nu
     if (m.end > end) out.push({ ...m, start: end });
   }
   return normalizeMarks(out);
+}
+
+/**
+ * Kolor / czcionka / rozmiar na zakresie: zastępuje dotychczasową wartość tego rodzaju, `value` = null — zdejmuje.
+ */
+export function setMarkValue(marks: Mark[], type: MarkType, start: number, end: number, value: string | null): Mark[] {
+  if (end <= start) return marks;
+  const out: Mark[] = [];
+  for (const m of marks) {
+    if (m.type !== type || m.end <= start || m.start >= end) {
+      out.push(m);
+      continue;
+    }
+    if (m.start < start) out.push({ ...m, end: start });
+    if (m.end > end) out.push({ ...m, start: end });
+  }
+  if (value) out.push(type === 'link' ? { type, start, end, href: value } : { type, start, end, value });
+  return normalizeMarks(out);
+}
+
+/** Wartość danego rodzaju na całym zakresie (jednakowa) albo null. */
+export function valueOn(marks: Mark[], type: MarkType, start: number, end: number): string | null {
+  const m = marks.find((x) => x.type === type && x.start <= start && x.end >= Math.max(end, start + 1));
+  return m?.value ?? null;
 }
 
 /** Dzieli tekst na odcinki o jednakowym formatowaniu (do rysowania). */

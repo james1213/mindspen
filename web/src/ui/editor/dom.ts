@@ -12,6 +12,11 @@ const MARK_CLASS: Record<string, string> = {
   highlight: 'm-highlight', link: 'm-link',
 };
 
+/** Klasy CSS odcinka; kolor, czcionka i rozmiar jako np. m-color-red, m-font-serif, m-size-large. */
+function classesFor(marks: Mark[]): string {
+  return [...new Set(marks.map((m) => (m.value ? `m-${m.type}-${m.value}` : MARK_CLASS[m.type])).filter(Boolean))].sort().join(' ');
+}
+
 const BLOCK_TAGS = new Set(['DIV', 'P', 'LI', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'BLOCKQUOTE', 'PRE']);
 
 /** Rysuje tekst z formatowaniem. Pusty tekst = <br>, żeby kursor miał wysokość linii. */
@@ -23,7 +28,7 @@ export function render(el: HTMLElement, text: string, marks: Mark[]) {
       continue;
     }
     const span = document.createElement('span');
-    span.className = [...new Set(seg.marks.map((m) => MARK_CLASS[m.type]))].sort().join(' ');
+    span.className = classesFor(seg.marks);
     const link = seg.marks.find((m) => m.type === 'link');
     if (link?.href) {
       span.dataset.href = link.href;
@@ -48,7 +53,7 @@ export function matches(el: HTMLElement, text: string, marks: Mark[]): boolean {
     if (seg.marks.length === 0) {
       if (n.nodeType !== Node.TEXT_NODE || n.textContent !== seg.text) return false;
     } else {
-      const cls = [...new Set(seg.marks.map((m) => MARK_CLASS[m.type]))].sort().join(' ');
+      const cls = classesFor(seg.marks);
       if (!(n instanceof HTMLSpanElement) || n.className !== cls || n.textContent !== seg.text) return false;
       if (n.childNodes.length !== 1 || n.firstChild?.nodeType !== Node.TEXT_NODE) return false;
     }

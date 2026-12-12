@@ -1166,7 +1166,7 @@ components:
       properties:
         type:
           type: string
-          enum: [bold, italic, underline, strike, code, highlight, link]
+          enum: [bold, italic, underline, strike, code, highlight, link, color, font, size]
         start:
           description: Indeks w jednostkach UTF-16, włącznie
           type: integer
@@ -1181,6 +1181,13 @@ components:
           description: Tylko dla `link`
           type: string
           maxLength: 2048
+          nullable: true
+        value:
+          description: >-
+            Tylko dla `color` (red, orange, yellow, green, blue, purple, gray), `font` (serif, mono, hand)
+            i `size` (small, large, huge) — wymagana dla tych typów
+          type: string
+          enum: [red, orange, yellow, green, blue, purple, gray, serif, mono, hand, small, large, huge]
           nullable: true
 
     BlockRecord:

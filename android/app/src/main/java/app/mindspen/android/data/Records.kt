@@ -21,6 +21,8 @@ data class Mark(
     val start: Int,
     val end: Int,
     @EncodeDefault(EncodeDefault.Mode.NEVER) val href: String? = null,
+    /** Tylko dla `color`, `font`, `size` (api/README.md, rozdział 4). */
+    @EncodeDefault(EncodeDefault.Mode.NEVER) val value: String? = null,
 )
 
 @Entity(tableName = "notebooks")

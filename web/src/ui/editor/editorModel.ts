@@ -1,10 +1,10 @@
 import { liveQuery, type Subscription } from 'dexie';
 import { detectShortcut } from '../../core/blockShortcuts';
 import { uuidv7 } from '../../core/ids';
-import { adjustMarks, normalizeMarks, shiftMarks, splitMarks, toggleMark } from '../../core/marks';
+import { adjustMarks, normalizeMarks, setMarkValue, shiftMarks, splitMarks, toggleMark } from '../../core/marks';
 import type { ImportedFile } from '../../data/attachments';
 import type { NotesRepo } from '../../data/notesRepo';
-import type { BlockRecord, BlockType, Mark, MarkType } from '../../data/records';
+import type { BlockRecord, BlockType, Mark, MarkType, ValueMarkType } from '../../data/records';
 
 export const LIST_TYPES: ReadonlySet<BlockType> = new Set(['bullet', 'numbered', 'checkbox']);
 /** Bloki bez edytowalnego tekstu w tej wersji (kreska, obraz, plik). */
@@ -285,6 +285,16 @@ export class EditorModel {
     b.marks = normalizeMarks(href ? [...others, { type: 'link', start, end, href }] : others);
     this.saveText(id);
     this.requestFocus(id, end);
+  }
+
+  /** Kolor, czcionka albo rozmiar zaznaczenia (`value` = null — domyślny). */
+  setStyle(id: string, type: ValueMarkType, start: number, end: number, value: string | null) {
+    const b = this.block(id);
+    if (!b || end <= start) return;
+    this.checkpoint('structure');
+    b.marks = setMarkValue(b.marks, type, start, end, value);
+    this.saveText(id);
+    this.requestFocus(id, start, end);
   }
 
   /** Link pod kursorem (do edycji). */

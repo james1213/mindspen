@@ -40,6 +40,20 @@ const IMMUTABLE = {
 
 const CONTENT_FIELDS = ['text', 'marks'];
 
+/** Formatowanie z wartością i dozwolone wartości (api/README.md, rozdział 4). */
+const MARK_VALUES = {
+  color: ['red', 'orange', 'yellow', 'green', 'blue', 'purple', 'gray'],
+  font: ['serif', 'mono', 'hand'],
+  size: ['small', 'large', 'huge'],
+};
+const MARK_TYPES = ['bold', 'italic', 'underline', 'strike', 'code', 'highlight', 'link', ...Object.keys(MARK_VALUES)];
+
+function validMarks(marks) {
+  return Array.isArray(marks) && marks.every((m) =>
+    MARK_TYPES.includes(m.type) &&
+    (MARK_VALUES[m.type] ? MARK_VALUES[m.type].includes(m.value) : m.value == null));
+}
+
 const DEFAULTS = {
   notebook: { name: null, icon: null },
   note: { notebookId: null, title: null, pinned: false, trashedAt: null },
@@ -243,6 +257,7 @@ export class SyncServer {
     if ('title' in patch && patch.title !== null && (typeof patch.title !== 'string' || patch.title.length > 200)) {
       return reject('validation_failed', rec);
     }
+    if ('marks' in patch && !validMarks(patch.marks)) return reject('validation_failed', rec);
 
     // Reguły 2–3: rekord nie istnieje
     if (!rec) {

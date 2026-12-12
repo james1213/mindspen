@@ -2,13 +2,14 @@ import { useLiveQuery } from 'dexie-react-hooks';
 import { useEffect, useRef, useState, useSyncExternalStore, type DragEvent, type MouseEvent, type ReactNode } from 'react';
 import { db, repo } from '../../container';
 import type { NotebookItem } from '../../data/notesRepo';
-import type { NoteRecord } from '../../data/records';
+import type { NoteRecord, ValueMarkType } from '../../data/records';
 import { Menu, Modal } from '../Modal';
 import { importFile } from '../../data/attachments';
 import type { BlockType, MarkType } from '../../data/records';
 import {
   BackIcon, BoldIcon, CheckListIcon, HeadingIcon, InboxIcon, ItalicIcon, ListIcon, NotebookIcon, NumberedIcon, PaperclipIcon,
-  PinIcon, RestoreIcon, TrashIcon, UsersIcon, LinkIcon, IndentIcon, OutdentIcon, UndoIcon, RedoIcon,
+  PinIcon, RestoreIcon, TrashIcon, UsersIcon, LinkIcon, IndentIcon, OutdentIcon, UndoIcon, RedoIcon, UnderlineIcon, StrikeIcon,
+  ColorIcon, FontIcon, SizeIcon,
 } from '../icons';
 import { BlockView } from './BlockView';
 import { TitleField } from './TitleField';
@@ -128,13 +129,26 @@ function EditorBody({ model, note, notebook, notebooks, trashed, onBack, onTrash
           <ToolButton label="Nagłówek" active={focused?.type === 'heading'} onClick={() => blockType('heading', 1)}>
             <HeadingIcon />
           </ToolButton>
-          <span className="toolbar-sep only-wide" />
-          <ToolButton label="Pogrubienie (Ctrl+B)" className="only-wide" onClick={() => mark('bold')}>
+          <span className="toolbar-sep" />
+          <ToolButton label="Pogrubienie (Ctrl+B)" onClick={() => mark('bold')}>
             <BoldIcon />
           </ToolButton>
-          <ToolButton label="Kursywa (Ctrl+I)" className="only-wide" onClick={() => mark('italic')}>
+          <ToolButton label="Kursywa (Ctrl+I)" onClick={() => mark('italic')}>
             <ItalicIcon />
           </ToolButton>
+          <ToolButton label="Podkreślenie (Ctrl+U)" onClick={() => mark('underline')}>
+            <UnderlineIcon />
+          </ToolButton>
+          <ToolButton label="Przekreślenie (Ctrl+Shift+X)" onClick={() => mark('strike')}>
+            <StrikeIcon />
+          </ToolButton>
+          {STYLE_MENUS.map((menu) => (
+            <StyleMenu key={menu.type} menu={menu} onPick={(value) => {
+              const s = selection();
+              if (!s || s.start === s.end) return onMessage('Zaznacz tekst, który chcesz zmienić.');
+              model.setStyle(s.id, menu.type, s.start, s.end, value);
+            }} />
+          ))}
           <ToolButton label="Link (Ctrl+K)" onClick={() => {
             const s = selection();
             if (s) openLink(s.id, s.start, s.end);
@@ -288,6 +302,50 @@ function EditorBody({ model, note, notebook, notebooks, trashed, onBack, onTrash
           onSave={(href) => model.setLink(link.id, link.start, link.end, href)} />
       )}
     </div>
+  );
+}
+
+/** Menu koloru, czcionki i rozmiaru (wartości z kontraktu — api/README.md, rozdział 4). */
+const STYLE_MENUS: { type: ValueMarkType; label: string; icon: ReactNode; options: { value: string | null; name: string }[] }[] = [
+  {
+    type: 'color', label: 'Kolor tekstu', icon: <ColorIcon />,
+    options: [
+      { value: null, name: 'Domyślny' }, { value: 'red', name: 'Czerwony' }, { value: 'orange', name: 'Pomarańczowy' },
+      { value: 'yellow', name: 'Żółty' }, { value: 'green', name: 'Zielony' }, { value: 'blue', name: 'Niebieski' },
+      { value: 'purple', name: 'Fioletowy' }, { value: 'gray', name: 'Szary' },
+    ],
+  },
+  {
+    type: 'font', label: 'Czcionka', icon: <FontIcon />,
+    options: [
+      { value: null, name: 'Domyślna' }, { value: 'serif', name: 'Szeryfowa' }, { value: 'mono', name: 'Stała szerokość' },
+      { value: 'hand', name: 'Odręczna' },
+    ],
+  },
+  {
+    type: 'size', label: 'Rozmiar tekstu', icon: <SizeIcon />,
+    options: [
+      { value: 'small', name: 'Mały' }, { value: null, name: 'Normalny' }, { value: 'large', name: 'Duży' },
+      { value: 'huge', name: 'Bardzo duży' },
+    ],
+  },
+];
+
+function StyleMenu({ menu, onPick }: { menu: (typeof STYLE_MENUS)[number]; onPick: (value: string | null) => void }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <span className="picker">
+      <ToolButton label={menu.label} onClick={() => setOpen(!open)}>{menu.icon}</ToolButton>
+      <Menu open={open} onClose={() => setOpen(false)}>
+        {menu.options.map((o) => (
+          <button key={o.name} type="button" role="menuitem" onClick={() => onPick(o.value)}>
+            <span className={o.value ? `m-${menu.type}-${o.value}` : ''}>
+              {menu.type === 'color' && <span className="swatch-dot" aria-hidden="true" />} {o.name}
+            </span>
+          </button>
+        ))}
+      </Menu>
+    </span>
   );
 }
 

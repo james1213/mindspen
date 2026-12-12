@@ -20,7 +20,12 @@ final class PatchValidator {
     private static final Set<String> BLOCK_TYPES = Set.of(
             "paragraph", "heading", "bullet", "numbered", "checkbox", "quote", "code", "divider", "image", "file");
     private static final Set<String> MARK_TYPES = Set.of(
-            "bold", "italic", "underline", "strike", "code", "highlight", "link");
+            "bold", "italic", "underline", "strike", "code", "highlight", "link", "color", "font", "size");
+    /** Formatowanie z wartością (`value`) i dozwolone wartości — api/README.md, rozdział 4. */
+    private static final Map<String, Set<String>> MARK_VALUES = Map.of(
+            "color", Set.of("red", "orange", "yellow", "green", "blue", "purple", "gray"),
+            "font", Set.of("serif", "mono", "hand"),
+            "size", Set.of("small", "large", "huge"));
     private static final Set<String> UUID_FIELDS = Set.of("notebookId", "noteId", "tagId");
     private static final Set<String> NULLABLE_UUID_FIELDS = Set.of("attachmentId", "conflictOf");
 
@@ -106,7 +111,7 @@ final class PatchValidator {
         for (JsonNode m : v) {
             if (!m.isObject()) return "oczekiwano obiektów";
             for (Map.Entry<String, JsonNode> e : m.properties()) {
-                if (!Set.of("type", "start", "end", "href").contains(e.getKey())) return "nieznane pole " + e.getKey();
+                if (!Set.of("type", "start", "end", "href", "value").contains(e.getKey())) return "nieznane pole " + e.getKey();
             }
             JsonNode type = m.get("type");
             JsonNode start = m.get("start");
@@ -118,6 +123,12 @@ final class PatchValidator {
             if (href != null && !href.isNull() && (!href.isString() || href.asString().length() > 2048)) {
                 return "niepoprawny href";
             }
+            JsonNode value = m.get("value");
+            Set<String> allowed = MARK_VALUES.get(type.asString());
+            if (allowed != null && (value == null || !value.isString() || !allowed.contains(value.asString()))) {
+                return "niepoprawna wartość formatowania";
+            }
+            if (allowed == null && value != null && !value.isNull()) return "formatowanie bez wartości";
         }
         return null;
     }

@@ -41,12 +41,25 @@ object TextEdits {
 
 /** Formatowanie zaznaczenia (te same zasady co marks.ts w wersji webowej i api/README.md, rozdział 4). */
 object MarkOps {
-    private fun sameKind(a: Mark, b: Mark) = a.type == b.type && a.href == b.href
+    /** Formatowanie z wartością i dozwolone wartości. */
+    val VALUES = mapOf(
+        "color" to listOf("red", "orange", "yellow", "green", "blue", "purple", "gray"),
+        "font" to listOf("serif", "mono", "hand"),
+        "size" to listOf("small", "large", "huge"),
+    )
+
+    private fun sameKind(a: Mark, b: Mark) = a.type == b.type && a.href == b.href && a.value == b.value
 
     /** Bez pustych zakresów, stykające się zakresy tego samego rodzaju scalone, posortowane po (start, end, type). */
     fun normalize(marks: List<Mark>): List<Mark> {
         val sorted = marks.filter { it.end > it.start }
-            .map { if (it.type == "link") it else it.copy(href = null) }
+            .map {
+                when {
+                    it.type == "link" -> it.copy(value = null)
+                    it.type in VALUES -> it.copy(href = null)
+                    else -> it.copy(href = null, value = null)
+                }
+            }
             .sortedWith(compareBy<Mark>({ it.start }, { it.end }, { it.type }))
         val out = mutableListOf<Mark>()
         for (m in sorted) {
@@ -80,6 +93,17 @@ object MarkOps {
         val rest = cut(marks, "link", start, end)
         return normalize(if (href != null) rest + Mark("link", start, end, href) else rest)
     }
+
+    /** Kolor / czcionka / rozmiar na zakresie; [value] = null — domyślny. */
+    fun setValue(marks: List<Mark>, type: String, start: Int, end: Int, value: String?): List<Mark> {
+        if (end <= start) return marks
+        val rest = cut(marks, type, start, end)
+        return normalize(if (value != null) rest + Mark(type, start, end, value = value) else rest)
+    }
+
+    /** Wartość danego rodzaju na całym zakresie albo null. */
+    fun valueOn(marks: List<Mark>, type: String, start: Int, end: Int): String? =
+        marks.firstOrNull { it.type == type && it.start <= start && it.end >= maxOf(end, start + 1) }?.value
 
     fun linkAt(marks: List<Mark>, pos: Int): Mark? = marks.firstOrNull { it.type == "link" && it.start <= pos && it.end >= pos }
 

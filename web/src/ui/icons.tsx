@@ -42,3 +42,8 @@ export const IndentIcon = icon(<path d="M3 5h18M11 10h10M11 14h10M3 19h18M3 9l4 
 export const OutdentIcon = icon(<path d="M3 5h18M11 10h10M11 14h10M3 19h18M7 9l-4 3 4 3z" />);
 export const UndoIcon = icon(<path d="M9 14L4 9l5-5M4 9h10a6 6 0 010 12h-3" />);
 export const RedoIcon = icon(<path d="M15 14l5-5-5-5M20 9H10a6 6 0 000 12h3" />);
+export const UnderlineIcon = icon(<path d="M7 4v7a5 5 0 0010 0V4M5 20h14" />);
+export const StrikeIcon = icon(<path d="M4 12h16M16 6.5A4 4 0 0012 5c-2.5 0-4 1.3-4 3 0 1.5 1 2.4 3 3M8 17.5A4 4 0 0012 19c2.5 0 4-1.3 4-3 0-.7-.2-1.3-.6-1.8" />);
+export const ColorIcon = icon(<><path d="M6 16L12 4l6 12M8.5 11h7" /><path d="M4 20h16" strokeWidth="3" stroke="#d14b3c" /></>);
+export const FontIcon = icon(<path d="M3 18l5-12 5 12M5 14h6M15 18v-5a2.5 2.5 0 015 0v5M20 15.5h-5" />);
+export const SizeIcon = icon(<path d="M4 7V5h10v2M9 5v14M7 19h4M14 12v-1h7v1M17.5 11v8M16 19h3" />);

@@ -5,7 +5,15 @@
  */
 
 export type Entity = 'notebook' | 'notebookMember' | 'note' | 'block' | 'tag' | 'noteTag' | 'attachment';
-export type MarkType = 'bold' | 'italic' | 'underline' | 'strike' | 'code' | 'highlight' | 'link';
+export type MarkType = 'bold' | 'italic' | 'underline' | 'strike' | 'code' | 'highlight' | 'link' | 'color' | 'font' | 'size';
+
+/** Formatowanie z wartością (`value`) i jego dozwolone wartości — api/README.md, rozdział 4. */
+export const MARK_VALUES = {
+  color: ['red', 'orange', 'yellow', 'green', 'blue', 'purple', 'gray'],
+  font: ['serif', 'mono', 'hand'],
+  size: ['small', 'large', 'huge'],
+} as const;
+export type ValueMarkType = keyof typeof MARK_VALUES;
 export type BlockType =
   | 'paragraph' | 'heading' | 'bullet' | 'numbered' | 'checkbox' | 'quote' | 'code' | 'divider' | 'image' | 'file';
 
@@ -14,6 +22,8 @@ export interface Mark {
   start: number;
   end: number;
   href?: string;
+  /** Tylko dla `color`, `font`, `size`. */
+  value?: string;
 }
 
 export interface Meta {

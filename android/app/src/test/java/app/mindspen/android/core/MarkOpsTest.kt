@@ -31,6 +31,17 @@ class MarkOpsTest {
     }
 
     @Test
+    fun colorReplacesValueOnRangeAndCanBeRemoved() {
+        val red = MarkOps.setValue(emptyList(), "color", 0, 5, "red")
+        val blue = MarkOps.setValue(red, "color", 2, 4, "blue")
+        assertEquals(listOf(Mark("color", 0, 2, value = "red"), Mark("color", 2, 4, value = "blue"), Mark("color", 4, 5, value = "red")), blue)
+        assertEquals("blue", MarkOps.valueOn(blue, "color", 2, 4))
+        assertTrue(MarkOps.setValue(blue, "color", 0, 5, null).isEmpty())
+        assertEquals(listOf(Mark("size", 0, 4, value = "large")),
+            MarkOps.normalize(listOf(Mark("size", 0, 2, value = "large"), Mark("size", 2, 4, value = "large"))))
+    }
+
+    @Test
     fun linkSetChangeAndRemove() {
         val withLink = MarkOps.setLink(listOf(bold(0, 3)), 0, 5, "https://example.com")
         assertEquals("https://example.com", MarkOps.linkAt(withLink, 2)?.href)

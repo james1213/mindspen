@@ -61,6 +61,11 @@ import androidx.compose.ui.text.input.KeyboardType
 import app.mindspen.android.core.MarkOps
 import sh.calvin.reorderable.ReorderableItem
 import sh.calvin.reorderable.rememberReorderableLazyListState
+import androidx.compose.material.icons.filled.FontDownload
+import androidx.compose.material.icons.filled.FormatColorText
+import androidx.compose.material.icons.filled.FormatSize
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.unit.em
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -306,6 +311,7 @@ private fun BlockRow(vm: EditorViewModel, block: EditorBlock, number: Int) {
             vm.consumeFocus(f)
         }
     }
+    val dark = MaterialTheme.colorScheme.background.luminance() < 0.5f
     val colors = MaterialTheme.colorScheme
     val muted = block.type == "checkbox" && block.checked
     val style = styleFor(block).copy(
@@ -338,7 +344,7 @@ private fun BlockRow(vm: EditorViewModel, block: EditorBlock, number: Int) {
                 state = block.state,
                 readOnly = vm.readOnly,
                 inputTransformation = vm.inputTransformation(block),
-                outputTransformation = remember(block) { marksOutput(block) },
+                outputTransformation = remember(block, dark) { marksOutput(block, dark) },
                 textStyle = style,
                 cursorBrush = SolidColor(colors.primary),
                 modifier = Modifier.weight(1f).padding(vertical = if (block.type == "checkbox") 8.dp else 6.dp)
@@ -466,7 +472,7 @@ private fun newCameraUri(context: Context): Uri {
 }
 
 /** Wyświetla formatowanie (marks) bez zmiany tekstu — indeksy znaków się nie przesuwają. */
-private fun marksOutput(block: EditorBlock) = OutputTransformation {
+private fun marksOutput(block: EditorBlock, dark: Boolean) = OutputTransformation {
     val len = length
     for (m in block.marks) {
         val start = m.start.coerceIn(0, len)
@@ -479,9 +485,76 @@ private fun marksOutput(block: EditorBlock) = OutputTransformation {
             "strike" -> SpanStyle(textDecoration = TextDecoration.LineThrough)
             "code" -> SpanStyle(fontFamily = FontFamily.Monospace)
             "highlight" -> SpanStyle(background = androidx.compose.ui.graphics.Color(0x55FFE082))
+            "color" -> SpanStyle(color = textColor(m.value, dark) ?: continue)
+            "font" -> SpanStyle(fontFamily = when (m.value) {
+                "serif" -> FontFamily.Serif
+                "mono" -> FontFamily.Monospace
+                "hand" -> FontFamily.Cursive
+                else -> continue
+            })
+            "size" -> SpanStyle(fontSize = when (m.value) {
+                "small" -> 0.85.em
+                "large" -> 1.3.em
+                "huge" -> 1.7.em
+                else -> continue
+            })
             else -> continue
         }
         addStyle(style, start, end)
+    }
+}
+
+/** Kolor tekstu z nazwy (kontrakt zapisuje nazwy, nie kody) — odcień zależny od jasnego/ciemnego motywu. */
+fun textColor(name: String?, dark: Boolean): androidx.compose.ui.graphics.Color? {
+    val (light, darkTone) = when (name) {
+        "red" -> 0xFFC62828 to 0xFFEF9A9A
+        "orange" -> 0xFFD35400 to 0xFFFFB74D
+        "yellow" -> 0xFFA87B00 to 0xFFFFF176
+        "green" -> 0xFF2E7D32 to 0xFFA5D6A7
+        "blue" -> 0xFF1565C0 to 0xFF90CAF9
+        "purple" -> 0xFF7B1FA2 to 0xFFCE93D8
+        "gray" -> 0xFF757575 to 0xFF9E9E9E
+        else -> return null
+    }
+    return androidx.compose.ui.graphics.Color(if (dark) darkTone else light)
+}
+
+private val STYLE_OPTIONS = mapOf(
+    "color" to listOf(null to "Domyślny", "red" to "Czerwony", "orange" to "Pomarańczowy", "yellow" to "Żółty",
+        "green" to "Zielony", "blue" to "Niebieski", "purple" to "Fioletowy", "gray" to "Szary"),
+    "font" to listOf(null to "Domyślna", "serif" to "Szeryfowa", "mono" to "Stała szerokość", "hand" to "Odręczna"),
+    "size" to listOf("small" to "Mały", null to "Normalny", "large" to "Duży", "huge" to "Bardzo duży"),
+)
+
+/** Przycisk z menu koloru / czcionki / rozmiaru dla zaznaczenia. */
+@Composable
+private fun StyleButton(vm: EditorViewModel, type: String, icon: ImageVector, label: String, current: String?) {
+    var open by remember { mutableStateOf(false) }
+    val dark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    Box {
+        IconButton(onClick = { open = true }) {
+            Icon(icon, label, tint = if (current != null) MaterialTheme.colorScheme.primary else LocalContentColor.current)
+        }
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            STYLE_OPTIONS.getValue(type).forEach { (value, name) ->
+                DropdownMenuItem(
+                    text = {
+                        Text(name, style = when (type) {
+                            "color" -> TextStyle(color = textColor(value, dark) ?: MaterialTheme.colorScheme.onSurface)
+                            "font" -> TextStyle(fontFamily = when (value) {
+                                "serif" -> FontFamily.Serif; "mono" -> FontFamily.Monospace; "hand" -> FontFamily.Cursive
+                                else -> FontFamily.Default
+                            })
+                            else -> TextStyle()
+                        }, fontWeight = if (value == current) FontWeight.Bold else null)
+                    },
+                    onClick = {
+                        open = false
+                        vm.setStyle(type, value)
+                    },
+                )
+            }
+        }
     }
 }
 
@@ -504,6 +577,9 @@ private fun FormatRow(vm: EditorViewModel, block: EditorBlock, start: Int, end: 
         Mark("underline", Icons.Default.FormatUnderlined, "Podkreślenie")
         Mark("strike", Icons.Default.StrikethroughS, "Przekreślenie")
         Mark("highlight", Icons.Default.BorderColor, "Zakreślenie")
+        StyleButton(vm, "color", Icons.Default.FormatColorText, "Kolor tekstu", MarkOps.valueOn(block.marks, "color", start, end))
+        StyleButton(vm, "font", Icons.Default.FontDownload, "Czcionka", MarkOps.valueOn(block.marks, "font", start, end))
+        StyleButton(vm, "size", Icons.Default.FormatSize, "Rozmiar tekstu", MarkOps.valueOn(block.marks, "size", start, end))
         IconButton(onClick = { onLink(LinkEdit(block, start, end, MarkOps.linkAt(block.marks, start)?.href.orEmpty())) }) {
             Icon(Icons.Default.Link, "Link")
         }

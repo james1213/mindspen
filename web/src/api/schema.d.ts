@@ -603,7 +603,7 @@ export interface components {
         BlockType: "paragraph" | "heading" | "bullet" | "numbered" | "checkbox" | "quote" | "code" | "divider" | "image" | "file";
         Mark: {
             /** @enum {string} */
-            type: "bold" | "italic" | "underline" | "strike" | "code" | "highlight" | "link";
+            type: "bold" | "italic" | "underline" | "strike" | "code" | "highlight" | "link" | "color" | "font" | "size";
             /**
              * Format: int32
              * @description Indeks w jednostkach UTF-16, włącznie
@@ -616,6 +616,11 @@ export interface components {
             end: number;
             /** @description Tylko dla `link` */
             href?: string | null;
+            /**
+             * @description Tylko dla `color` (red, orange, yellow, green, blue, purple, gray), `font` (serif, mono, hand) i `size` (small, large, huge) — wymagana dla tych typów
+             * @enum {string|null}
+             */
+            value?: "red" | "orange" | "yellow" | "green" | "blue" | "purple" | "gray" | "serif" | "mono" | "hand" | "small" | "large" | "huge" | null;
         };
         BlockRecord: {
             id: components["schemas"]["Uuid"];

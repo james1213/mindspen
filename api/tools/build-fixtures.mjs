@@ -333,6 +333,20 @@ const SCENARIOS = [
     when: [push(ANNA, change(1, 'notebook', INBOX_ANNA, 1, { deleted: true }))],
   },
   {
+    name: '28-mark-values',
+    description: 'Kolor, czcionka i rozmiar fragmentu tekstu (formatowanie z wartością) są przyjmowane; nieznany kolor — odrzucany.',
+    when: [
+      push(ANNA, change(1, 'block', B_MILK, 1, {
+        text: 'Mleko 2%', marks: [
+          { type: 'color', start: 0, end: 5, value: 'red' },
+          { type: 'font', start: 0, end: 8, value: 'serif' },
+          { type: 'size', start: 6, end: 8, value: 'large' },
+        ],
+      })),
+      push(ANNA, change(2, 'block', B_MILK, 2, { text: 'Mleko 2%', marks: [{ type: 'color', start: 0, end: 5, value: 'pink' }] })),
+    ],
+  },
+  {
     name: '27-note-title',
     description: 'Anna nadaje notatce własny tytuł, a potem go czyści (null = tytuł z pierwszej linijki). Za długi tytuł jest odrzucany.',
     when: [
