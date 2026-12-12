@@ -372,3 +372,17 @@ a { color: var(--accent); }
 }
 .note-title-input::placeholder { color: var(--muted); opacity: .55; }
 .note-title-input:focus { border-bottom-color: var(--line); }
+
+/* przeciąganie bloków */
+.block { position: relative; }
+.drag-handle {
+  position: absolute; left: -26px; top: 4px; width: 20px; text-align: center; color: var(--muted);
+  cursor: grab; user-select: none; opacity: 0; transition: opacity .1s; font-size: .9rem; letter-spacing: -2px;
+}
+.block:hover > .drag-handle, .block:hover > .block-row > .drag-handle { opacity: .7; }
+.drag-handle:hover { opacity: 1 !important; }
+.drop-before { box-shadow: 0 -2px 0 var(--accent); }
+.drop-after { box-shadow: 0 2px 0 var(--accent); }
+.icon-button:disabled { opacity: .35; cursor: default; background: transparent; }
+.modal-actions .danger { color: var(--danger); }
+@media (hover: none) { .drag-handle { display: none; } }

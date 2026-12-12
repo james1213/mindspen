@@ -15,8 +15,8 @@ Najważniejsze założenia:
 |---|---|---|---|
 | [`api/`](api/README.md) | **Kontrakt**: model danych, protokół synchronizacji, `openapi.yaml`, wspólne przypadki testowe | OpenAPI 3.0, JSON | ✅ wersja 0.1 |
 | [`server/`](server/README.md) | API, logowanie, synchronizacja, pliki | Java 21, Spring Boot 4, PostgreSQL 18 | ✅ wersja 0.4 (tytuł notatki) |
-| [`android/`](android/README.md) | Aplikacja na Androida z szybkim zapisem (skrót, kafelek, „Udostępnij”) | Kotlin, Jetpack Compose, Room, WorkManager | 🚧 wersja 0.4 (tytuł notatki, motywy) |
-| [`web/`](web/README.md) | Aplikacja webowa (PWA), wspólna z wersją na Windows | TypeScript, React, Vite, IndexedDB | 🚧 wersja 0.4 (tytuł notatki, motywy) |
+| [`android/`](android/README.md) | Aplikacja na Androida z szybkim zapisem (skrót, kafelek, „Udostępnij”) | Kotlin, Jetpack Compose, Room, WorkManager | 🚧 wersja 0.5 (formatowanie, Cofnij/Ponów, linki, przeciąganie) |
+| [`web/`](web/README.md) | Aplikacja webowa (PWA), wspólna z wersją na Windows | TypeScript, React, Vite, IndexedDB | 🚧 wersja 0.5 (Cofnij/Ponów, linki, przeciąganie) |
 | `desktop/` | Aplikacja na Windows opakowująca `web/` | Tauri 2 | ⏳ |
 | [`deploy/`](deploy/README.md) | Wdrożenie na VPS | Docker Compose, PostgreSQL 18, nginx + certbot, restic | ✅ gotowe do uruchomienia |
 

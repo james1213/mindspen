@@ -37,3 +37,8 @@ export const MoreIcon = icon(<><circle cx="5" cy="12" r="1" /><circle cx="12" cy
 export const RestoreIcon = icon(<path d="M4 12a8 8 0 108-8 8 8 0 00-6 2.7M4 4v5h5" />);
 export const MailIcon = icon(<><rect x="3" y="5" width="18" height="14" rx="2" /><path d="M3 7l9 6 9-6" /></>);
 export const PaletteIcon = icon(<><path d="M12 3a9 9 0 000 18c1 0 1.5-.8 1.5-1.6 0-.5-.2-.9-.5-1.2a1.6 1.6 0 011.2-2.7H16a5 5 0 005-5c0-4.2-4-7.5-9-7.5z" /><circle cx="7.5" cy="11" r="1" /><circle cx="10" cy="7" r="1" /><circle cx="15" cy="7.5" r="1" /></>);
+export const LinkIcon = icon(<path d="M10 14a4 4 0 005.7 0l3-3a4 4 0 00-5.7-5.7l-1 1M14 10a4 4 0 00-5.7 0l-3 3a4 4 0 005.7 5.7l1-1" />);
+export const IndentIcon = icon(<path d="M3 5h18M11 10h10M11 14h10M3 19h18M3 9l4 3-4 3z" />);
+export const OutdentIcon = icon(<path d="M3 5h18M11 10h10M11 14h10M3 19h18M7 9l-4 3 4 3z" />);
+export const UndoIcon = icon(<path d="M9 14L4 9l5-5M4 9h10a6 6 0 010 12h-3" />);
+export const RedoIcon = icon(<path d="M15 14l5-5-5-5M20 9H10a6 6 0 000 12h3" />);

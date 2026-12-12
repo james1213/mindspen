@@ -4,6 +4,7 @@ import { db, repo } from '../../container';
 import { formatSize } from '../../core/hash';
 import type { AttachmentRecord } from '../../data/records';
 import { CloseIcon, DownloadIcon, FileIcon } from '../icons';
+import { DragHandle } from './DragHandle';
 import type { EditorBlock, EditorModel } from './editorModel';
 import { saveFile, useFileUrl } from './files';
 
@@ -38,6 +39,7 @@ export function AttachmentBlock({ model, block, readOnly = false }: { model: Edi
 
   return (
     <div className={`block block-attachment block-${block.type}`} data-block-id={block.id}>
+      {!readOnly && <DragHandle id={block.id} />}
       {block.type === 'image'
         ? <ImageView attachment={attachment} onOpen={() => setPreview(true)} />
         : <FileCard attachment={attachment} />}

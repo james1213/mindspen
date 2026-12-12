@@ -37,6 +37,30 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
+import android.content.Intent
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material.icons.automirrored.filled.FormatIndentDecrease
+import androidx.compose.material.icons.automirrored.filled.FormatIndentIncrease
+import androidx.compose.material.icons.automirrored.filled.Redo
+import androidx.compose.material.icons.automirrored.filled.Undo
+import androidx.compose.material.icons.filled.BorderColor
+import androidx.compose.material.icons.filled.DragIndicator
+import androidx.compose.material.icons.filled.FormatBold
+import androidx.compose.material.icons.filled.FormatItalic
+import androidx.compose.material.icons.filled.FormatUnderlined
+import androidx.compose.material.icons.filled.Link
+import androidx.compose.material.icons.filled.StrikethroughS
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.IconToggleButton
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.input.KeyboardType
+import app.mindspen.android.core.MarkOps
+import sh.calvin.reorderable.ReorderableItem
+import sh.calvin.reorderable.rememberReorderableLazyListState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -164,13 +188,42 @@ fun EditorScreen(container: AppContainer, noteId: String, isNew: Boolean, onBack
             } else if (vm.readOnly && vm.loaded && notebook != null) {
                 Banner("Tylko do odczytu — możesz czytać notatki z notatnika „${notebook.name}”, ale nie zmieniać.") {}
             }
-            LazyColumn(modifier = Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(horizontal = 20.dp)) {
-                item(key = "title") { TitleField(vm) }
+            val listState = rememberLazyListState()
+            // Przeciąganie bloków za uchwyt: lista przestawia się od razu, zapis po puszczeniu
+            val reorder = rememberReorderableLazyListState(listState) { from, to ->
+                val fromId = from.key as? String
+                val toId = to.key as? String
+                if (fromId != null && toId != null && vm.blocks.any { it.id == toId }) vm.dragMove(fromId, toId)
+            }
+            LazyColumn(state = listState, modifier = Modifier.weight(1f).fillMaxWidth(),
+                contentPadding = PaddingValues(start = 4.dp, end = 20.dp)) {
+                item(key = "title") { Box(Modifier.padding(start = 20.dp)) { TitleField(vm) } }
                 itemsIndexed(vm.blocks, key = { _, b -> b.id }) { index, block ->
-                    if (block.type == "image" || block.type == "file") {
-                        AttachmentBlockView(container, vm, block, readOnly = vm.readOnly)
-                    } else {
-                        BlockRow(vm, block, number = listNumber(vm.blocks, index))
+                    ReorderableItem(reorder, key = block.id) { dragging ->
+                        Row(
+                            verticalAlignment = Alignment.Top,
+                            modifier = Modifier.then(if (dragging) Modifier.background(MaterialTheme.colorScheme.surfaceContainerHigh) else Modifier),
+                        ) {
+                            if (vm.readOnly) {
+                                Spacer(Modifier.width(20.dp))
+                            } else {
+                                Icon(
+                                    Icons.Default.DragIndicator, "Przeciągnij, aby przenieść",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f),
+                                    modifier = Modifier.padding(top = 8.dp).size(20.dp).draggableHandle(
+                                        onDragStarted = { vm.beginDrag() },
+                                        onDragStopped = { vm.endDrag(block.id) },
+                                    ),
+                                )
+                            }
+                            Box(Modifier.weight(1f)) {
+                                if (block.type == "image" || block.type == "file") {
+                                    AttachmentBlockView(container, vm, block, readOnly = vm.readOnly)
+                                } else {
+                                    BlockRow(vm, block, number = listNumber(vm.blocks, index))
+                                }
+                            }
+                        }
                     }
                 }
                 item {
@@ -329,6 +382,10 @@ private fun styleFor(b: EditorBlock): TextStyle {
 private fun Toolbar(vm: EditorViewModel) {
     val context = LocalContext.current
     var menu by remember { mutableStateOf(false) }
+    var link by remember { mutableStateOf<LinkEdit?>(null) }
+    link?.let { l ->
+        LinkDialog(l.href, onDismiss = { link = null }, onSave = { href -> vm.setLink(l.block, l.start, l.end, href) })
+    }
     var cameraUri by rememberSaveable { mutableStateOf<Uri?>(null) }
     val camera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
         cameraUri?.let { if (ok) vm.addAttachments(listOf(it)) }
@@ -338,10 +395,33 @@ private fun Toolbar(vm: EditorViewModel) {
     Surface(tonalElevation = 2.dp) {
         Column {
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-            Row(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 8.dp)) {
+            val focused = vm.focusedBlock()
+            val selection = focused?.state?.selection
+            if (focused != null && selection != null && !selection.collapsed) {
+                FormatRow(vm, focused, selection.min, selection.max) { link = it }
+                return@Column
+            }
+            Row(Modifier.fillMaxWidth().navigationBarsPadding().horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp)) {
+                IconButton(onClick = { vm.undo() }, enabled = vm.canUndo) { Icon(Icons.AutoMirrored.Filled.Undo, "Cofnij") }
+                IconButton(onClick = { vm.redo() }, enabled = vm.canRedo) { Icon(Icons.AutoMirrored.Filled.Redo, "Ponów") }
                 IconButton(onClick = { vm.toggleType("checkbox") }) { Icon(Icons.Default.CheckBox, "Lista zadań") }
                 IconButton(onClick = { vm.toggleType("bullet") }) { Icon(Icons.AutoMirrored.Filled.FormatListBulleted, "Lista") }
                 IconButton(onClick = { vm.toggleType("heading") }) { Icon(Icons.Default.Title, "Nagłówek") }
+                if (focused != null && focused.type in setOf("bullet", "numbered", "checkbox")) {
+                    IconButton(onClick = { vm.setIndent(focused, focused.indent - 1) }, enabled = focused.indent > 0) {
+                        Icon(Icons.AutoMirrored.Filled.FormatIndentDecrease, "Zmniejsz wcięcie")
+                    }
+                    IconButton(onClick = { vm.setIndent(focused, focused.indent + 1) }, enabled = focused.indent < 6) {
+                        Icon(Icons.AutoMirrored.Filled.FormatIndentIncrease, "Zwiększ wcięcie")
+                    }
+                }
+                // Kursor w linku: edycja, otwarcie, usunięcie
+                val linkHere = focused?.let { vm.linkAt(it) }
+                if (focused != null && linkHere != null) {
+                    IconButton(onClick = { link = LinkEdit(focused, linkHere.start, linkHere.end, linkHere.href.orEmpty()) }) {
+                        Icon(Icons.Default.Link, "Link", tint = MaterialTheme.colorScheme.primary)
+                    }
+                }
                 Box {
                     IconButton(onClick = { menu = true }) { Icon(Icons.Default.AttachFile, "Dodaj zdjęcie lub plik") }
                     DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
@@ -403,4 +483,65 @@ private fun marksOutput(block: EditorBlock) = OutputTransformation {
         }
         addStyle(style, start, end)
     }
+}
+
+/** Link do ustawienia albo edycji: blok i zakres tekstu. */
+private class LinkEdit(val block: EditorBlock, val start: Int, val end: Int, val href: String)
+
+/** Pasek po zaznaczeniu tekstu: pogrubienie, kursywa, podkreślenie, przekreślenie, zakreślenie, link. */
+@Composable
+private fun FormatRow(vm: EditorViewModel, block: EditorBlock, start: Int, end: Int, onLink: (LinkEdit) -> Unit) {
+    Row(Modifier.fillMaxWidth().navigationBarsPadding().horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp)) {
+        @Composable
+        fun Mark(type: String, icon: ImageVector, label: String) {
+            val on = MarkOps.has(block.marks, type, start, end)
+            IconToggleButton(checked = on, onCheckedChange = { vm.toggleMark(type) }) {
+                Icon(icon, label, tint = if (on) MaterialTheme.colorScheme.primary else LocalContentColor.current)
+            }
+        }
+        Mark("bold", Icons.Default.FormatBold, "Pogrubienie")
+        Mark("italic", Icons.Default.FormatItalic, "Kursywa")
+        Mark("underline", Icons.Default.FormatUnderlined, "Podkreślenie")
+        Mark("strike", Icons.Default.StrikethroughS, "Przekreślenie")
+        Mark("highlight", Icons.Default.BorderColor, "Zakreślenie")
+        IconButton(onClick = { onLink(LinkEdit(block, start, end, MarkOps.linkAt(block.marks, start)?.href.orEmpty())) }) {
+            Icon(Icons.Default.Link, "Link")
+        }
+    }
+}
+
+/** Adres linku: bez schematu dopisujemy https://; „Usuń link” zdejmuje go z tekstu. */
+@Composable
+private fun LinkDialog(initial: String, onDismiss: () -> Unit, onSave: (String?) -> Unit) {
+    val context = LocalContext.current
+    var href by remember { mutableStateOf(initial) }
+    fun normalized(v: String): String? {
+        val t = v.trim()
+        if (t.isEmpty()) return null
+        return if (Regex("^[a-zA-Z][a-zA-Z0-9+.-]*:").containsMatchIn(t)) t else "https://$t"
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(if (initial.isEmpty()) "Wstaw link" else "Link") },
+        text = {
+            OutlinedTextField(href, { href = it }, singleLine = true, placeholder = { Text("np. mindspen.com") },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri), modifier = Modifier.fillMaxWidth())
+        },
+        confirmButton = {
+            TextButton(enabled = href.isNotBlank(), onClick = { onSave(normalized(href)); onDismiss() }) { Text("Zapisz") }
+        },
+        dismissButton = {
+            Row {
+                if (initial.isNotEmpty()) {
+                    TextButton(onClick = {
+                        runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(initial))) }
+                        onDismiss()
+                    }) { Text("Otwórz") }
+                    TextButton(onClick = { onSave(null); onDismiss() }) { Text("Usuń link", color = MaterialTheme.colorScheme.error) }
+                } else {
+                    TextButton(onClick = onDismiss) { Text("Anuluj") }
+                }
+            }
+        },
+    )
 }

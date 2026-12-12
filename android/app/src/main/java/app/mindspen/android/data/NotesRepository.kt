@@ -193,7 +193,7 @@ class NotesRepository(
     /** Wstawia blok za [afterBlockId] (null = na początku notatki). */
     suspend fun insertBlockAfter(
         noteId: String, afterBlockId: String?, type: String, text: String, marks: List<Mark> = emptyList(),
-        level: Int? = null, indent: Int = 0, id: String = Ids.v7(), attachmentId: String? = null,
+        level: Int? = null, indent: Int = 0, id: String = Ids.v7(), attachmentId: String? = null, checked: Boolean = false,
     ): BlockRecord {
         val blocks = db.blocks().forNote(noteId)
         val index = blocks.indexOfFirst { it.id == afterBlockId }
@@ -209,7 +209,7 @@ class NotesRepository(
             obj(
                 "id" to id, "noteId" to noteId, "position" to position, "type" to type, "text" to text,
                 "marks" to AppJson.encodeToJsonElement(marks), "level" to level, "indent" to indent,
-                "attachmentId" to attachmentId,
+                "attachmentId" to attachmentId, "checked" to checked,
             ),
         )
         touch(noteId)
@@ -260,6 +260,18 @@ class NotesRepository(
         }
         onChange()
         return noteId
+    }
+
+    /** Przenosi blok za [afterBlockId] (null = na początek notatki) — nowa pozycja między sąsiadami. */
+    suspend fun moveBlock(noteId: String, blockId: String, afterBlockId: String?) {
+        val blocks = db.blocks().forNote(noteId).filter { it.id != blockId }
+        val index = if (afterBlockId == null) -1 else blocks.indexOfFirst { it.id == afterBlockId }
+        if (afterBlockId != null && index < 0) return
+        val before = blocks.getOrNull(index)?.position
+        val after = blocks.getOrNull(index + 1)?.position
+        val position = if (before != null && after != null && before >= after) FractionalIndex.keyBetween(before, null)
+        else FractionalIndex.keyBetween(before, after)
+        updateBlock(noteId, blockId, obj("position" to position))
     }
 
     suspend fun deleteBlock(noteId: String, blockId: String) {

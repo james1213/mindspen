@@ -1,4 +1,4 @@
-# Android — wersja 0.4
+# Android — wersja 0.5
 
 Kotlin 2.5, Jetpack Compose (Material 3), Room, WorkManager, OkHttp, kotlinx.serialization.
 AGP 9.5, `minSdk` 26 (Android 8), `compileSdk` 37.1, Compose BOM 2026.12. Implementuje kontrakt z [`../api`](../api/README.md).
@@ -32,6 +32,9 @@ AGP 9.5, `minSdk` 26 (Android 8), `compileSdk` 37.1, Compose BOM 2026.12. Implem
   skopiowania, lista, anulowanie.
 - **Kosz** (0.3): przytrzymanie notatki → „Przywróć” / „Usuń na zawsze”, „Opróżnij kosz” (⋮); notatka z kosza
   otwiera się tylko do czytania; po 30 dniach znika sama (po synchronizacji).
+- **Wygoda edytora** (0.5): po zaznaczeniu tekstu pasek nad klawiaturą zmienia się na **B / I / U / przekreślenie /
+  zakreślenie / link**; kursor w linku — przycisk linku (edycja, otwarcie, usunięcie); **wcięcia list** (← →);
+  **Cofnij / Ponów** na pasku; **przeciąganie bloków** za uchwyt ⋮⋮ po lewej (biblioteka `reorderable`).
 - **Tytuł notatki** (0.4): osobne pole nad treścią (puste = pierwsza linijka jako podpowiedź; własny tytuł na liście
   i w wyszukiwaniu). Baza telefonu w wersji 3 (kolumna `notes.title`, automatyczna migracja).
 - **Motywy**: ☰ → Motyw — zgodny z systemem (domyślnie, z kolorami z tapety na Androidzie 12+), jasny, ciemny,
@@ -68,6 +71,7 @@ Wersja debug ma identyfikator `app.mindspen.android.debug` i pozwala na HTTP; we
 | `FractionalIndexTest`, `IdsTest` | zgodność z wektorami z `api/fixtures` (te same co serwer) |
 | `RecordsSerializationTest` | każdy rekord ze scenariuszy serwera odczytuje się i zapisuje bez utraty pól |
 | `ClientSyncTest` (Robolectric) | scalanie zmian w outboxie, `text` i `marks` zawsze razem, nowa wersja bazowa po wysyłce, niewysłane zmiany na wierzchu po pobraniu, utrata dostępu, usunięcie członkostwa, ratowanie odrzuconych notatek i bloków (bez zapętlenia, gdy serwer odrzuca wszystko), wyszukiwanie bez polskich znaków; notatniki (rola, filtr, przeniesienie, usunięcie jako ostatni wpis kolejki, niewysłany znika lokalnie), kosz i opróżnianie po 30 dniach, rola „viewer”; pliki wysyłane przed rekordem załącznika, bez ponownej wysyłki, plik za duży nie blokuje synchronizacji, usuwanie zdjęcia z załącznikiem |
+| `MarkOpsTest` | formatowanie zaznaczenia (włączanie, zdejmowanie, scalanie), linki |
 | `AttachmentNamesTest` | nazwy plików załączników, adresowanie plików skrótem SHA-256 |
 | `TextEditsTest` | przesuwanie formatowania przy pisaniu, podział bloku, skróty Markdown, link zaproszenia |
 
@@ -112,6 +116,5 @@ Decyzje:
 ## Na później
 
 - Widżet na ekranie głównym (Glance).
-- Formatowanie zaznaczonego tekstu, wcięcia list, przeciąganie bloków.
 - Notatka głosowa.
 - Wersja release: podpisywanie i ścieżka testów wewnętrznych w Google Play.

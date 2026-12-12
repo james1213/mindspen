@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, type KeyboardEvent } from 'react';
 import type { MarkType } from '../../data/records';
 import { AttachmentBlock } from './AttachmentBlock';
+import { DragHandle } from './DragHandle';
 import { caretOnEdgeLine, getSelection, matches, readText, render, setSelection } from './dom';
 import { LIST_TYPES, type EditorBlock, type EditorModel, type FocusRequest } from './editorModel';
 
@@ -13,13 +14,15 @@ interface Props {
   placeholder?: string;
   onFileErrors: (errors: string[]) => void;
   readOnly?: boolean;
+  /** Ctrl+K — okno linku dla zaznaczenia. */
+  onLink?: (id: string, start: number, end: number) => void;
 }
 
 const BULLETS = ['•', '◦', '▪'];
 const MARK_KEYS: Record<string, MarkType> = { b: 'bold', i: 'italic', u: 'underline' };
 
 /** Jeden blok notatki: znacznik listy / pole wyboru i edytowalny tekst. */
-export function BlockView({ model, block, number, focus, placeholder, onFileErrors, readOnly = false }: Props) {
+export function BlockView({ model, block, number, focus, placeholder, onFileErrors, readOnly = false, onLink }: Props) {
   const ref = useRef<HTMLDivElement>(null);
   const composing = useRef(false);
   const id = block.id;
@@ -64,6 +67,14 @@ export function BlockView({ model, block, number, focus, placeholder, onFileErro
             model.backspaceAtStart(id);
           }
           break;
+        case 'historyUndo':
+          e.preventDefault(); // własna historia — przeglądarkowa nie zna naszych bloków
+          model.undo();
+          break;
+        case 'historyRedo':
+          e.preventDefault();
+          model.redo();
+          break;
         case 'formatBold':
         case 'formatItalic':
         case 'formatUnderline':
@@ -97,6 +108,23 @@ export function BlockView({ model, block, number, focus, placeholder, onFileErro
     const sel = getSelection(el);
     if (!sel) return;
     const len = block.text.length;
+    const key = e.key.toLowerCase();
+    if (mod && !e.altKey && (key === 'z' || key === 'y')) {
+      e.preventDefault();
+      if (key === 'y' || e.shiftKey) model.redo();
+      else model.undo();
+      return;
+    }
+    if (mod && !e.altKey && !e.shiftKey && key === 'k') {
+      e.preventDefault();
+      onLink?.(id, sel.start, sel.end);
+      return;
+    }
+    if (e.altKey && e.shiftKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
+      e.preventDefault();
+      model.moveBy(id, e.key === 'ArrowUp' ? -1 : 1);
+      return;
+    }
     if (e.key === 'Enter' && !mod && !e.altKey) {
       e.preventDefault();
       if (block.type === 'code' && !e.shiftKey) model.paste(id, sel.start, sel.end, '\n');
@@ -150,7 +178,9 @@ export function BlockView({ model, block, number, focus, placeholder, onFileErro
     }
   })();
 
-  if (block.type === 'divider') return <div className="block block-divider" data-block-id={id}><hr /></div>;
+  if (block.type === 'divider') {
+    return <div className="block block-divider" data-block-id={id}>{!readOnly && <DragHandle id={id} />}<hr /></div>;
+  }
   if (block.type === 'image' || block.type === 'file') return <AttachmentBlock model={model} block={block} readOnly={readOnly} />;
 
   const cls = ['block', `block-${block.type}`];
@@ -167,6 +197,7 @@ export function BlockView({ model, block, number, focus, placeholder, onFileErro
         </div>
       )}
       <div className="block-row">
+        {!readOnly && <DragHandle id={id} />}
         {marker}
         <div
           ref={ref}
@@ -207,10 +238,12 @@ export function BlockView({ model, block, number, focus, placeholder, onFileErro
           }}
           onClick={(e) => {
             const href = (e.target as HTMLElement).closest<HTMLElement>('[data-href]')?.dataset.href;
-            if (href && (e.ctrlKey || e.metaKey) && /^https?:\/\//i.test(href)) window.open(href, '_blank', 'noopener');
+            // Ctrl+klik (w trybie tylko do odczytu — zwykłe kliknięcie) otwiera link
+            if (href && (e.ctrlKey || e.metaKey || readOnly) && /^https?:\/\//i.test(href)) window.open(href, '_blank', 'noopener');
           }}
         />
       </div>
     </div>
   );
 }
+

@@ -1,4 +1,4 @@
-# Web — wersja 0.4
+# Web — wersja 0.5
 
 Aplikacja webowa (PWA) — ta sama posłuży później jako aplikacja na Windows (Tauri).
 TypeScript, React 19, Vite 8, Dexie (IndexedDB), `openapi-fetch` z typami wygenerowanymi z [`../api/openapi.yaml`](../api/openapi.yaml).
@@ -37,6 +37,11 @@ Implementuje kontrakt z [`../api`](../api/README.md) tak samo jak aplikacja na A
 - **Kosz** (0.3): notatki od ostatnio usuniętych, otwierane tylko do czytania z „Przywróć” i „Usuń na zawsze”,
   „Opróżnij kosz”; po 30 dniach notatki znikają same.
 - **Przypinanie**, „Cofnij” zaraz po przeniesieniu do kosza.
+- **Wygoda edytora** (0.5): **Cofnij/Ponów** (Ctrl+Z, Ctrl+Y / Ctrl+Shift+Z, przyciski ↶ ↷ — pisanie łączy się
+  w kroki co ok. sekundę; cofają się też Enter, łączenie bloków, typ, wcięcie, formatowanie, przeniesienie;
+  historia obejmuje bieżące otwarcie notatki), **linki** (Ctrl+K albo 🔗 na zaznaczeniu; adres bez `https://`
+  uzupełniany; edycja, otwarcie, usunięcie), **przeciąganie bloków** za uchwyt ⋮⋮ i **Alt+Shift+↑/↓**,
+  przyciski wcięcia list (dla ekranów bez klawisza Tab).
 - **Tytuł notatki** (0.4): osobne pole nad treścią. Puste = tytułem jest pierwsza linijka (widać ją jako szarą
   podpowiedź); wpisany — własny tytuł na liście i w wyszukiwaniu, a podgląd na liście zaczyna się od pierwszej
   linijki treści. Wyczyszczenie pola przywraca tytuł z pierwszej linijki. Enter / strzałka w dół — do treści.
@@ -84,6 +89,7 @@ npm run typecheck
 |---|---|
 | `core/core.test.ts` | `keyBetween` na wektorach z `api/fixtures` (te same co serwer i Android), UUIDv7, wyszukiwanie bez polskich znaków, skróty Markdown, przesuwanie/scalanie/przełączanie formatowania |
 | `data/attachments.test.ts` | nazwy plików (rozszerzenie po przekodowaniu, limit 255 znaków) |
+| `ui/editor/editorModel.test.ts` | Cofnij/Ponów (pisanie, podział i łączenie bloków, odtworzenie usuniętego bloku, czyszczenie Ponów), przenoszenie bloków (kolejność w bazie), linki |
 | `sync/syncEngine.test.ts` | notatniki (rola, wysyłka bez `ownerId`, filtr listy, przeniesienie, usunięcie: najpierw przeniesienia, usunięcie jako ostatni wpis, notatnik niewysłany znika lokalnie), kosz (kolejność, trwałe usunięcie, opróżnianie po 30 dniach, cudze notatki zostają), rola „viewer”; pliki wysyłane przed rekordem załącznika, bez ponownej wysyłki pliku, który serwer ma, plik odrzucony jako za duży nie blokuje synchronizacji, usuwanie zdjęcia z załącznikiem; outbox (kolejność, scalanie, `text` + `marks` razem), zmiany pisane w trakcie wysyłki, niewysłane zmiany na wierzchu po pobraniu, ratowanie odrzuconych notatek i bloków (bez zapętlenia), utrata dostępu, usunięte członkostwo, `410`, wyszukiwanie, znikanie pustej notatki |
 
 Przetestowane ręcznie w Chrome z serwerem deweloperskim: logowanie i rejestracja z zaproszenia, szybkie pisanie
@@ -129,6 +135,5 @@ Decyzje:
 ## Na później
 
 - Podpisy pod zdjęciami, „Udostępnij” zdjęć do zainstalowanej PWA, czyszczenie starych plików z pamięci przeglądarki.
-- Cofnij/Ponów w edytorze, zaznaczanie wielu bloków, przeciąganie bloków.
-- Linki (wstawianie), tagi.
+- Zaznaczanie wielu bloków naraz, tagi.
 - Aplikacja na Windows (Tauri) z tego samego kodu.

@@ -27,6 +27,7 @@ import android.net.Uri
 import app.mindspen.android.core.AppJson
 import app.mindspen.android.core.BlockShortcuts
 import app.mindspen.android.core.Ids
+import app.mindspen.android.core.MarkOps
 import app.mindspen.android.core.TextEdits
 import app.mindspen.android.data.BlockRecord
 import app.mindspen.android.data.FileTooLargeException
@@ -60,6 +61,18 @@ class EditorBlock(
     val state = TextFieldState(text)
     val text: String get() = state.text.toString()
 }
+
+/** Stan bloku do Cofnij/Ponów. */
+private data class SnapBlock(
+    val id: String, val type: String, val level: Int?, val indent: Int, val checked: Boolean, val text: String,
+    val marks: List<Mark>, val conflictOf: String?, val attachmentId: String?,
+)
+
+private class Snapshot(var blocks: List<SnapBlock>, var focusId: String?)
+
+private const val HISTORY_LIMIT = 100
+/** Pisanie w tym samym bloku z przerwami krótszymi niż tyle ms to jeden krok cofania. */
+private const val TYPING_GROUP_MS = 1200L
 
 data class FocusRequest(val blockId: String, val token: Long = System.nanoTime())
 
@@ -105,6 +118,15 @@ class EditorViewModel(
     /** Podpowiedź w pustym polu tytułu: pierwsza niepusta linijka. */
     val autoTitle: String get() = blocks.firstOrNull { it.text.isNotBlank() }?.text?.trim().orEmpty()
     private var importsInProgress = 0
+
+    // Historia Cofnij/Ponów: stany notatki sprzed zmian
+    private val undoStack = ArrayDeque<Snapshot>()
+    private val redoStack = ArrayDeque<Snapshot>()
+    private var lastTyping: Pair<String, Long>? = null
+    var canUndo by mutableStateOf(false)
+        private set
+    var canRedo by mutableStateOf(false)
+        private set
     private val transformations = mutableMapOf<String, InputTransformation>()
 
     init {
@@ -150,6 +172,7 @@ class EditorViewModel(
         val old = originalText.toString()
         val new = asCharSequence().toString()
         if (new == old) return
+        checkpoint(typingIn = block.id)
         val adjusted = TextEdits.adjustMarks(old, new, block.marks)
 
         val k = new.indexOf('\n')
@@ -157,6 +180,7 @@ class EditorViewModel(
             val before = new.substring(0, k)
             val after = new.substring(k + 1)
             val listLike = block.type in LIST_TYPES
+            lastTyping = null // Enter zaraz po pisaniu cofa się razem z wpisanym tekstem
             if (listLike && before.isEmpty() && after.isEmpty()) {
                 // Enter w pustym punkcie listy kończy listę
                 replace(0, length, "")
@@ -222,6 +246,7 @@ class EditorViewModel(
     /** Backspace na początku: najpierw zamienia blok w zwykły akapit, potem łączy z poprzednim. */
     fun onBackspaceAtStart(block: EditorBlock) {
         val i = blocks.indexOf(block).takeIf { it >= 0 } ?: return
+        checkpoint()
         if (block.type != "paragraph") return changeType(block, "paragraph", null)
         if (i == 0) return
         val prev = blocks[i - 1]
@@ -260,6 +285,7 @@ class EditorViewModel(
     // ------------------------------------------------------------------ pasek narzędzi i menu
 
     fun toggleChecked(block: EditorBlock) {
+        checkpoint()
         block.checked = !block.checked
         saveStructure(block)
     }
@@ -267,9 +293,177 @@ class EditorViewModel(
     /** Przełącza typ bloku z fokusem (drugie dotknięcie wraca do akapitu). */
     fun toggleType(type: String) {
         val block = blocks.firstOrNull { it.id == focusedId } ?: blocks.lastOrNull() ?: return
+        checkpoint()
         if (block.type == type) changeType(block, "paragraph", null)
         else changeType(block, type, if (type == "heading") 1 else null)
         requestFocus(block, block.state.selection.start)
+    }
+
+    /** Blok z kursorem i jego zaznaczenie (dla paska formatowania). */
+    fun focusedBlock(): EditorBlock? = blocks.firstOrNull { it.id == focusedId }
+
+    /** B / I / U / S / zakreślenie na zaznaczeniu bloku z kursorem. */
+    fun toggleMark(type: String) {
+        val b = focusedBlock() ?: return
+        val sel = b.state.selection
+        if (sel.collapsed) return
+        checkpoint()
+        b.marks = MarkOps.toggle(b.marks, type, sel.min, sel.max)
+        saveText(b.id)
+    }
+
+    fun linkAt(b: EditorBlock): Mark? = MarkOps.linkAt(b.marks, b.state.selection.min)
+
+    /** Link na zakresie albo jego usunięcie (`href` = null). */
+    fun setLink(b: EditorBlock, start: Int, end: Int, href: String?) {
+        if (end <= start) return
+        checkpoint()
+        b.marks = MarkOps.setLink(b.marks, start, end, href)
+        saveText(b.id)
+        requestFocus(b, end)
+    }
+
+    /** Wcięcie punktu listy (0–6). */
+    fun setIndent(b: EditorBlock, indent: Int) {
+        if (b.type !in LIST_TYPES) return
+        val value = indent.coerceIn(0, 6)
+        if (value == b.indent) return
+        checkpoint()
+        b.indent = value
+        saveStructure(b)
+    }
+
+    // ------------------------------------------------------------------ przeciąganie bloków
+
+    /** Początek przeciągania: stan do cofnięcia. */
+    fun beginDrag() = checkpoint()
+
+    /** W trakcie przeciągania: lista zmienia kolejność od razu (animacja), zapis dopiero na końcu. */
+    fun dragMove(fromId: String, toId: String) {
+        val from = blocks.indexOfFirst { it.id == fromId }
+        val to = blocks.indexOfFirst { it.id == toId }
+        if (from < 0 || to < 0) return
+        blocks.add(to, blocks.removeAt(from))
+    }
+
+    /** Koniec przeciągania: nowa pozycja bloku między sąsiadami. */
+    fun endDrag(id: String) {
+        val i = blocks.indexOfFirst { it.id == id }
+        if (i < 0) return
+        val after = blocks.getOrNull(i - 1)?.id
+        flushText(id)
+        enqueue(id) { repo.moveBlock(noteId, id, after) }
+    }
+
+    // ------------------------------------------------------------------ Cofnij / Ponów
+
+    /**
+     * Zapamiętuje stan przed zmianą. Pisanie w jednym bloku łączy się w jeden krok (do przerwy ~1 s),
+     * każda zmiana struktury to osobny krok.
+     */
+    private fun checkpoint(typingIn: String? = null) {
+        if (readOnly || !loaded) return
+        val now = System.currentTimeMillis()
+        if (typingIn != null) {
+            val last = lastTyping
+            lastTyping = typingIn to now
+            if (last != null && last.first == typingIn && now - last.second < TYPING_GROUP_MS) return
+        } else {
+            lastTyping = null
+        }
+        undoStack.addLast(snapshot())
+        if (undoStack.size > HISTORY_LIMIT) undoStack.removeFirst()
+        redoStack.clear()
+        post { updateHistoryState() } // stan Compose zmieniamy poza transakcją pola tekstowego
+    }
+
+    private fun snapshot() = Snapshot(
+        blocks.map { SnapBlock(it.id, it.type, it.level, it.indent, it.checked, it.text, it.marks, it.conflictOf, it.attachmentId) },
+        focusedId,
+    )
+
+    private fun updateHistoryState() {
+        canUndo = undoStack.isNotEmpty()
+        canRedo = redoStack.isNotEmpty()
+    }
+
+    fun undo() {
+        val target = undoStack.removeLastOrNull() ?: return
+        redoStack.addLast(snapshot())
+        restore(target)
+    }
+
+    fun redo() {
+        val target = redoStack.removeLastOrNull() ?: return
+        undoStack.addLast(snapshot())
+        restore(target)
+    }
+
+    /**
+     * Przywraca zapamiętany stan jako zwykłe zmiany: usuwa bloki, których w nim nie było, odtwarza brakujące
+     * (z nowym id — usuniętego rekordu nie da się wskrzesić), poprawia treść i kolejność.
+     */
+    private fun restore(target: Snapshot) {
+        flushAll()
+        lastTyping = null
+        val targetIds = target.blocks.mapTo(HashSet()) { it.id }
+        for (b in blocks.toList()) if (b.id !in targetIds) {
+            textSaves.remove(b.id)?.cancel()
+            delete(b.id)
+        }
+        val current = blocks.associateBy { it.id }
+        val keptIndex = blocks.filter { it.id in targetIds }.mapIndexed { i, b -> b.id to i }.toMap()
+        val renamed = mutableMapOf<String, String>()
+        val next = mutableListOf<EditorBlock>()
+        var prevId: String? = null
+        var lastKept = -1
+        for (t in target.blocks) {
+            val existing = current[t.id]
+            if (existing == null) {
+                val copy = EditorBlock(Ids.v7(), t.type, t.level, t.indent, t.checked, t.text, t.marks, t.conflictOf, t.attachmentId)
+                renamed[t.id] = copy.id
+                val after = prevId
+                enqueue(copy.id) {
+                    repo.insertBlockAfter(noteId, after, copy.type, copy.text, copy.marks, copy.level, copy.indent, copy.id,
+                        copy.attachmentId, copy.checked)
+                }
+                next += copy
+                prevId = copy.id
+                continue
+            }
+            val index = keptIndex.getValue(t.id)
+            if (index < lastKept) {
+                val after = prevId
+                enqueue(t.id) { repo.moveBlock(noteId, t.id, after) }
+            } else {
+                lastKept = index
+            }
+            val changed = existing.type != t.type || existing.level != t.level || existing.indent != t.indent ||
+                existing.checked != t.checked || existing.text != t.text || existing.marks != t.marks
+            if (changed) {
+                existing.type = t.type
+                existing.level = t.level
+                existing.indent = t.indent
+                existing.checked = t.checked
+                existing.marks = t.marks
+                if (existing.text != t.text) existing.state.edit { replace(0, length, t.text) }
+                saveStructure(existing)
+            }
+            next += existing
+            prevId = t.id
+        }
+        if (renamed.isNotEmpty()) {
+            (undoStack + redoStack).forEach { snap ->
+                snap.blocks = snap.blocks.map { b -> renamed[b.id]?.let { b.copy(id = it) } ?: b }
+                snap.focusId = snap.focusId?.let { renamed[it] ?: it }
+            }
+        }
+        blocks.clear()
+        blocks.addAll(next)
+        if (blocks.isEmpty()) appendParagraph()
+        updateHistoryState()
+        val focusId = target.focusId?.let { renamed[it] ?: it }
+        blocks.firstOrNull { it.id == focusId && it.type !in NotesRepository.NON_TEXT }?.let { requestFocus(it, it.text.length) }
     }
 
     /** Dotknięcie pustego miejsca pod notatką: kursor na końcu (albo nowy akapit za listą/nagłówkiem). */
@@ -291,6 +485,7 @@ class EditorViewModel(
     fun addAttachments(uris: List<Uri>) {
         if (uris.isEmpty()) return
         var anchorId = blocks.firstOrNull { it.id == focusedId }?.id ?: blocks.lastOrNull()?.id
+        checkpoint()
         importsInProgress++
         appScope.launch(Dispatchers.Main.immediate) {
           try {
@@ -330,6 +525,8 @@ class EditorViewModel(
     }
 
     fun removeAttachment(block: EditorBlock) {
+        // Rekord załącznika znika na serwerze — tego bloku nie da się przywrócić, więc nie ma go też w historii
+        (undoStack + redoStack).forEach { snap -> snap.blocks = snap.blocks.filter { it.id != block.id } }
         blocks.remove(block)
         deleted += block.id
         enqueue(block.id) { repo.deleteAttachmentBlock(noteId, block.id) }

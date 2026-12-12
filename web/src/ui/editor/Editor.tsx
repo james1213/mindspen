@@ -3,12 +3,12 @@ import { useEffect, useRef, useState, useSyncExternalStore, type DragEvent, type
 import { db, repo } from '../../container';
 import type { NotebookItem } from '../../data/notesRepo';
 import type { NoteRecord } from '../../data/records';
-import { Menu } from '../Modal';
+import { Menu, Modal } from '../Modal';
 import { importFile } from '../../data/attachments';
 import type { BlockType, MarkType } from '../../data/records';
 import {
   BackIcon, BoldIcon, CheckListIcon, HeadingIcon, InboxIcon, ItalicIcon, ListIcon, NotebookIcon, NumberedIcon, PaperclipIcon,
-  PinIcon, RestoreIcon, TrashIcon, UsersIcon,
+  PinIcon, RestoreIcon, TrashIcon, UsersIcon, LinkIcon, IndentIcon, OutdentIcon, UndoIcon, RedoIcon,
 } from '../icons';
 import { BlockView } from './BlockView';
 import { TitleField } from './TitleField';
@@ -68,6 +68,17 @@ interface BodyProps extends Pick<Props, 'onBack' | 'onTrashed' | 'onMessage' | '
 function EditorBody({ model, note, notebook, notebooks, trashed, onBack, onTrashed, onMessage, onDeleted }: BodyProps) {
   const readOnly = model.readOnly;
   const [moveOpen, setMoveOpen] = useState(false);
+  const [link, setLink] = useState<{ id: string; start: number; end: number; href: string } | null>(null);
+  const [drop, setDrop] = useState<{ id: string; after: boolean } | null>(null);
+  const isBlockDrag = (e: DragEvent) => [...e.dataTransfer.types].includes('application/x-mindspen-block');
+
+  /** Okno linku: dla zaznaczenia albo dla linku pod kursorem. */
+  const openLink = (id: string, start: number, end: number) => {
+    const existing = model.linkAt(id, start);
+    if (start === end && existing) setLink({ id, start: existing.start, end: existing.end, href: existing.href ?? '' });
+    else if (start < end) setLink({ id, start, end, href: existing?.href ?? '' });
+    else onMessage('Zaznacz tekst, który ma stać się linkiem.');
+  };
   const editable = notebook?.role !== 'viewer';
   const targets = notebooks.filter((n) => n.role !== 'viewer' && n.notebook.id !== note.notebookId);
   useSyncExternalStore(model.subscribe, model.getSnapshot);
@@ -123,6 +134,30 @@ function EditorBody({ model, note, notebook, notebooks, trashed, onBack, onTrash
           </ToolButton>
           <ToolButton label="Kursywa (Ctrl+I)" className="only-wide" onClick={() => mark('italic')}>
             <ItalicIcon />
+          </ToolButton>
+          <ToolButton label="Link (Ctrl+K)" onClick={() => {
+            const s = selection();
+            if (s) openLink(s.id, s.start, s.end);
+            else onMessage('Zaznacz tekst, który ma stać się linkiem.');
+          }}>
+            <LinkIcon />
+          </ToolButton>
+          {focused && LIST_TYPES.has(focused.type) && (
+            <>
+              <ToolButton label="Zmniejsz wcięcie (Shift+Tab)" onClick={() => model.setIndent(focused.id, focused.indent - 1)}>
+                <OutdentIcon />
+              </ToolButton>
+              <ToolButton label="Zwiększ wcięcie (Tab)" onClick={() => model.setIndent(focused.id, focused.indent + 1)}>
+                <IndentIcon />
+              </ToolButton>
+            </>
+          )}
+          <span className="toolbar-sep" />
+          <ToolButton label="Cofnij (Ctrl+Z)" disabled={!model.canUndo} onClick={() => model.undo()}>
+            <UndoIcon />
+          </ToolButton>
+          <ToolButton label="Ponów (Ctrl+Y)" disabled={!model.canRedo} onClick={() => model.redo()}>
+            <RedoIcon />
           </ToolButton>
           <span className="toolbar-sep" />
           <ToolButton label="Dodaj zdjęcie lub plik" onClick={() => fileInput.current?.click()}>
@@ -188,12 +223,39 @@ function EditorBody({ model, note, notebook, notebooks, trashed, onBack, onTrash
       <div
         className={`editor-scroll${dragging ? ' dragging' : ''}`}
         onDragOver={(e) => {
-          if (!hasFiles(e) || readOnly) return;
+          if (readOnly) return;
+          if (isBlockDrag(e)) {
+            // Przeciąganie bloku: linia pokazuje, gdzie trafi (nad albo pod blokiem pod kursorem)
+            e.preventDefault();
+            const row = (e.target as HTMLElement).closest<HTMLElement>('[data-block-id]');
+            if (row) {
+              const r = row.getBoundingClientRect();
+              const next = { id: row.dataset.blockId!, after: e.clientY > r.top + r.height / 2 };
+              if (next.id !== drop?.id || next.after !== drop?.after) setDrop(next);
+            }
+            return;
+          }
+          if (!hasFiles(e)) return;
           e.preventDefault();
           setDragging(true);
         }}
-        onDragLeave={(e) => e.currentTarget === e.target && setDragging(false)}
+        onDragLeave={(e) => {
+          if (e.currentTarget !== e.target) return;
+          setDragging(false);
+          setDrop(null);
+        }}
         onDrop={(e) => {
+          const moved = e.dataTransfer.getData('application/x-mindspen-block');
+          if (moved) {
+            e.preventDefault();
+            if (drop && drop.id !== moved) {
+              const i = model.blocks.findIndex((b) => b.id === drop.id);
+              const afterId = drop.after ? drop.id : (model.blocks[i - 1]?.id ?? null);
+              model.moveBlock(moved, afterId === moved ? (model.blocks[i - 2]?.id ?? null) : afterId);
+            }
+            setDrop(null);
+            return;
+          }
           if (!hasFiles(e)) return;
           e.preventDefault();
           setDragging(false);
@@ -205,8 +267,8 @@ function EditorBody({ model, note, notebook, notebooks, trashed, onBack, onTrash
         <article className="note" aria-label="Notatka">
           <TitleField model={model} title={note.title} readOnly={readOnly} />
           {model.blocks.map((b, i) => (
+            <div key={b.id} className={drop?.id === b.id ? (drop.after ? 'drop-after' : 'drop-before') : undefined}>
             <BlockView
-              key={b.id}
               model={model}
               block={b}
               number={numbers[i]}
@@ -214,25 +276,63 @@ function EditorBody({ model, note, notebook, notebooks, trashed, onBack, onTrash
               placeholder={i === 0 && model.blocks.length === 1 && !readOnly ? 'Zacznij pisać…' : undefined}
               onFileErrors={fileErrors}
               readOnly={readOnly}
+              onLink={openLink}
             />
+            </div>
           ))}
           <div className={`note-end${readOnly ? ' read-only' : ''}`} onClick={() => model.focusEnd()} />
         </article>
       </div>
+      {link && (
+        <LinkDialog initial={link.href} onClose={() => setLink(null)}
+          onSave={(href) => model.setLink(link.id, link.start, link.end, href)} />
+      )}
     </div>
+  );
+}
+
+/** Adres linku: bez schematu dopisujemy https://; pusty = usuń link. */
+function LinkDialog({ initial, onSave, onClose }: { initial: string; onSave: (href: string | null) => void; onClose: () => void }) {
+  const [href, setHref] = useState(initial);
+  const normalized = (v: string) => {
+    const t = v.trim();
+    if (!t) return null;
+    return /^[a-z][a-z0-9+.-]*:/i.test(t) ? t : `https://${t}`;
+  };
+  return (
+    <Modal title={initial ? 'Edytuj link' : 'Wstaw link'} onClose={onClose}>
+      <form className="modal-body" onSubmit={(e) => {
+        e.preventDefault();
+        onSave(normalized(href));
+        onClose();
+      }}>
+        <input type="text" inputMode="url" autoCapitalize="none" spellCheck={false} placeholder="np. mindspen.com" aria-label="Adres" value={href}
+          onChange={(e) => setHref(e.target.value)} />
+        <div className="modal-actions">
+          {initial && (
+            <button type="button" className="danger" onClick={() => { onSave(null); onClose(); }}>Usuń link</button>
+          )}
+          {initial && /^https?:/i.test(initial) && (
+            <button type="button" onClick={() => window.open(initial, '_blank', 'noopener')}>Otwórz</button>
+          )}
+          <button type="submit" className="primary" disabled={!href.trim()}>Zapisz</button>
+        </div>
+      </form>
+    </Modal>
   );
 }
 
 function ToolButton(props: {
   label: string;
   active?: boolean;
+  disabled?: boolean;
   className?: string;
   onClick: () => void;
   children: ReactNode;
 }) {
   return (
     <button type="button" className={`icon-button${props.active ? ' active' : ''} ${props.className ?? ''}`}
-      title={props.label} aria-label={props.label} aria-pressed={props.active} onClick={props.onClick}>
+      title={props.label} aria-label={props.label} aria-pressed={props.active} disabled={props.disabled} onClick={props.onClick}>
       {props.children}
     </button>
   );

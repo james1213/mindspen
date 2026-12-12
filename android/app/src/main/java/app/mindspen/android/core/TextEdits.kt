@@ -38,3 +38,59 @@ object TextEdits {
         return before.filter { it.end > it.start } to after.filter { it.end > it.start }
     }
 }
+
+/** Formatowanie zaznaczenia (te same zasady co marks.ts w wersji webowej i api/README.md, rozdział 4). */
+object MarkOps {
+    private fun sameKind(a: Mark, b: Mark) = a.type == b.type && a.href == b.href
+
+    /** Bez pustych zakresów, stykające się zakresy tego samego rodzaju scalone, posortowane po (start, end, type). */
+    fun normalize(marks: List<Mark>): List<Mark> {
+        val sorted = marks.filter { it.end > it.start }
+            .map { if (it.type == "link") it else it.copy(href = null) }
+            .sortedWith(compareBy<Mark>({ it.start }, { it.end }, { it.type }))
+        val out = mutableListOf<Mark>()
+        for (m in sorted) {
+            val i = out.indexOfLast { sameKind(it, m) && it.end >= m.start }
+            if (i >= 0) out[i] = out[i].copy(end = maxOf(out[i].end, m.end)) else out += m
+        }
+        return out.sortedWith(compareBy<Mark>({ it.start }, { it.end }, { it.type }))
+    }
+
+    /** Czy cały zakres [start, end) ma dane formatowanie. */
+    fun has(marks: List<Mark>, type: String, start: Int, end: Int): Boolean {
+        if (end <= start) return false
+        var pos = start
+        for (m in normalize(marks.filter { it.type == type })) {
+            if (m.start <= pos && m.end > pos) pos = m.end
+            if (pos >= end) return true
+        }
+        return false
+    }
+
+    /** Włącza formatowanie na zakresie albo je zdejmuje, gdy cały zakres już je ma. */
+    fun toggle(marks: List<Mark>, type: String, start: Int, end: Int): List<Mark> {
+        if (end <= start) return marks
+        if (!has(marks, type, start, end)) return normalize(marks + Mark(type, start, end))
+        return normalize(cut(marks, type, start, end))
+    }
+
+    /** Link na zakresie albo jego usunięcie ([href] = null). */
+    fun setLink(marks: List<Mark>, start: Int, end: Int, href: String?): List<Mark> {
+        if (end <= start) return marks
+        val rest = cut(marks, "link", start, end)
+        return normalize(if (href != null) rest + Mark("link", start, end, href) else rest)
+    }
+
+    fun linkAt(marks: List<Mark>, pos: Int): Mark? = marks.firstOrNull { it.type == "link" && it.start <= pos && it.end >= pos }
+
+    private fun cut(marks: List<Mark>, type: String, start: Int, end: Int): List<Mark> = buildList {
+        for (m in marks) {
+            if (m.type != type || m.end <= start || m.start >= end) {
+                add(m)
+                continue
+            }
+            if (m.start < start) add(m.copy(end = start))
+            if (m.end > end) add(m.copy(start = end))
+        }
+    }
+}

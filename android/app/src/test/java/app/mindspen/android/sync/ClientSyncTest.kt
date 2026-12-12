@@ -369,6 +369,20 @@ class ClientSyncTest {
     }
 
     @Test
+    fun movingBlockChangesOrderOnServer() = runTest {
+        val id = notes.createNote("A\nB\nC")
+        val (a, _, c) = notes.blocks(id)
+        notes.moveBlock(id, c.id, null)
+        assertEquals(listOf("C", "A", "B"), notes.blocks(id).map { it.text })
+        notes.moveBlock(id, a.id, notes.blocks(id).last().id)
+        assertEquals(listOf("C", "B", "A"), notes.blocks(id).map { it.text })
+        engine.sync()
+        val serverOrder = server.records.values.filter { it["entity"]!!.jsonPrimitive.content == "block" && it["noteId"]?.jsonPrimitive?.content == id }
+            .sortedBy { it["position"]!!.jsonPrimitive.content }.map { it["text"]!!.jsonPrimitive.content }
+        assertEquals(listOf("C", "B", "A"), serverOrder)
+    }
+
+    @Test
     fun emptyUnsyncedNoteIsDiscarded() = runTest {
         val noteId = notes.createNote()
         notes.discardIfEmpty(noteId)

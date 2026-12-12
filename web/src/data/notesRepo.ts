@@ -235,7 +235,7 @@ export class NotesRepo {
     afterBlockId: string | null,
     fields: {
       id: string; type: BlockType; text: string; marks: Mark[]; level: number | null; indent: number;
-      attachmentId?: string | null;
+      attachmentId?: string | null; checked?: boolean;
     },
   ): Promise<void> {
     await this.store.tx(async () => {
@@ -283,6 +283,19 @@ export class NotesRepo {
   async attachment(id: string): Promise<AttachmentRecord | undefined> {
     const a = await this.db.attachments.get(id);
     return a && !a.deleted ? a : undefined;
+  }
+
+  /** Przenosi blok za `afterBlockId` (null = na początek notatki) — nowa pozycja między sąsiadami. */
+  async moveBlock(noteId: string, blockId: string, afterBlockId: string | null): Promise<void> {
+    await this.store.tx(async () => {
+      const blocks = (await this.blocks(noteId)).filter((b) => b.id !== blockId);
+      const index = afterBlockId === null ? -1 : blocks.findIndex((b) => b.id === afterBlockId);
+      if (afterBlockId !== null && index < 0) return;
+      const before = index >= 0 ? blocks[index].position : null;
+      const after = blocks[index + 1]?.position ?? null;
+      const position = before !== null && after !== null && before >= after ? keyBetween(before, null) : keyBetween(before, after);
+      await this.updateBlock(noteId, blockId, { position });
+    });
   }
 
   async deleteBlock(noteId: string, blockId: string): Promise<void> {

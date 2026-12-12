@@ -34,6 +34,21 @@ export interface FocusRequest {
 
 let focusToken = 0;
 
+/** Stan notatki do Cofnij/Ponów: kopie bloków w kolejności i blok z kursorem. */
+interface Snapshot {
+  blocks: EditorBlock[];
+  focusId: string | null;
+}
+
+const HISTORY_LIMIT = 100;
+/** Pisanie w tym samym bloku z przerwami krótszymi niż tyle ms to jeden krok cofania. */
+const TYPING_GROUP_MS = 1200;
+
+const copyBlock = (b: EditorBlock): EditorBlock => ({ ...b, marks: b.marks.map((m) => ({ ...m })) });
+const sameContent = (a: EditorBlock, b: EditorBlock) =>
+  a.type === b.type && a.level === b.level && a.indent === b.indent && a.checked === b.checked && a.text === b.text &&
+  a.conflictOf === b.conflictOf && JSON.stringify(normalizeMarks(a.marks)) === JSON.stringify(normalizeMarks(b.marks));
+
 /**
  * Edytor blokowy (odpowiednik EditorViewModel.kt). Interfejs zmienia się od razu, a zapisy do bazy idą
  * po kolei przez jedną kolejkę — pisanie nigdy nie czeka na bazę i nic nie ginie po zamknięciu notatki.
@@ -56,6 +71,10 @@ export class EditorModel {
   private deleted = new Set<string>();
   private subscription: Subscription | undefined;
   private disposed = false;
+  /** Historia Cofnij/Ponów: stany notatki (kopie bloków) sprzed zmian. */
+  private undoStack: Snapshot[] = [];
+  private redoStack: Snapshot[] = [];
+  private lastTyping: { id: string; at: number } | null = null;
 
   constructor(
     private readonly repo: NotesRepo,
@@ -99,6 +118,180 @@ export class EditorModel {
     });
   }
 
+  // ------------------------------------------------------------------ Cofnij / Ponów
+
+  get canUndo() {
+    return this.undoStack.length > 0;
+  }
+
+  get canRedo() {
+    return this.redoStack.length > 0;
+  }
+
+  /**
+   * Zapamiętuje stan przed zmianą. Pisanie w jednym bloku łączy się w jeden krok (do przerwy ~1 s),
+   * każda zmiana struktury (Enter, typ, wcięcie, przeniesienie…) to osobny krok.
+   */
+  private checkpoint(kind: 'typing' | 'structure', id?: string) {
+    if (this.readOnly || !this.loaded) return;
+    const now = Date.now();
+    if (kind === 'typing') {
+      if (this.lastTyping && this.lastTyping.id === id && now - this.lastTyping.at < TYPING_GROUP_MS) {
+        this.lastTyping.at = now;
+        return;
+      }
+      this.lastTyping = { id: id!, at: now };
+    } else {
+      this.lastTyping = null;
+    }
+    this.undoStack.push(this.takeSnapshot());
+    if (this.undoStack.length > HISTORY_LIMIT) this.undoStack.shift();
+    this.redoStack = [];
+  }
+
+  private takeSnapshot(): Snapshot {
+    return { blocks: this.blocks.map(copyBlock), focusId: this.focusedId };
+  }
+
+  undo() {
+    const target = this.undoStack.pop();
+    if (!target) return;
+    this.redoStack.push(this.takeSnapshot());
+    this.restore(target);
+  }
+
+  redo() {
+    const target = this.redoStack.pop();
+    if (!target) return;
+    this.undoStack.push(this.takeSnapshot());
+    this.restore(target);
+  }
+
+  /**
+   * Przywraca zapamiętany stan jako zwykłe zmiany (synchronizowane jak każde inne): usuwa bloki, których
+   * w nim nie było, odtwarza brakujące (z nowym id — usuniętego rekordu nie da się wskrzesić), poprawia treść
+   * i kolejność.
+   */
+  private restore(target: Snapshot) {
+    this.flushAll();
+    this.lastTyping = null;
+    const targetIds = new Set(target.blocks.map((b) => b.id));
+    for (const b of this.blocks) {
+      if (targetIds.has(b.id)) continue;
+      this.deleted.add(b.id);
+      this.cancelTextSave(b.id);
+      this.enqueue(b.id, () => this.repo.deleteBlock(this.noteId, b.id));
+    }
+    const current = new Map(this.blocks.map((b) => [b.id, b]));
+    const renamed = new Map<string, string>();
+    const next: EditorBlock[] = [];
+    let prevId: string | null = null;
+    // Kolejność bloków, które zostają — żeby przesuwać tylko te, które naprawdę zmieniły miejsce
+    const kept = this.blocks.filter((b) => targetIds.has(b.id)).map((b) => b.id);
+    const keptIndex = new Map(kept.map((id, i) => [id, i]));
+    let lastKept = -1;
+    for (const t of target.blocks) {
+      const existing = current.get(t.id);
+      if (!existing) {
+        const copy = { ...copyBlock(t), id: uuidv7() };
+        renamed.set(t.id, copy.id);
+        const after = prevId;
+        this.enqueue(copy.id, () => this.repo.insertBlockAfter(this.noteId, after, {
+          id: copy.id, type: copy.type, text: copy.text, marks: normalizeMarks(copy.marks), level: copy.level,
+          indent: copy.indent, attachmentId: copy.attachmentId, checked: copy.checked,
+        }));
+        next.push(copy);
+        prevId = copy.id;
+        continue;
+      }
+      const index = keptIndex.get(t.id)!;
+      if (index < lastKept) {
+        const after = prevId;
+        this.enqueue(t.id, () => this.repo.moveBlock(this.noteId, t.id, after));
+      } else {
+        lastKept = index;
+      }
+      if (!sameContent(existing, t)) {
+        const patch = {
+          type: t.type, level: t.level, indent: t.indent, checked: t.checked, text: t.text,
+          marks: normalizeMarks(t.marks), conflictOf: t.conflictOf,
+        };
+        this.cancelTextSave(t.id);
+        this.enqueue(t.id, () => this.repo.updateBlock(this.noteId, t.id, patch));
+      }
+      next.push(copyBlock(t));
+      prevId = t.id;
+    }
+    // Odtworzone bloki mają nowe id — w pozostałej historii też
+    if (renamed.size > 0) {
+      for (const snap of [...this.undoStack, ...this.redoStack]) {
+        snap.blocks = snap.blocks.map((b) => (renamed.has(b.id) ? { ...b, id: renamed.get(b.id)! } : b));
+        if (snap.focusId && renamed.has(snap.focusId)) snap.focusId = renamed.get(snap.focusId)!;
+      }
+    }
+    this.blocks = next.length > 0 ? next : this.blocks;
+    if (next.length === 0) this.appendParagraph();
+    const focus = (target.focusId && (renamed.get(target.focusId) ?? target.focusId)) || this.blocks[0]?.id;
+    const fb = focus ? this.block(focus) : undefined;
+    if (fb && !NON_TEXT_TYPES.has(fb.type)) this.requestFocus(fb.id, fb.text.length);
+    else this.changed();
+  }
+
+  // ------------------------------------------------------------------ przenoszenie bloków
+
+  /** Przeciągnięcie albo Alt+Shift+↑/↓: blok trafia za `afterId` (null = na początek). */
+  moveBlock(id: string, afterId: string | null) {
+    if (this.readOnly || id === afterId) return;
+    const from = this.blocks.findIndex((b) => b.id === id);
+    if (from < 0) return;
+    const rest = this.blocks.filter((b) => b.id !== id);
+    const to = afterId === null ? 0 : rest.findIndex((b) => b.id === afterId) + 1;
+    if (afterId !== null && to === 0) return;
+    if (to === from) return; // bez zmiany miejsca
+    this.checkpoint('structure');
+    this.flushText(id);
+    rest.splice(to, 0, this.blocks[from]);
+    this.blocks = rest;
+    this.enqueue(id, () => this.repo.moveBlock(this.noteId, id, afterId));
+    const b = this.blocks[to];
+    if (!NON_TEXT_TYPES.has(b.type) && this.focusedId === id) this.requestFocus(id, b.text.length);
+    else this.changed();
+  }
+
+  /** O jedno miejsce w górę / w dół. */
+  moveBy(id: string, direction: -1 | 1) {
+    const i = this.blocks.findIndex((b) => b.id === id);
+    if (i < 0) return;
+    if (direction < 0 && i > 0) this.moveBlock(id, this.blocks[i - 2]?.id ?? null);
+    if (direction > 0 && i < this.blocks.length - 1) this.moveBlock(id, this.blocks[i + 1].id);
+  }
+
+  // ------------------------------------------------------------------ linki
+
+  /** Link na zakresie [start, end) albo jego usunięcie (`href` = null). */
+  setLink(id: string, start: number, end: number, href: string | null) {
+    const b = this.block(id);
+    if (!b || end <= start) return;
+    this.checkpoint('structure');
+    const others: Mark[] = [];
+    for (const m of b.marks) {
+      if (m.type !== 'link' || m.end <= start || m.start >= end) {
+        others.push(m);
+        continue;
+      }
+      if (m.start < start) others.push({ ...m, end: start });
+      if (m.end > end) others.push({ ...m, start: end });
+    }
+    b.marks = normalizeMarks(href ? [...others, { type: 'link', start, end, href }] : others);
+    this.saveText(id);
+    this.requestFocus(id, end);
+  }
+
+  /** Link pod kursorem (do edycji). */
+  linkAt(id: string, pos: number): Mark | undefined {
+    return this.block(id)?.marks.find((m) => m.type === 'link' && m.start <= pos && m.end >= pos);
+  }
+
   // ------------------------------------------------------------------ zdjęcia i pliki
 
   /**
@@ -107,6 +300,7 @@ export class EditorModel {
    */
   async addFiles(files: File[], afterId: string | null = this.focusedId): Promise<string[]> {
     const errors: string[] = [];
+    this.checkpoint('structure');
     let anchor = afterId && this.block(afterId) ? afterId : (this.blocks[this.blocks.length - 1]?.id ?? null);
     for (const file of files) {
       let imported: ImportedFile;
@@ -148,6 +342,8 @@ export class EditorModel {
 
   /** Usuwa blok zdjęcia/pliku razem z załącznikiem. */
   removeAttachment(id: string) {
+    // Rekord załącznika znika na serwerze — tego bloku nie da się przywrócić, więc nie ma go też w historii
+    for (const snap of [...this.undoStack, ...this.redoStack]) snap.blocks = snap.blocks.filter((b) => b.id !== id);
     this.blocks = this.blocks.filter((x) => x.id !== id);
     this.deleted.add(id);
     this.enqueue(id, () => this.repo.deleteAttachmentBlock(this.noteId, id));
@@ -177,6 +373,7 @@ export class EditorModel {
   input(id: string, text: string, caret: number): number | null {
     const b = this.block(id);
     if (!b || text === b.text) return null;
+    this.checkpoint('typing', id);
     let marks = adjustMarks(b.text, text, b.marks);
     marks = this.applyPendingMarks(b, text, marks);
 
@@ -215,6 +412,8 @@ export class EditorModel {
     if (i < 0) return;
     const b = this.blocks[i];
     const listLike = LIST_TYPES.has(b.type);
+    if (!this.lastTyping || this.lastTyping.id !== id) this.checkpoint('structure');
+    else this.lastTyping = null; // Enter zaraz po pisaniu cofa się razem z wpisanym tekstem
     if (listLike && b.text.length === 0) {
       // Enter w pustym punkcie listy kończy listę
       this.changeType(b, 'paragraph', null);
@@ -249,6 +448,7 @@ export class EditorModel {
   paste(id: string, start: number, end: number, pasted: string) {
     const b = this.block(id);
     if (!b) return;
+    this.checkpoint('structure');
     const clean = pasted.replace(/\r\n?/g, '\n');
     const text = b.text.slice(0, start) + clean + b.text.slice(end);
     const marks = adjustMarks(b.text, text, b.marks);
@@ -273,6 +473,7 @@ export class EditorModel {
   backspaceAtStart(id: string) {
     const i = this.blocks.findIndex((x) => x.id === id);
     if (i < 0) return;
+    this.checkpoint('structure');
     const b = this.blocks[i];
     if (b.type !== 'paragraph') {
       if (b.indent > 0 && LIST_TYPES.has(b.type)) return this.setIndent(id, b.indent - 1);
@@ -296,6 +497,7 @@ export class EditorModel {
     const i = this.blocks.findIndex((x) => x.id === id);
     const next = this.blocks[i + 1];
     if (i < 0 || !next) return;
+    this.checkpoint('structure');
     if (next.type === 'divider') return this.removeBlock(next.id);
     if (NON_TEXT_TYPES.has(next.type)) return;
     this.joinInto(this.blocks[i], next);
@@ -322,6 +524,7 @@ export class EditorModel {
       this.pendingMarks = { id, at: start, types };
       return;
     }
+    this.checkpoint('structure');
     b.marks = toggleMark(b.marks, type, start, end);
     this.saveText(id);
     this.requestFocus(id, start, end);
@@ -353,6 +556,7 @@ export class EditorModel {
   toggleType(type: BlockType, level: number | null = null) {
     const b = this.block(this.focusedId ?? '') ?? this.blocks.findLast((x) => !NON_TEXT_TYPES.has(x.type));
     if (!b) return;
+    this.checkpoint('structure');
     if (b.type === type && (type !== 'heading' || b.level === level)) this.changeType(b, 'paragraph', null);
     else this.changeType(b, type, type === 'heading' ? (level ?? 1) : null);
     this.requestFocus(b.id, b.text.length);
@@ -361,6 +565,7 @@ export class EditorModel {
   toggleChecked(id: string) {
     const b = this.block(id);
     if (!b) return;
+    this.checkpoint('structure');
     b.checked = !b.checked;
     this.saveStructure(b);
     this.changed();
@@ -372,6 +577,7 @@ export class EditorModel {
     if (!b || !LIST_TYPES.has(b.type)) return;
     const value = Math.max(0, Math.min(MAX_INDENT, indent));
     if (value === b.indent) return;
+    this.checkpoint('structure');
     b.indent = value;
     this.saveStructure(b);
     this.changed();
@@ -381,6 +587,7 @@ export class EditorModel {
   resolveConflict(id: string) {
     const b = this.block(id);
     if (!b) return;
+    this.checkpoint('structure');
     b.conflictOf = null;
     this.enqueue(id, () => this.repo.updateBlock(this.noteId, id, { conflictOf: null }));
     this.changed();
@@ -429,6 +636,7 @@ export class EditorModel {
 
   onFocus(id: string) {
     this.focusedId = id;
+    this.changed(); // pasek narzędzi pokazuje stan bloku z kursorem
   }
 
   onBlur(id: string) {
