@@ -153,3 +153,75 @@ export function caretOnEdgeLine(el: HTMLElement, edge: 'first' | 'last'): boolea
   const lineHeight = parseFloat(getComputedStyle(el).lineHeight) || 20;
   return edge === 'first' ? rect.top - box.top < lineHeight * 0.8 : box.bottom - rect.bottom < lineHeight * 0.8;
 }
+
+/*
+ * Cała notatka to jeden element contenteditable (.doc) z liniami [data-block-id] w środku. Zaznaczenie może
+ * obejmować kilka linii; poniżej zamiana punktów DOM na (linia, pozycja w jej tekście) i z powrotem.
+ */
+
+export interface DocSelection {
+  startId: string;
+  start: number;
+  endId: string;
+  end: number;
+}
+
+/** Element całej notatki. */
+export const docRoot = () => document.querySelector<HTMLElement>('.doc');
+
+/** Pole tekstu linii. */
+export const lineText = (root: ParentNode, id: string) => root.querySelector<HTMLElement>(`[data-block-id="${id}"] .ce`);
+
+function toDocPoint(root: HTMLElement, node: Node, offset: number): { id: string; offset: number } | null {
+  const el = node instanceof Element ? node : node.parentElement;
+  const block = el?.closest<HTMLElement>('[data-block-id]');
+  const probe = document.createRange();
+  probe.setStart(node, offset);
+  probe.collapse(true);
+  if (!block || !root.contains(block)) {
+    // Punkt między liniami (w samej notatce albo w ramce bloku): najbliższa linia za nim, a na końcu — ostatnia
+    const blocks = [...root.querySelectorAll<HTMLElement>('[data-block-id]')];
+    const next = blocks.find((b) => probe.comparePoint(b, 0) >= 0);
+    if (next) return { id: next.dataset.blockId!, offset: 0 };
+    const last = blocks[blocks.length - 1];
+    if (!last) return null;
+    const ce = last.querySelector<HTMLElement>('.ce');
+    return { id: last.dataset.blockId!, offset: ce ? readText(ce).length : 0 };
+  }
+  const id = block.dataset.blockId!;
+  const ce = block.querySelector<HTMLElement>('.ce');
+  if (!ce) return { id, offset: 0 }; // zdjęcie, plik, kreska
+  if (ce.contains(node)) return { id, offset: offsetOf(ce, node, offset) };
+  // Znacznik listy / uchwyt (przed tekstem) albo coś za tekstem
+  return { id, offset: probe.comparePoint(ce, 0) >= 0 ? 0 : readText(ce).length };
+}
+
+/** Zakres DOM jako zaznaczenie w notatce. */
+export function docRange(root: HTMLElement, r: AbstractRange): DocSelection | null {
+  if (!root.contains(r.startContainer) || !root.contains(r.endContainer)) return null;
+  const a = toDocPoint(root, r.startContainer, r.startOffset);
+  const b = r.collapsed ? a : toDocPoint(root, r.endContainer, r.endOffset);
+  if (!a || !b) return null;
+  return { startId: a.id, start: a.offset, endId: b.id, end: b.offset };
+}
+
+/** Bieżące zaznaczenie w notatce albo null, gdy kursor jest gdzie indziej. */
+export function getDocSelection(root: HTMLElement): DocSelection | null {
+  const sel = document.getSelection();
+  if (!sel || sel.rangeCount === 0) return null;
+  return docRange(root, sel.getRangeAt(0));
+}
+
+export function setDocSelection(root: HTMLElement, startId: string, start: number, endId: string, end: number) {
+  const a = lineText(root, startId);
+  const b = lineText(root, endId);
+  const sel = document.getSelection();
+  if (!a || !b || !sel) return;
+  const range = document.createRange();
+  const [sn, so] = pointAt(a, Math.min(start, readText(a).length));
+  range.setStart(sn, so);
+  const [en, eo] = pointAt(b, Math.min(end, readText(b).length));
+  range.setEnd(en, eo);
+  sel.removeAllRanges();
+  sel.addRange(range);
+}

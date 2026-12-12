@@ -1213,6 +1213,7 @@ components:
       - language
       - attachmentId
       - conflictOf
+      - groupId
       - contentVersion
       properties:
         id:
@@ -1287,6 +1288,13 @@ components:
           type: string
           format: uuid
           description: Jeśli blok jest kopią konfliktową — id bloku oryginalnego
+          nullable: true
+        groupId:
+          type: string
+          format: uuid
+          description: >-
+            Grupa („blok” w interfejsie): sąsiednie bloki z tym samym groupId tworzą jeden fragment, który
+            przesuwa się w całości. null = poza grupą.
           nullable: true
         contentVersion:
           description: Wersja, w której ostatnio zmieniły się `text`/`marks` (nadaje serwer)
@@ -1609,6 +1617,10 @@ components:
           format: uuid
           nullable: true
         conflictOf:
+          type: string
+          format: uuid
+          nullable: true
+        groupId:
           type: string
           format: uuid
           nullable: true

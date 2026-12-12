@@ -1,7 +1,7 @@
 import { liveQuery, type Subscription } from 'dexie';
 import { detectShortcut } from '../../core/blockShortcuts';
 import { uuidv7 } from '../../core/ids';
-import { adjustMarks, normalizeMarks, setMarkValue, shiftMarks, splitMarks, toggleMark } from '../../core/marks';
+import { adjustMarks, hasMark, normalizeMarks, setMarkValue, shiftMarks, splitMarks, toggleMark } from '../../core/marks';
 import type { ImportedFile } from '../../data/attachments';
 import type { NotesRepo } from '../../data/notesRepo';
 import type { BlockRecord, BlockType, Mark, MarkType, ValueMarkType } from '../../data/records';
@@ -22,6 +22,16 @@ export interface EditorBlock {
   marks: Mark[];
   conflictOf: string | null;
   attachmentId: string | null;
+  /** Grupa („blok” do przesuwania); null = zwykły ciągły tekst. */
+  groupId: string | null;
+}
+
+/** Zaznaczenie w notatce: od (startId, start) do (endId, end), w kolejności tekstu. */
+export interface DocRange {
+  startId: string;
+  start: number;
+  endId: string;
+  end: number;
 }
 
 /** Prośba o ustawienie kursora w bloku (token odróżnia kolejne prośby o to samo miejsce). */
@@ -29,6 +39,8 @@ export interface FocusRequest {
   id: string;
   start: number;
   end: number;
+  /** Koniec zaznaczenia w innej linii (zaznaczenie przez kilka linii). */
+  endId?: string;
   token: number;
 }
 
@@ -47,7 +59,7 @@ const TYPING_GROUP_MS = 1200;
 const copyBlock = (b: EditorBlock): EditorBlock => ({ ...b, marks: b.marks.map((m) => ({ ...m })) });
 const sameContent = (a: EditorBlock, b: EditorBlock) =>
   a.type === b.type && a.level === b.level && a.indent === b.indent && a.checked === b.checked && a.text === b.text &&
-  a.conflictOf === b.conflictOf && JSON.stringify(normalizeMarks(a.marks)) === JSON.stringify(normalizeMarks(b.marks));
+  a.conflictOf === b.conflictOf && a.groupId === b.groupId && JSON.stringify(normalizeMarks(a.marks)) === JSON.stringify(normalizeMarks(b.marks));
 
 /**
  * Edytor blokowy (odpowiednik EditorViewModel.kt). Interfejs zmienia się od razu, a zapisy do bazy idą
@@ -75,6 +87,10 @@ export class EditorModel {
   private undoStack: Snapshot[] = [];
   private redoStack: Snapshot[] = [];
   private lastTyping: { id: string; at: number } | null = null;
+  /** Zmiana złożona z kilku kroków (np. usunięcie zaznaczenia i wklejenie) — jeden krok cofania. */
+  private inBatch = false;
+  /** Przeglądarka składa znak (IME) — nie rysujemy wtedy linii z kursorem od nowa. */
+  composing = false;
 
   constructor(
     private readonly repo: NotesRepo,
@@ -133,7 +149,7 @@ export class EditorModel {
    * każda zmiana struktury (Enter, typ, wcięcie, przeniesienie…) to osobny krok.
    */
   private checkpoint(kind: 'typing' | 'structure', id?: string) {
-    if (this.readOnly || !this.loaded) return;
+    if (this.readOnly || !this.loaded || this.inBatch) return;
     const now = Date.now();
     if (kind === 'typing') {
       if (this.lastTyping && this.lastTyping.id === id && now - this.lastTyping.at < TYPING_GROUP_MS) {
@@ -198,7 +214,7 @@ export class EditorModel {
         const after = prevId;
         this.enqueue(copy.id, () => this.repo.insertBlockAfter(this.noteId, after, {
           id: copy.id, type: copy.type, text: copy.text, marks: normalizeMarks(copy.marks), level: copy.level,
-          indent: copy.indent, attachmentId: copy.attachmentId, checked: copy.checked,
+          indent: copy.indent, attachmentId: copy.attachmentId, checked: copy.checked, groupId: copy.groupId,
         }));
         next.push(copy);
         prevId = copy.id;
@@ -214,7 +230,7 @@ export class EditorModel {
       if (!sameContent(existing, t)) {
         const patch = {
           type: t.type, level: t.level, indent: t.indent, checked: t.checked, text: t.text,
-          marks: normalizeMarks(t.marks), conflictOf: t.conflictOf,
+          marks: normalizeMarks(t.marks), conflictOf: t.conflictOf, groupId: t.groupId,
         };
         this.cancelTextSave(t.id);
         this.enqueue(t.id, () => this.repo.updateBlock(this.noteId, t.id, patch));
@@ -239,31 +255,240 @@ export class EditorModel {
 
   // ------------------------------------------------------------------ przenoszenie bloków
 
-  /** Przeciągnięcie albo Alt+Shift+↑/↓: blok trafia za `afterId` (null = na początek). */
-  moveBlock(id: string, afterId: string | null) {
-    if (this.readOnly || id === afterId) return;
-    const from = this.blocks.findIndex((b) => b.id === id);
-    if (from < 0) return;
-    const rest = this.blocks.filter((b) => b.id !== id);
+  /** Linie, które przesuwają się razem z `id`: cała jego grupa albo sama linia. */
+  unitOf(id: string): string[] {
+    const i = this.blocks.findIndex((b) => b.id === id);
+    if (i < 0) return [];
+    const g = this.blocks[i].groupId;
+    if (!g) return [id];
+    let a = i;
+    let z = i;
+    while (this.blocks[a - 1]?.groupId === g) a--;
+    while (this.blocks[z + 1]?.groupId === g) z++;
+    return this.blocks.slice(a, z + 1).map((b) => b.id);
+  }
+
+  /** Przeciągnięcie: linie `ids` (kolejne) trafiają za `afterId` (null = na początek). */
+  moveUnit(ids: string[], afterId: string | null) {
+    if (this.readOnly || ids.length === 0 || (afterId !== null && ids.includes(afterId))) return;
+    const moving = this.blocks.filter((b) => ids.includes(b.id));
+    const rest = this.blocks.filter((b) => !ids.includes(b.id));
     const to = afterId === null ? 0 : rest.findIndex((b) => b.id === afterId) + 1;
     if (afterId !== null && to === 0) return;
+    const from = this.blocks.findIndex((b) => b.id === moving[0].id);
     if (to === from) return; // bez zmiany miejsca
     this.checkpoint('structure');
-    this.flushText(id);
-    rest.splice(to, 0, this.blocks[from]);
+    moving.forEach((b) => this.flushText(b.id));
+    rest.splice(to, 0, ...moving);
     this.blocks = rest;
-    this.enqueue(id, () => this.repo.moveBlock(this.noteId, id, afterId));
-    const b = this.blocks[to];
-    if (!NON_TEXT_TYPES.has(b.type) && this.focusedId === id) this.requestFocus(id, b.text.length);
+    let after = afterId;
+    for (const b of moving) {
+      const a = after;
+      this.enqueue(b.id, () => this.repo.moveBlock(this.noteId, b.id, a));
+      after = b.id;
+    }
+    const f = moving.find((b) => b.id === this.focusedId);
+    if (f && !NON_TEXT_TYPES.has(f.type)) this.requestFocus(f.id, f.text.length);
     else this.changed();
   }
 
-  /** O jedno miejsce w górę / w dół. */
+  /** Jedna linia za `afterId` (zgodność ze starszym kodem i testami). */
+  moveBlock(id: string, afterId: string | null) {
+    this.moveUnit([id], afterId);
+  }
+
+  /** Alt+Shift+↑/↓: linia (albo cały blok, w którym jest) o jedno miejsce w górę / w dół. */
   moveBy(id: string, direction: -1 | 1) {
-    const i = this.blocks.findIndex((b) => b.id === id);
-    if (i < 0) return;
-    if (direction < 0 && i > 0) this.moveBlock(id, this.blocks[i - 2]?.id ?? null);
-    if (direction > 0 && i < this.blocks.length - 1) this.moveBlock(id, this.blocks[i + 1].id);
+    const unit = this.unitOf(id);
+    if (unit.length === 0) return;
+    const first = this.blocks.findIndex((b) => b.id === unit[0]);
+    const last = first + unit.length - 1;
+    if (direction < 0 && first > 0) {
+      const prev = this.unitOf(this.blocks[first - 1].id);
+      const at = this.blocks.findIndex((b) => b.id === prev[0]);
+      this.moveUnit(unit, this.blocks[at - 1]?.id ?? null);
+    }
+    if (direction > 0 && last < this.blocks.length - 1) {
+      const next = this.unitOf(this.blocks[last + 1].id);
+      this.moveUnit(unit, next[next.length - 1]);
+    }
+  }
+
+  // ------------------------------------------------------------------ bloki (grupy linii)
+
+  /**
+   * Zaznaczone linie stają się blokiem do przesuwania. Gdy wszystkie są już w jednym bloku — blok się rozpada
+   * z powrotem na zwykły tekst.
+   */
+  toggleGroup(r: DocRange) {
+    const i = this.blocks.findIndex((b) => b.id === r.startId);
+    const j = this.blocks.findIndex((b) => b.id === r.endId);
+    if (this.readOnly || i < 0 || j < i) return;
+    this.checkpoint('structure');
+    const lines = this.blocks.slice(i, j + 1);
+    const g = lines[0].groupId;
+    if (g && lines.every((b) => b.groupId === g)) {
+      for (const id of this.unitOf(lines[0].id)) this.setGroup(this.block(id)!, null);
+    } else {
+      const id = uuidv7();
+      lines.forEach((b) => this.setGroup(b, id));
+      this.fixSplitGroups();
+    }
+    this.requestFocus(r.startId, r.start, r.end, r.endId);
+  }
+
+  /** Czy linia jest w bloku (do stanu przycisku). */
+  inGroup(id: string | null): boolean {
+    return !!(id && this.block(id)?.groupId);
+  }
+
+  private setGroup(b: EditorBlock, groupId: string | null) {
+    if (b.groupId === groupId) return;
+    b.groupId = groupId;
+    this.cancelTextSave(b.id);
+    this.enqueue(b.id, () => this.repo.updateBlock(this.noteId, b.id, { groupId }));
+  }
+
+  /** Blok przecięty na dwie części (np. środek zaznaczony jako nowy blok) — druga część dostaje własne id. */
+  private fixSplitGroups() {
+    const seen = new Set<string>();
+    let prev: string | null = null;
+    let renamed: string | null = null;
+    for (const b of this.blocks) {
+      const g = b.groupId;
+      if (g && g === prev) {
+        if (renamed) this.setGroup(b, renamed);
+        continue;
+      }
+      renamed = null;
+      prev = g;
+      if (!g) continue;
+      if (seen.has(g)) {
+        renamed = uuidv7();
+        this.setGroup(b, renamed);
+      }
+      seen.add(g);
+    }
+  }
+
+  // ------------------------------------------------------------------ zaznaczenie przez kilka linii
+
+  /** Zwykły tekst zaznaczenia (do schowka): linie rozdzielone znakiem nowej linii. */
+  textOf(r: DocRange): string {
+    const i = this.blocks.findIndex((b) => b.id === r.startId);
+    const j = this.blocks.findIndex((b) => b.id === r.endId);
+    if (i < 0 || j < i) return '';
+    return this.blocks.slice(i, j + 1)
+      .filter((b) => !NON_TEXT_TYPES.has(b.type))
+      .map((b) => {
+        const from = b.id === r.startId ? r.start : 0;
+        const to = b.id === r.endId ? r.end : b.text.length;
+        return b.text.slice(from, to);
+      })
+      .join('\n');
+  }
+
+  /**
+   * Usuwa zaznaczenie: początek pierwszej linii i koniec ostatniej zostają jedną linią, linie pomiędzy znikają.
+   * Zdjęcia i pliki w zaznaczeniu znikają tylko z notatki (załącznik zostaje), więc Cofnij je przywraca.
+   * Zwraca miejsce, w którym stoi teraz kursor.
+   */
+  deleteRange(r: DocRange): { id: string; at: number } | null {
+    const i = this.blocks.findIndex((b) => b.id === r.startId);
+    const j = this.blocks.findIndex((b) => b.id === r.endId);
+    if (this.readOnly || i < 0 || j < i) return null;
+    this.checkpoint('structure');
+    const range = this.blocks.slice(i, j + 1);
+    const textual = range.filter((b) => !NON_TEXT_TYPES.has(b.type));
+    if (textual.length === 0) {
+      range.forEach((b) => this.removeBlock(b.id));
+      if (this.blocks.length === 0) this.appendParagraph();
+      const near = this.blocks[Math.min(i, this.blocks.length - 1)];
+      if (!NON_TEXT_TYPES.has(near.type)) this.requestFocus(near.id, 0);
+      return null;
+    }
+    const first = textual[0];
+    const last = textual[textual.length - 1];
+    const start = first === range[0] ? r.start : 0;
+    const end = last === range[range.length - 1] ? r.end : last.text.length;
+    if (first === last) {
+      const text = first.text.slice(0, start) + first.text.slice(end);
+      first.marks = adjustMarks(first.text, text, first.marks);
+      first.text = text;
+    } else {
+      const [head] = splitMarks(first.marks, start);
+      const [, tail] = splitMarks(last.marks, end);
+      first.text = first.text.slice(0, start) + last.text.slice(end);
+      first.marks = normalizeMarks([...head, ...shiftMarks(tail, start)]);
+    }
+    this.saveText(first.id);
+    for (const b of range) if (b !== first) this.removeBlock(b.id);
+    this.requestFocus(first.id, start);
+    return { id: first.id, at: start };
+  }
+
+  /** Wpisanie / wklejenie w miejsce zaznaczenia (także przez kilka linii) — jeden krok cofania. */
+  replaceRange(r: DocRange, text: string) {
+    if (r.startId === r.endId) {
+      if (text === '\n' && this.block(r.startId)?.type !== 'code') this.split(r.startId, r.start, r.end);
+      else this.paste(r.startId, r.start, r.end, text);
+      return;
+    }
+    this.batch(() => {
+      const at = this.deleteRange(r);
+      if (!at || !text) return;
+      if (text === '\n') this.split(at.id, at.at, at.at);
+      else this.paste(at.id, at.at, at.at, text);
+    });
+  }
+
+  /** Pogrubienie itp. dla zaznaczenia przez kilka linii: wszędzie jest — zdejmuje, inaczej — dodaje. */
+  toggleMarkRange(r: DocRange, type: MarkType) {
+    if (r.startId === r.endId) return this.toggleMark(r.startId, type, r.start, r.end);
+    const parts = this.partsOf(r);
+    if (parts.length === 0) return;
+    const all = parts.every(({ b, from, to }) => to <= from || hasMark(b.marks, type, from, to));
+    this.checkpoint('structure');
+    for (const { b, from, to } of parts) {
+      if (to <= from) continue;
+      const cleared = setMarkValue(b.marks, type, from, to, null);
+      b.marks = all ? cleared : normalizeMarks([...cleared, { type, start: from, end: to }]);
+      this.saveText(b.id);
+    }
+    this.requestFocus(r.startId, r.start, r.end, r.endId);
+  }
+
+  /** Kolor / czcionka / rozmiar dla zaznaczenia (także przez kilka linii). */
+  setStyleRange(r: DocRange, type: ValueMarkType, value: string | null) {
+    const parts = this.partsOf(r);
+    if (parts.length === 0) return;
+    this.checkpoint('structure');
+    for (const { b, from, to } of parts) {
+      if (to <= from) continue;
+      b.marks = setMarkValue(b.marks, type, from, to, value);
+      this.saveText(b.id);
+    }
+    this.requestFocus(r.startId, r.start, r.end, r.endId);
+  }
+
+  /** Linie tekstu w zaznaczeniu z zakresem znaków w każdej z nich. */
+  private partsOf(r: DocRange): { b: EditorBlock; from: number; to: number }[] {
+    const i = this.blocks.findIndex((b) => b.id === r.startId);
+    const j = this.blocks.findIndex((b) => b.id === r.endId);
+    if (i < 0 || j < i) return [];
+    return this.blocks.slice(i, j + 1)
+      .filter((b) => !NON_TEXT_TYPES.has(b.type))
+      .map((b) => ({ b, from: b.id === r.startId ? r.start : 0, to: b.id === r.endId ? r.end : b.text.length }));
+  }
+
+  private batch(fn: () => void) {
+    this.checkpoint('structure');
+    this.inBatch = true;
+    try {
+      fn();
+    } finally {
+      this.inBatch = false;
+    }
   }
 
   // ------------------------------------------------------------------ linki
@@ -323,7 +548,7 @@ export class EditorModel {
       if (this.disposed) break;
       const b: EditorBlock = {
         id: uuidv7(), type: imported.isImage ? 'image' : 'file', level: null, indent: 0, checked: false, text: '',
-        marks: [], conflictOf: null, attachmentId: uuidv7(),
+        marks: [], conflictOf: null, attachmentId: uuidv7(), groupId: null,
       };
       const index = anchor ? this.blocks.findIndex((x) => x.id === anchor) + 1 : 0;
       this.blocks.splice(index, 0, b);
@@ -341,7 +566,7 @@ export class EditorModel {
     } else if (anchor) {
       const p: EditorBlock = {
         id: uuidv7(), type: 'paragraph', level: null, indent: 0, checked: false, text: '', marks: [], conflictOf: null,
-        attachmentId: null,
+        attachmentId: null, groupId: null,
       };
       this.blocks.splice(i + 1, 0, p);
       this.enqueueCreate(anchor, p);
@@ -424,6 +649,14 @@ export class EditorModel {
     const listLike = LIST_TYPES.has(b.type);
     if (!this.lastTyping || this.lastTyping.id !== id) this.checkpoint('structure');
     else this.lastTyping = null; // Enter zaraz po pisaniu cofa się razem z wpisanym tekstem
+    const g = b.groupId;
+    if (g && b.text.length === 0 && !listLike && this.blocks[i + 1]?.groupId !== g && this.blocks[i - 1]?.groupId === g) {
+      // Enter w pustej ostatniej linii bloku wychodzi z bloku (jak z listy)
+      this.setGroup(b, null);
+      this.changed();
+      this.requestFocus(b.id, 0);
+      return;
+    }
     if (listLike && b.text.length === 0) {
       // Enter w pustym punkcie listy kończy listę
       this.changeType(b, 'paragraph', null);
@@ -445,7 +678,7 @@ export class EditorModel {
     lines.forEach((line, n) => {
       const created: EditorBlock = {
         id: uuidv7(), type, level: null, indent: listLike ? b.indent : 0, checked: false, text: line,
-        marks: n === 0 && lines.length === 1 ? afterMarks : [], conflictOf: null, attachmentId: null,
+        marks: n === 0 && lines.length === 1 ? afterMarks : [], conflictOf: null, attachmentId: null, groupId: b.groupId,
       };
       this.blocks.splice(++index, 0, created);
       this.enqueueCreate(anchor.id, created);
@@ -622,16 +855,6 @@ export class EditorModel {
     else if (!this.readOnly) this.requestFocus(this.appendParagraph().id, 0);
   }
 
-  /** Strzałka w górę / w dół na pierwszej / ostatniej linii bloku. */
-  focusSibling(id: string, direction: -1 | 1): boolean {
-    let i = this.blocks.findIndex((x) => x.id === id) + direction;
-    while (this.blocks[i] && NON_TEXT_TYPES.has(this.blocks[i].type)) i += direction;
-    const target = this.blocks[i];
-    if (!target) return false;
-    this.requestFocus(target.id, direction < 0 ? target.text.length : 0);
-    return true;
-  }
-
   togglePin() {
     this.pinned = !this.pinned;
     const value = this.pinned;
@@ -647,6 +870,21 @@ export class EditorModel {
   onFocus(id: string) {
     this.focusedId = id;
     this.changed(); // pasek narzędzi pokazuje stan bloku z kursorem
+  }
+
+  /** Kursor przeszedł do linii `id` (pozycja `at`) — zapis poprzedniej linii, stan paska narzędzi. */
+  caretIn(id: string, at: number) {
+    this.selectionMoved(id, at);
+    if (this.focusedId === id) return;
+    const prev = this.focusedId;
+    this.focusedId = id;
+    if (prev) this.flushText(prev);
+    this.changed();
+  }
+
+  /** Ustawienie kursora z zewnątrz (np. po odtworzeniu widoku). */
+  focusAt(id: string, start: number, end: number = start) {
+    this.requestFocus(id, start, end);
   }
 
   onBlur(id: string) {
@@ -716,6 +954,7 @@ export class EditorModel {
     this.cancelTextSave(b.id);
     const patch = {
       type: b.type, level: b.level, indent: b.indent, checked: b.checked, text: b.text, marks: normalizeMarks(b.marks),
+      groupId: b.groupId,
     };
     this.enqueue(b.id, () => this.repo.updateBlock(this.noteId, b.id, patch));
   }
@@ -723,6 +962,7 @@ export class EditorModel {
   private enqueueCreate(afterId: string | null, b: EditorBlock) {
     const fields = {
       id: b.id, type: b.type, text: b.text, marks: normalizeMarks(b.marks), level: b.level, indent: b.indent,
+      groupId: b.groupId,
     };
     this.enqueue(b.id, () => this.repo.insertBlockAfter(this.noteId, afterId, fields));
   }
@@ -730,7 +970,7 @@ export class EditorModel {
   private appendParagraph(): EditorBlock {
     const b: EditorBlock = {
       id: uuidv7(), type: 'paragraph', level: null, indent: 0, checked: false, text: '', marks: [], conflictOf: null,
-      attachmentId: null,
+      attachmentId: null, groupId: null,
     };
     const after = this.blocks[this.blocks.length - 1]?.id ?? null;
     this.blocks.push(b);
@@ -751,8 +991,8 @@ export class EditorModel {
     return this.ops;
   }
 
-  private requestFocus(id: string, start: number, end: number = start) {
-    this.focus = { id, start, end, token: ++focusToken };
+  private requestFocus(id: string, start: number, end: number = start, endId?: string) {
+    this.focus = { id, start, end, endId: endId && endId !== id ? endId : undefined, token: ++focusToken };
     this.changed();
   }
 
@@ -798,7 +1038,7 @@ export class EditorModel {
 function toEditor(r: BlockRecord): EditorBlock {
   return {
     id: r.id, type: r.type, level: r.level, indent: r.indent, checked: r.checked, text: r.text,
-    marks: r.marks ?? [], conflictOf: r.conflictOf, attachmentId: r.attachmentId,
+    marks: r.marks ?? [], conflictOf: r.conflictOf, attachmentId: r.attachmentId, groupId: r.groupId ?? null,
   };
 }
 

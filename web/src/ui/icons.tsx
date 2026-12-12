@@ -47,3 +47,5 @@ export const StrikeIcon = icon(<path d="M4 12h16M16 6.5A4 4 0 0012 5c-2.5 0-4 1.
 export const ColorIcon = icon(<><path d="M6 16L12 4l6 12M8.5 11h7" /><path d="M4 20h16" strokeWidth="3" stroke="#d14b3c" /></>);
 export const FontIcon = icon(<path d="M3 18l5-12 5 12M5 14h6M15 18v-5a2.5 2.5 0 015 0v5M20 15.5h-5" />);
 export const SizeIcon = icon(<path d="M4 7V5h10v2M9 5v14M7 19h4M14 12v-1h7v1M17.5 11v8M16 19h3" />);
+export const GroupIcon = icon(<><rect x="4" y="5" width="16" height="14" rx="2" /><path d="M8 10h8M8 14h5" /></>);
+export const LinesIcon = icon(<path d="M9 6h11M9 12h11M9 18h11M4 5v2M4 11v2M4 17v2" />);

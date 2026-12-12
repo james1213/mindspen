@@ -97,6 +97,8 @@ data class BlockRecord(
     val language: String? = null,
     val attachmentId: String? = null,
     val conflictOf: String? = null,
+    /** Grupa linii („blok” do przesuwania); null = zwykły ciągły tekst. */
+    val groupId: String? = null,
     val contentVersion: Long = 0,
     val version: Long = 0,
     val seq: Long = 0,

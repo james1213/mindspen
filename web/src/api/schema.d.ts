@@ -676,6 +676,11 @@ export interface components {
              */
             conflictOf: string | null;
             /**
+             * Format: uuid
+             * @description Grupa („blok” w interfejsie): sąsiednie bloki z tym samym groupId tworzą jeden fragment, który przesuwa się w całości. null = poza grupą.
+             */
+            groupId: string | null;
+            /**
              * Format: int64
              * @description Wersja, w której ostatnio zmieniły się `text`/`marks` (nadaje serwer)
              */
@@ -847,6 +852,8 @@ export interface components {
             attachmentId?: string | null;
             /** Format: uuid */
             conflictOf?: string | null;
+            /** Format: uuid */
+            groupId?: string | null;
             /** Format: date-time */
             createdAt?: string;
             deleted?: boolean;

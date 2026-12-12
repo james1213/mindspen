@@ -355,6 +355,16 @@ const SCENARIOS = [
       push(ANNA, change(3, 'note', SHOPPING, 3, { title: 'x'.repeat(201) })),
     ],
   },
+  {
+    name: '29-block-group',
+    description: 'Anna łączy dwie linie w grupę (wspólny groupId), a potem wyjmuje jedną z grupy (null).',
+    when: [
+      push(ANNA,
+        change(1, 'block', B_MILK, 1, { groupId: uid('8009', 1) }),
+        change(2, 'block', B_BREAD, 1, { groupId: uid('8009', 1) })),
+      push(ANNA, change(3, 'block', B_BREAD, 2, { groupId: null })),
+    ],
+  },
 ];
 
 function buildScenario({ name, description, when }) {

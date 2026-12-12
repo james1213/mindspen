@@ -27,7 +27,7 @@ final class PatchValidator {
             "font", Set.of("serif", "mono", "hand"),
             "size", Set.of("small", "large", "huge"));
     private static final Set<String> UUID_FIELDS = Set.of("notebookId", "noteId", "tagId");
-    private static final Set<String> NULLABLE_UUID_FIELDS = Set.of("attachmentId", "conflictOf");
+    private static final Set<String> NULLABLE_UUID_FIELDS = Set.of("attachmentId", "conflictOf", "groupId");
 
     private PatchValidator() {
     }

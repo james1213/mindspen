@@ -77,6 +77,8 @@ export interface BlockRecord extends Meta {
   language: string | null;
   attachmentId: string | null;
   conflictOf: string | null;
+  /** Grupa linii („blok” w interfejsie), przesuwana w całości; null = zwykły ciągły tekst. */
+  groupId: string | null;
   contentVersion: number;
 }
 
@@ -130,7 +132,7 @@ export const PATCH_FIELDS: Record<Exclude<Entity, 'notebookMember'>, readonly st
   note: ['notebookId', 'title', 'pinned', 'trashedAt', 'editedAt', 'createdAt', 'deleted'],
   block: [
     'noteId', 'position', 'type', 'text', 'marks', 'level', 'indent', 'checked', 'language',
-    'attachmentId', 'conflictOf', 'createdAt', 'deleted',
+    'attachmentId', 'conflictOf', 'groupId', 'createdAt', 'deleted',
   ],
   tag: ['name', 'createdAt', 'deleted'],
   noteTag: ['noteId', 'tagId', 'createdAt', 'deleted'],
@@ -146,7 +148,7 @@ const DEFAULTS: Record<Entity, Record<string, unknown>> = {
   note: { title: null, pinned: false, trashedAt: null },
   block: {
     type: 'paragraph', text: '', marks: [], level: null, indent: 0, checked: false, language: null,
-    attachmentId: null, conflictOf: null, contentVersion: 0,
+    attachmentId: null, conflictOf: null, groupId: null, contentVersion: 0,
   },
   tag: {},
   noteTag: {},

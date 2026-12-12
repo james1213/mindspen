@@ -9,12 +9,23 @@ import type { BlockType, MarkType } from '../../data/records';
 import {
   BackIcon, BoldIcon, CheckListIcon, HeadingIcon, InboxIcon, ItalicIcon, ListIcon, NotebookIcon, NumberedIcon, PaperclipIcon,
   PinIcon, RestoreIcon, TrashIcon, UsersIcon, LinkIcon, IndentIcon, OutdentIcon, UndoIcon, RedoIcon, UnderlineIcon, StrikeIcon,
-  ColorIcon, FontIcon, SizeIcon,
+  ColorIcon, FontIcon, SizeIcon, GroupIcon, LinesIcon,
 } from '../icons';
-import { BlockView } from './BlockView';
+import { NoteDocument, type DropTarget, type EditorMode } from './NoteDocument';
 import { TitleField } from './TitleField';
-import { getSelection } from './dom';
-import { EditorModel, LIST_TYPES, type EditorBlock } from './editorModel';
+import { docRoot, getDocSelection, type DocSelection } from './dom';
+import { EditorModel, LIST_TYPES } from './editorModel';
+
+const MODE_KEY = 'mindspen.editorMode';
+
+/** Tryb edytora zapamiętany na tym urządzeniu (domyślnie ciągły tekst). */
+function useEditorMode(): [EditorMode, (m: EditorMode) => void] {
+  const [mode, setMode] = useState<EditorMode>(() => (localStorage.getItem(MODE_KEY) === 'lines' ? 'lines' : 'text'));
+  return [mode, (m) => {
+    localStorage.setItem(MODE_KEY, m);
+    setMode(m);
+  }];
+}
 
 interface Props {
   noteId: string;
@@ -70,11 +81,14 @@ function EditorBody({ model, note, notebook, notebooks, trashed, onBack, onTrash
   const readOnly = model.readOnly;
   const [moveOpen, setMoveOpen] = useState(false);
   const [link, setLink] = useState<{ id: string; start: number; end: number; href: string } | null>(null);
-  const [drop, setDrop] = useState<{ id: string; after: boolean } | null>(null);
+  const [drop, setDrop] = useState<DropTarget | null>(null);
+  const [mode, setMode] = useEditorMode();
   const isBlockDrag = (e: DragEvent) => [...e.dataTransfer.types].includes('application/x-mindspen-block');
 
   /** Okno linku: dla zaznaczenia albo dla linku pod kursorem. */
-  const openLink = (id: string, start: number, end: number) => {
+  const openLink = (r: DocSelection) => {
+    if (r.startId !== r.endId) return onMessage('Link można dodać w obrębie jednej linii.');
+    const { startId: id, start, end } = r;
     const existing = model.linkAt(id, start);
     if (start === end && existing) setLink({ id, start: existing.start, end: existing.end, href: existing.href ?? '' });
     else if (start < end) setLink({ id, start, end, href: existing?.href ?? '' });
@@ -91,18 +105,15 @@ function EditorBody({ model, note, notebook, notebooks, trashed, onBack, onTrash
     if (files.length > 0) void model.addFiles(files, afterId === undefined ? model.focusedId : afterId).then(fileErrors);
   };
   const hasFiles = (e: DragEvent) => [...e.dataTransfer.types].includes('Files');
-  const numbers = listNumbers(model.blocks);
 
-  /** Zaznaczenie w bloku z kursorem — dla przycisków formatowania. */
+  /** Zaznaczenie w notatce (może obejmować kilka linii) — dla przycisków formatowania. */
   const selection = () => {
-    const id = model.focusedId;
-    const el = id ? document.querySelector<HTMLElement>(`[data-block-id="${id}"] .ce`) : null;
-    const sel = el ? getSelection(el) : null;
-    return id && sel ? { id, ...sel } : null;
+    const root = docRoot();
+    return root ? getDocSelection(root) : null;
   };
   const mark = (type: MarkType) => {
     const s = selection();
-    if (s) model.toggleMark(s.id, type, s.start, s.end);
+    if (s) model.toggleMarkRange(s, type);
   };
   const blockType = (type: BlockType, level: number | null = null) => model.toggleType(type, level);
   const focused = model.block(model.focusedId ?? '');
@@ -145,13 +156,13 @@ function EditorBody({ model, note, notebook, notebooks, trashed, onBack, onTrash
           {STYLE_MENUS.map((menu) => (
             <StyleMenu key={menu.type} menu={menu} onPick={(value) => {
               const s = selection();
-              if (!s || s.start === s.end) return onMessage('Zaznacz tekst, który chcesz zmienić.');
-              model.setStyle(s.id, menu.type, s.start, s.end, value);
+              if (!s || (s.startId === s.endId && s.start === s.end)) return onMessage('Zaznacz tekst, który chcesz zmienić.');
+              model.setStyleRange(s, menu.type, value);
             }} />
           ))}
           <ToolButton label="Link (Ctrl+K)" onClick={() => {
             const s = selection();
-            if (s) openLink(s.id, s.start, s.end);
+            if (s) openLink(s);
             else onMessage('Zaznacz tekst, który ma stać się linkiem.');
           }}>
             <LinkIcon />
@@ -166,6 +177,19 @@ function EditorBody({ model, note, notebook, notebooks, trashed, onBack, onTrash
               </ToolButton>
             </>
           )}
+          <span className="toolbar-sep" />
+          <ToolButton label={model.inGroup(model.focusedId) ? 'Rozdziel blok (z powrotem zwykły tekst)' : 'Zrób blok z zaznaczonych linii (do przesuwania)'}
+            active={model.inGroup(model.focusedId)} onClick={() => {
+              const s = selection();
+              if (s) model.toggleGroup(s);
+              else onMessage('Zaznacz linie, które mają stać się blokiem.');
+            }}>
+            <GroupIcon />
+          </ToolButton>
+          <ToolButton label={mode === 'lines' ? 'Każda linia osobno — włączone (kliknij: ciągły tekst)' : 'Każda linia osobno (przesuwanie pojedynczych linii)'}
+            active={mode === 'lines'} onClick={() => setMode(mode === 'lines' ? 'text' : 'lines')}>
+            <LinesIcon />
+          </ToolButton>
           <span className="toolbar-sep" />
           <ToolButton label="Cofnij (Ctrl+Z)" disabled={!model.canUndo} onClick={() => model.undo()}>
             <UndoIcon />
@@ -239,13 +263,13 @@ function EditorBody({ model, note, notebook, notebooks, trashed, onBack, onTrash
         onDragOver={(e) => {
           if (readOnly) return;
           if (isBlockDrag(e)) {
-            // Przeciąganie bloku: linia pokazuje, gdzie trafi (nad albo pod blokiem pod kursorem)
+            // Przeciąganie linii / bloku: kreska pokazuje, gdzie trafi (nad albo pod linią albo blokiem pod kursorem)
             e.preventDefault();
-            const row = (e.target as HTMLElement).closest<HTMLElement>('[data-block-id]');
-            if (row) {
-              const r = row.getBoundingClientRect();
-              const next = { id: row.dataset.blockId!, after: e.clientY > r.top + r.height / 2 };
-              if (next.id !== drop?.id || next.after !== drop?.after) setDrop(next);
+            const unit = (e.target as HTMLElement).closest<HTMLElement>('[data-unit]');
+            if (unit) {
+              const r = unit.getBoundingClientRect();
+              const next = { first: unit.dataset.first!, after: e.clientY > r.top + r.height / 2 };
+              if (next.first !== drop?.first || next.after !== drop?.after) setDrop(next);
             }
             return;
           }
@@ -262,10 +286,14 @@ function EditorBody({ model, note, notebook, notebooks, trashed, onBack, onTrash
           const moved = e.dataTransfer.getData('application/x-mindspen-block');
           if (moved) {
             e.preventDefault();
-            if (drop && drop.id !== moved) {
-              const i = model.blocks.findIndex((b) => b.id === drop.id);
-              const afterId = drop.after ? drop.id : (model.blocks[i - 1]?.id ?? null);
-              model.moveBlock(moved, afterId === moved ? (model.blocks[i - 2]?.id ?? null) : afterId);
+            const ids = moved.split(',');
+            if (drop && !ids.includes(drop.first)) {
+              const unit = model.unitOf(drop.first);
+              const i = model.blocks.findIndex((b) => b.id === unit[0]);
+              let afterId = drop.after ? unit[unit.length - 1] : (model.blocks[i - 1]?.id ?? null);
+              // Tuż za przenoszonym — to samo miejsce, tylko liczone od jego początku
+              if (afterId && ids.includes(afterId)) afterId = model.blocks[model.blocks.findIndex((b) => b.id === ids[0]) - 1]?.id ?? null;
+              model.moveUnit(ids, afterId);
             }
             setDrop(null);
             return;
@@ -280,20 +308,7 @@ function EditorBody({ model, note, notebook, notebooks, trashed, onBack, onTrash
       >
         <article className="note" aria-label="Notatka">
           <TitleField model={model} title={note.title} readOnly={readOnly} />
-          {model.blocks.map((b, i) => (
-            <div key={b.id} className={drop?.id === b.id ? (drop.after ? 'drop-after' : 'drop-before') : undefined}>
-            <BlockView
-              model={model}
-              block={b}
-              number={numbers[i]}
-              focus={model.focus}
-              placeholder={i === 0 && model.blocks.length === 1 && !readOnly ? 'Zacznij pisać…' : undefined}
-              onFileErrors={fileErrors}
-              readOnly={readOnly}
-              onLink={openLink}
-            />
-            </div>
-          ))}
+          <NoteDocument model={model} mode={mode} readOnly={readOnly} drop={drop} onFileErrors={fileErrors} onLink={openLink} />
           <div className={`note-end${readOnly ? ' read-only' : ''}`} onClick={() => model.focusEnd()} />
         </article>
       </div>
@@ -394,22 +409,4 @@ function ToolButton(props: {
       {props.children}
     </button>
   );
-}
-
-/** Numeracja list numerowanych: kolejne punkty na tym samym poziomie wcięcia. */
-function listNumbers(blocks: EditorBlock[]): number[] {
-  const counters: number[] = [];
-  return blocks.map((b) => {
-    if (!LIST_TYPES.has(b.type)) {
-      counters.length = 0;
-      return 0;
-    }
-    counters.length = b.indent + 1;
-    if (b.type !== 'numbered') {
-      counters[b.indent] = 0;
-      return 0;
-    }
-    counters[b.indent] = (counters[b.indent] ?? 0) + 1;
-    return counters[b.indent];
-  });
 }

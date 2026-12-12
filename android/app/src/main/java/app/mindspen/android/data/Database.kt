@@ -293,10 +293,10 @@ interface MetaDao {
         SearchEntry::class, TagRecord::class, NoteTagRecord::class, AttachmentRecord::class,
         OutboxEntry::class, SyncMeta::class, PendingUpload::class,
     ],
-    version = 3,
+    version = 4,
     exportSchema = true,
     // 0.2: tabela uploads (pliki czekające na wysyłkę); 0.4: tytuł notatki (notes.title)
-    autoMigrations = [AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3)],
+    autoMigrations = [AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3), AutoMigration(from = 3, to = 4)],
 )
 @TypeConverters(Converters::class)
 abstract class AppDatabase : RoomDatabase() {

@@ -4,12 +4,16 @@ import { db, repo } from '../../container';
 import { formatSize } from '../../core/hash';
 import type { AttachmentRecord } from '../../data/records';
 import { CloseIcon, DownloadIcon, FileIcon } from '../icons';
+import type { UnitProps } from './BlockView';
 import { DragHandle } from './DragHandle';
 import type { EditorBlock, EditorModel } from './editorModel';
 import { saveFile, useFileUrl } from './files';
 
 /** Blok zdjęcia albo pliku: miniatura / karta pliku, wysyłanie, usuwanie, podgląd. */
-export function AttachmentBlock({ model, block, readOnly = false }: { model: EditorModel; block: EditorBlock; readOnly?: boolean }) {
+export function AttachmentBlock({ model, block, readOnly = false, unit, handle = true }: {
+  model: EditorModel; block: EditorBlock; readOnly?: boolean; unit?: UnitProps; handle?: boolean;
+}) {
+  const extra = unit?.className ?? '';
   const attachment = useLiveQuery(
     () => (block.attachmentId ? repo.attachment(block.attachmentId).then((a) => a ?? null) : Promise.resolve(null)),
     [block.attachmentId],
@@ -27,10 +31,12 @@ export function AttachmentBlock({ model, block, readOnly = false }: { model: Edi
     </button>
   );
 
-  if (attachment === undefined) return <div className="block block-attachment" data-block-id={block.id} />;
+  if (attachment === undefined) {
+    return <div {...unit} className={`block block-attachment ${extra}`} data-block-id={block.id} contentEditable={false} />;
+  }
   if (attachment === null) {
     return (
-      <div className="block block-attachment missing" data-block-id={block.id}>
+      <div {...unit} className={`block block-attachment missing ${extra}`} data-block-id={block.id} contentEditable={false}>
         <span>Załącznik jest niedostępny (jeszcze się synchronizuje albo został usunięty).</span>
         {remove}
       </div>
@@ -38,8 +44,9 @@ export function AttachmentBlock({ model, block, readOnly = false }: { model: Edi
   }
 
   return (
-    <div className={`block block-attachment block-${block.type}`} data-block-id={block.id}>
-      {!readOnly && <DragHandle id={block.id} />}
+    <div {...unit} className={`block block-attachment block-${block.type} ${extra}`} data-block-id={block.id}
+      contentEditable={false}>
+      {!readOnly && handle && <DragHandle ids={[block.id]} />}
       {block.type === 'image'
         ? <ImageView attachment={attachment} onOpen={() => setPreview(true)} />
         : <FileCard attachment={attachment} />}

@@ -103,3 +103,82 @@ describe('przenoszenie bloków i linki', () => {
     expect((await repo.blocks(noteId))[0].marks).toEqual([]);
   });
 });
+
+describe('Ciągły tekst: zaznaczenie przez kilka linii', () => {
+  const ids = () => model.blocks.map((b) => b.id);
+
+  it('usunięcie zaznaczenia łączy początek pierwszej i koniec ostatniej linii; Cofnij przywraca', async () => {
+    const [a, , c] = ids();
+    model.deleteRange({ startId: a, start: 3, endId: c, end: 4 }); // „Pie” + „cia”
+    expect(texts()).toEqual(['Piecia']);
+    await settle();
+    expect(await dbTexts()).toEqual(['Piecia']);
+    model.undo();
+    expect(texts()).toEqual(['Pierwsza', 'Druga', 'Trzecia']);
+    await settle();
+    expect(await dbTexts()).toEqual(['Pierwsza', 'Druga', 'Trzecia']);
+  });
+
+  it('wpisanie w zaznaczenie przez kilka linii to jeden krok cofania; kopiowanie daje tekst z nowymi liniami', () => {
+    const [a, b] = ids();
+    expect(model.textOf({ startId: a, start: 5, endId: b, end: 2 })).toBe('sza\nDr');
+    model.replaceRange({ startId: a, start: 5, endId: b, end: 2 }, 'X\nY');
+    expect(texts()).toEqual(['PierwX', 'Yuga', 'Trzecia']);
+    model.undo();
+    expect(texts()).toEqual(['Pierwsza', 'Druga', 'Trzecia']);
+  });
+
+  it('pogrubienie przez kilka linii; drugi raz zdejmuje', () => {
+    const [a, b] = ids();
+    const r = { startId: a, start: 5, endId: b, end: 2 };
+    model.toggleMarkRange(r, 'bold');
+    expect(model.blocks[0].marks).toEqual([{ type: 'bold', start: 5, end: 8 }]);
+    expect(model.blocks[1].marks).toEqual([{ type: 'bold', start: 0, end: 2 }]);
+    model.toggleMarkRange(r, 'bold');
+    expect(model.blocks[0].marks).toEqual([]);
+    expect(model.blocks[1].marks).toEqual([]);
+  });
+});
+
+describe('Bloki (grupy linii)', () => {
+  const ids = () => model.blocks.map((b) => b.id);
+
+  it('zaznaczone linie stają się blokiem, który przesuwa się w całości; Enter w nim dziedziczy blok', async () => {
+    const [a, b, c] = ids();
+    model.toggleGroup({ startId: b, start: 0, endId: c, end: 0 });
+    const g = model.blocks[1].groupId;
+    expect(g).not.toBeNull();
+    expect(model.blocks[2].groupId).toBe(g);
+    expect(model.blocks[0].groupId).toBeNull();
+    model.moveBy(b, -1);
+    expect(texts()).toEqual(['Druga', 'Trzecia', 'Pierwsza']);
+    expect(model.unitOf(c)).toEqual([b, c]);
+    model.split(c, 7, 7);
+    expect(model.blocks[2].groupId).toBe(g);
+    // Enter w pustej ostatniej linii bloku wychodzi z bloku
+    model.split(model.blocks[2].id, 0, 0);
+    expect(model.blocks[2].groupId).toBeNull();
+    await settle();
+    expect((await repo.blocks(noteId)).map((x) => x.groupId)).toEqual([g, g, null, null]);
+    expect(a).toBe(model.blocks[3].id);
+  });
+
+  it('użycie w bloku rozdziela cały blok; zaznaczenie zachodzące na blok tworzy nowy blok', () => {
+    const [a, b, c] = ids();
+    model.toggleGroup({ startId: a, start: 0, endId: c, end: 0 });
+    model.split(c, 7, 7); // czwarta linia dziedziczy blok
+    const d = model.blocks[3].id;
+    expect(model.unitOf(a)).toEqual([a, b, c, d]);
+    model.toggleGroup({ startId: c, start: 0, endId: d, end: 0 }); // przycisk „Rozdziel blok”
+    expect(model.blocks.map((x) => x.groupId)).toEqual([null, null, null, null]);
+    model.toggleGroup({ startId: a, start: 0, endId: b, end: 0 });
+    const g1 = model.blocks[0].groupId;
+    model.toggleGroup({ startId: b, start: 0, endId: c, end: 1 }); // b z bloku + c spoza → nowy blok b–c
+    const [ga, gb, gc, gd] = model.blocks.map((x) => x.groupId);
+    expect(ga).toBe(g1);
+    expect(gb).toBe(gc);
+    expect(gb).not.toBe(g1);
+    expect(gd).toBeNull();
+    expect(model.unitOf(a)).toEqual([a]);
+  });
+});

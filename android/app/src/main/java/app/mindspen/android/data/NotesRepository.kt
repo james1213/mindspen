@@ -194,6 +194,7 @@ class NotesRepository(
     suspend fun insertBlockAfter(
         noteId: String, afterBlockId: String?, type: String, text: String, marks: List<Mark> = emptyList(),
         level: Int? = null, indent: Int = 0, id: String = Ids.v7(), attachmentId: String? = null, checked: Boolean = false,
+        groupId: String? = null,
     ): BlockRecord {
         val blocks = db.blocks().forNote(noteId)
         val index = blocks.indexOfFirst { it.id == afterBlockId }
@@ -209,7 +210,7 @@ class NotesRepository(
             obj(
                 "id" to id, "noteId" to noteId, "position" to position, "type" to type, "text" to text,
                 "marks" to AppJson.encodeToJsonElement(marks), "level" to level, "indent" to indent,
-                "attachmentId" to attachmentId, "checked" to checked,
+                "attachmentId" to attachmentId, "checked" to checked, "groupId" to groupId,
             ),
         )
         touch(noteId)

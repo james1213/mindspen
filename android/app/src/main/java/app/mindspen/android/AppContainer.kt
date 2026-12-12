@@ -33,6 +33,7 @@ class AppContainer(context: Context) {
         .build()
     val session = SessionStore(context, KeystoreCipher())
     val theme = app.mindspen.android.ui.ThemeStore(context)
+    val editorMode = app.mindspen.android.ui.editor.EditorModeStore(context)
     val db = AppDatabase.create(context)
     val store = LocalStore(db) { session.current()?.userId ?: "" }
     val api = ApiClient(http, session)

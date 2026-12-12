@@ -235,7 +235,7 @@ export class NotesRepo {
     afterBlockId: string | null,
     fields: {
       id: string; type: BlockType; text: string; marks: Mark[]; level: number | null; indent: number;
-      attachmentId?: string | null; checked?: boolean;
+      attachmentId?: string | null; checked?: boolean; groupId?: string | null;
     },
   ): Promise<void> {
     await this.store.tx(async () => {

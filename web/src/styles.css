@@ -405,3 +405,10 @@ a { color: var(--accent); }
 /* Menu koloru/czcionki/rozmiaru w pasku narzędzi: pasek na telefonie przewija się w bok (overflow), więc menu
    wychodzi poza niego (fixed, w miejscu przycisku w poziomie) */
 .toolbar .menu { position: fixed; top: 52px; left: auto; }
+
+/* cała notatka to jedno pole edycji; bloki (grupy linii) w ramce */
+.doc { outline: none; white-space: normal; }
+.group { position: relative; border: 1px solid var(--line); border-radius: 10px; padding: 6px 12px; margin: 8px 0 8px -13px; }
+.group > .drag-handle { top: 8px; left: -27px; }
+.group:hover > .drag-handle { opacity: .7; }
+.doc.composing .ce.empty::before { content: none; }

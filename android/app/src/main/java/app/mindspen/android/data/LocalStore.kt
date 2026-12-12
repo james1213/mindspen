@@ -33,7 +33,7 @@ class LocalStore(
             "note" to setOf("notebookId", "title", "pinned", "trashedAt", "editedAt", "createdAt", "deleted"),
             "block" to setOf(
                 "noteId", "position", "type", "text", "marks", "level", "indent", "checked", "language",
-                "attachmentId", "conflictOf", "createdAt", "deleted",
+                "attachmentId", "conflictOf", "groupId", "createdAt", "deleted",
             ),
             "tag" to setOf("name", "createdAt", "deleted"),
             "noteTag" to setOf("noteId", "tagId", "createdAt", "deleted"),

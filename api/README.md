@@ -72,7 +72,7 @@ Każdy synchronizowany rekord ma wspólne pola meta:
 | `notebook` | `kind` (`inbox`/`regular`), `name`, `icon`, `ownerId` | Każdy użytkownik ma dokładnie jedną **Skrzynkę** (`inbox`), tworzoną przez serwer przy rejestracji; nie da się jej usunąć ani udostępnić |
 | `notebookMember` | `notebookId`, `userId`, `role`, `displayName` | Tylko do odczytu przez synchronizację; zmienia się przez `/notebooks/{id}/members` |
 | `note` | `notebookId`, `title`, `pinned`, `trashedAt`, `editedAt` | `title` = tytuł nadany przez użytkownika (do 200 znaków); `null` = tytułem jest pierwsza niepusta linijka notatki (tak jest domyślnie) |
-| `block` | `noteId`, `position`, `type`, `text`, `marks`, `level`, `indent`, `checked`, `language`, `attachmentId`, `conflictOf`, `contentVersion` | Patrz rozdział 4 |
+| `block` | `noteId`, `position`, `type`, `text`, `marks`, `level`, `indent`, `checked`, `language`, `attachmentId`, `conflictOf`, `groupId`, `contentVersion` | Patrz rozdział 4 |
 | `tag` | `ownerId`, `name` | Tagi są **prywatne** dla użytkownika |
 | `noteTag` | `ownerId`, `noteId`, `tagId` | Id wyliczane (rozdział 2) |
 | `attachment` | `noteId`, `sha256`, `mimeType`, `fileName`, `size`, `width`, `height`, `thumbnailSha256` | Metadane pliku; same bajty — rozdział 7 |
@@ -110,6 +110,10 @@ Notatka to uporządkowana lista bloków.
 | `divider` | — (`text` pusty) |
 | `image` | `attachmentId`; `text` = podpis |
 | `file` | `attachmentId`; `text` = podpis |
+
+Każdy blok może mieć `groupId` (uuid albo null). Sąsiednie bloki z tym samym `groupId` tworzą grupę — w interfejsie
+to „blok” tekstu, który użytkownik zaznaczył i przesuwa w całości; pozostałe linie notatki to zwykły ciągły tekst.
+Klient nadaje nowy `groupId` przy tworzeniu grupy, a nowe linie dopisane wewnątrz grupy dziedziczą go.
 
 ### Formatowanie w tekście (`marks`)
 

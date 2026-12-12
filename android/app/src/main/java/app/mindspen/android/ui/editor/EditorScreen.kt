@@ -66,6 +66,23 @@ import androidx.compose.material.icons.filled.FormatColorText
 import androidx.compose.material.icons.filled.FormatSize
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.unit.em
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.filled.ArrowDownward
+import androidx.compose.material.icons.filled.ArrowUpward
+import androidx.compose.material.icons.filled.CheckBoxOutlineBlank
+import androidx.compose.material.icons.filled.CropFree
+import androidx.compose.material.icons.filled.ViewAgenda
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.ParagraphStyle
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.style.TextIndent
+import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.text.input.insert
+import app.mindspen.android.data.NotesRepository
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -133,8 +150,11 @@ import app.mindspen.android.AppContainer
 @Composable
 fun EditorScreen(container: AppContainer, noteId: String, isNew: Boolean, onBack: () -> Unit) {
     val vm: EditorViewModel = viewModel(key = noteId) {
-        EditorViewModel(container.notes, container.scope, noteId, isNew, container.importer::import)
+        EditorViewModel(container.notes, container.scope, noteId, isNew, container.importer::import,
+            linesMode = container.editorMode.lines.value)
     }
+    val linesMode by container.editorMode.lines.collectAsStateWithLifecycle()
+    LaunchedEffect(linesMode) { vm.updateLinesMode(linesMode) }
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     val note by remember(noteId) { container.db.notes().observe(noteId) }.collectAsStateWithLifecycle(initialValue = null)
@@ -198,12 +218,54 @@ fun EditorScreen(container: AppContainer, noteId: String, isNew: Boolean, onBack
             val reorder = rememberReorderableLazyListState(listState) { from, to ->
                 val fromId = from.key as? String
                 val toId = to.key as? String
-                if (fromId != null && toId != null && vm.blocks.any { it.id == toId }) vm.dragMove(fromId, toId)
+                if (fromId == null || toId == null) return@rememberReorderableLazyListState
+                if (vm.linesMode) {
+                    if (vm.blocks.any { it.id == toId }) vm.dragMove(fromId, toId)
+                } else if (vm.items.any { it.key == toId }) {
+                    vm.dragMoveItem(fromId, toId)
+                }
             }
+            val numbers = listNumbers(vm.blocks)
             LazyColumn(state = listState, modifier = Modifier.weight(1f).fillMaxWidth(),
                 contentPadding = PaddingValues(start = 4.dp, end = 20.dp)) {
                 item(key = "title") { Box(Modifier.padding(start = 20.dp)) { TitleField(vm) } }
-                itemsIndexed(vm.blocks, key = { _, b -> b.id }) { index, block ->
+                if (!vm.linesMode) {
+                    // Ciągły tekst: pola z wieloma liniami; przeciągać można bloki (ramki) oraz zdjęcia i pliki
+                    itemsIndexed(vm.items, key = { _, it -> it.key }) { _, item ->
+                        ReorderableItem(reorder, key = item.key) { dragging ->
+                            val block = (item as? BlockItem)?.block
+                            val movable = !vm.readOnly && when (item) {
+                                is RunItem -> vm.block(item.run.ids.firstOrNull())?.groupId != null
+                                is BlockItem -> item.block.type in NotesRepository.NON_TEXT
+                            }
+                            Row(
+                                verticalAlignment = Alignment.Top,
+                                modifier = Modifier.then(if (dragging) Modifier.background(MaterialTheme.colorScheme.surfaceContainerHigh) else Modifier),
+                            ) {
+                                if (movable) {
+                                    Icon(
+                                        Icons.Default.DragIndicator, "Przeciągnij, aby przenieść",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
+                                        modifier = Modifier.padding(top = 12.dp).size(20.dp).draggableHandle(
+                                            onDragStarted = { vm.beginDrag(); vm.beginItemDrag() },
+                                            onDragStopped = { vm.endItemDrag(item.key) },
+                                        ),
+                                    )
+                                } else {
+                                    Spacer(Modifier.width(20.dp))
+                                }
+                                Box(Modifier.weight(1f)) {
+                                    when {
+                                        item is RunItem -> RunField(vm, item.run, numbers)
+                                        block != null && (block.type == "image" || block.type == "file") ->
+                                            AttachmentBlockView(container, vm, block, readOnly = vm.readOnly)
+                                        block != null -> BlockRow(vm, block, number = numbers[block.id] ?: 1)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } else itemsIndexed(vm.blocks, key = { _, b -> b.id }) { index, block ->
                     ReorderableItem(reorder, key = block.id) { dragging ->
                         Row(
                             verticalAlignment = Alignment.Top,
@@ -225,7 +287,15 @@ fun EditorScreen(container: AppContainer, noteId: String, isNew: Boolean, onBack
                                 if (block.type == "image" || block.type == "file") {
                                     AttachmentBlockView(container, vm, block, readOnly = vm.readOnly)
                                 } else {
-                                    BlockRow(vm, block, number = listNumber(vm.blocks, index))
+                                    // Linia w bloku: kreska po lewej
+                                    Row {
+                                        if (block.groupId != null) {
+                                            Box(Modifier.padding(vertical = 4.dp).width(3.dp).height(28.dp)
+                                                .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)))
+                                            Spacer(Modifier.width(6.dp))
+                                        }
+                                        BlockRow(vm, block, number = numbers[block.id] ?: listNumber(vm.blocks, index))
+                                    }
                                 }
                             }
                         }
@@ -286,6 +356,160 @@ private fun Banner(text: String, actions: @Composable () -> Unit) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
             Text(text, style = MaterialTheme.typography.bodyMedium)
             Row { actions() }
+        }
+    }
+}
+
+/** Numery punktów list numerowanych (kolejne bloki „numbered” na tym samym wcięciu). */
+private fun listNumbers(blocks: List<EditorBlock>): Map<String, Int> =
+    blocks.withIndex().filter { it.value.type == "numbered" }.associate { (i, b) -> b.id to listNumber(blocks, i) }
+
+/** Wcięcie tekstu linii w polu ciągłego tekstu (miejsce na znacznik listy) — w sp. */
+private fun runIndent(b: EditorBlock): Int = when (b.type) {
+    "bullet", "numbered", "checkbox" -> b.indent * 20 + 26
+    "quote" -> 16
+    else -> 0
+}
+
+/**
+ * Położenie linii w wyświetlanym tekście pola. Znaki nowej linii pokazujemy jako niewidoczny znak tej samej długości
+ * (linie dzielą style akapitów — sam znak nowej linii w stylu akapitu dawałby dodatkową pustą linię), a pusta
+ * ostatnia linia dostaje niewidoczny znak, żeby kursor stał w nowej linii.
+ */
+private class RunLineGeo(val block: EditorBlock, val start: Int, val length: Int, val paragraphEnd: Int, val filler: Boolean)
+
+private fun runGeometry(vm: EditorViewModel, run: TextRun, text: String): List<RunLineGeo> {
+    val lines = text.split('\n')
+    val out = mutableListOf<RunLineGeo>()
+    var start = 0
+    lines.forEachIndexed { k, line ->
+        val last = k == lines.lastIndex
+        val b = vm.block(run.ids.getOrNull(k))
+        val filler = last && line.isEmpty()
+        val paragraphEnd = start + line.length + 1 // znak końca linii albo niewidoczny znak pustej ostatniej linii
+        if (b != null) out += RunLineGeo(b, start, line.length, if (last && !filler) start + line.length else paragraphEnd, filler)
+        start += line.length + 1
+    }
+    return out
+}
+
+/** Wygląd pola ciągłego tekstu: styl każdej linii (nagłówek, cytat, wcięcie listy) i formatowanie w tekście. */
+private fun runOutput(
+    vm: EditorViewModel, run: TextRun, dark: Boolean, colors: androidx.compose.material3.ColorScheme,
+    typography: androidx.compose.material3.Typography,
+) = OutputTransformation {
+    val raw = asCharSequence().toString()
+    val geo = runGeometry(vm, run, raw)
+    raw.forEachIndexed { i, c -> if (c == '\n') replace(i, i + 1, "\u200B") }
+    if (raw.isEmpty() || raw.endsWith('\n')) insert(raw.length, "\u200B")
+    for (g in geo) {
+        val b = g.block
+        val start = g.start
+        val end = g.start + g.length
+        // Każda linia to osobny akapit z tą samą wysokością linii i wcięciem na znacznik listy
+        val lineHeight = when (b.type) {
+            "heading" -> when (b.level) { 1 -> typography.headlineSmall; 2 -> typography.titleLarge; else -> typography.titleMedium }.lineHeight
+            else -> typography.bodyLarge.lineHeight
+        }
+        val indent = runIndent(b)
+        if (g.paragraphEnd > start) {
+            addStyle(ParagraphStyle(textIndent = TextIndent(indent.sp, indent.sp), lineHeight = lineHeight), start, g.paragraphEnd.coerceAtMost(length))
+        }
+        if (end <= start) continue
+        when (b.type) {
+            "heading" -> {
+                val t = when (b.level) { 1 -> typography.headlineSmall; 2 -> typography.titleLarge; else -> typography.titleMedium }
+                addStyle(SpanStyle(fontSize = t.fontSize, fontWeight = FontWeight.SemiBold), start, end)
+            }
+            "quote" -> addStyle(SpanStyle(fontStyle = FontStyle.Italic, color = colors.onSurfaceVariant), start, end)
+            "checkbox" -> if (b.checked) addStyle(SpanStyle(textDecoration = TextDecoration.LineThrough, color = colors.onSurfaceVariant), start, end)
+        }
+        for (m in b.marks) {
+            val s = (start + m.start).coerceIn(start, end)
+            val e = (start + m.end).coerceIn(start, end)
+            if (e > s) markStyle(m, dark)?.let { addStyle(it, s, e) }
+        }
+    }
+}
+
+/** Pole ciągłego tekstu: kolejne linie notatki w jednym polu — zaznaczanie działa przez wiele linii. */
+@Composable
+private fun RunField(vm: EditorViewModel, run: TextRun, numbers: Map<String, Int>) {
+    val requester = remember { FocusRequester() }
+    LaunchedEffect(vm.focus) {
+        val f = vm.focus
+        if (f != null && f.blockId == run.key) {
+            requester.requestFocus()
+            vm.consumeFocus(f)
+        }
+    }
+    LaunchedEffect(run) { snapshotFlow { run.state.selection }.collect { vm.caretMoved(run) } }
+    val colors = MaterialTheme.colorScheme
+    val typography = MaterialTheme.typography
+    val dark = colors.background.luminance() < 0.5f
+    var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
+    val grouped = vm.block(run.ids.firstOrNull())?.groupId != null
+    Box(
+        Modifier.fillMaxWidth().then(
+            if (grouped) Modifier.padding(vertical = 4.dp).border(1.dp, colors.outlineVariant, RoundedCornerShape(10.dp))
+                .padding(horizontal = 10.dp) else Modifier,
+        ),
+    ) {
+        BasicTextField(
+            state = run.state,
+            readOnly = vm.readOnly,
+            inputTransformation = vm.runTransformation(run),
+            outputTransformation = remember(run, dark, colors, typography) { runOutput(vm, run, dark, colors, typography) },
+            textStyle = typography.bodyLarge.copy(color = colors.onSurface),
+            cursorBrush = SolidColor(colors.primary),
+            onTextLayout = { getResult -> layout = getResult() },
+            modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp)
+                .focusRequester(requester)
+                .onFocusChanged { vm.onRunFocusChanged(run, it.isFocused) }
+                .onPreviewKeyEvent { e ->
+                    if (e.type == KeyEventType.KeyDown && e.key == Key.Backspace && run.state.selection == TextRange(0)) {
+                        vm.block(run.ids.firstOrNull())?.let(vm::onBackspaceAtStart)
+                        true
+                    } else {
+                        false
+                    }
+                },
+        )
+        layout?.let { RunMarkers(vm, run, it, numbers) }
+    }
+}
+
+/** Znaczniki list, pola wyboru i kreski cytatów obok linii pola ciągłego tekstu. */
+@Composable
+private fun RunMarkers(vm: EditorViewModel, run: TextRun, layout: TextLayoutResult, numbers: Map<String, Int>) {
+    val density = LocalDensity.current
+    val colors = MaterialTheme.colorScheme
+    val textLength = layout.layoutInput.text.length
+    for (g in runGeometry(vm, run, run.state.text.toString())) {
+        val b = g.block
+        if (b.type !in setOf("bullet", "numbered", "checkbox", "quote")) continue
+        if (g.start > textLength) continue
+        val firstLine = layout.getLineForOffset(g.start.coerceIn(0, textLength))
+        val lastLine = layout.getLineForOffset((g.start + maxOf(g.length - 1, 0)).coerceIn(0, textLength))
+        val top = with(density) { layout.getLineTop(firstLine).toDp() } + 6.dp
+        val height = with(density) {
+            (if (b.type == "quote") layout.getLineBottom(lastLine) - layout.getLineTop(firstLine)
+            else layout.getLineBottom(firstLine) - layout.getLineTop(firstLine)).toDp()
+        }
+        val x = with(density) { (b.indent * 20).sp.toDp() }
+        val width = with(density) { 24.sp.toDp() }
+        Box(Modifier.offset(x = if (b.type == "quote") 2.dp else x, y = top).width(width).height(height), contentAlignment = Alignment.CenterStart) {
+            when (b.type) {
+                "bullet" -> Text("•", style = MaterialTheme.typography.bodyLarge, color = colors.onSurfaceVariant)
+                "numbered" -> Text("${numbers[b.id] ?: 1}.", style = MaterialTheme.typography.bodyLarge, color = colors.onSurfaceVariant)
+                "checkbox" -> Icon(
+                    if (b.checked) Icons.Default.CheckBox else Icons.Default.CheckBoxOutlineBlank,
+                    if (b.checked) "Zrobione" else "Do zrobienia",
+                    tint = if (b.checked) colors.primary else colors.onSurfaceVariant,
+                    modifier = Modifier.size(22.dp).clickable(enabled = !vm.readOnly) { vm.toggleChecked(b) },
+                )
+                "quote" -> Box(Modifier.width(3.dp).fillMaxHeight().background(colors.outline))
+            }
         }
     }
 }
@@ -402,9 +626,8 @@ private fun Toolbar(vm: EditorViewModel) {
         Column {
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
             val focused = vm.focusedBlock()
-            val selection = focused?.state?.selection
-            if (focused != null && selection != null && !selection.collapsed) {
-                FormatRow(vm, focused, selection.min, selection.max) { link = it }
+            if (focused != null && vm.hasSelection()) {
+                FormatRow(vm) { link = it }
                 return@Column
             }
             Row(Modifier.fillMaxWidth().navigationBarsPadding().horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp)) {
@@ -413,6 +636,15 @@ private fun Toolbar(vm: EditorViewModel) {
                 IconButton(onClick = { vm.toggleType("checkbox") }) { Icon(Icons.Default.CheckBox, "Lista zadań") }
                 IconButton(onClick = { vm.toggleType("bullet") }) { Icon(Icons.AutoMirrored.Filled.FormatListBulleted, "Lista") }
                 IconButton(onClick = { vm.toggleType("heading") }) { Icon(Icons.Default.Title, "Nagłówek") }
+                // Blok do przesuwania: z zaznaczonych linii (albo linii z kursorem); w bloku — rozdzielenie
+                IconToggleButton(checked = vm.inGroup(), onCheckedChange = { vm.toggleGroup() }, enabled = focused != null) {
+                    Icon(Icons.Default.CropFree, if (vm.inGroup()) "Rozdziel blok" else "Zrób blok",
+                        tint = if (vm.inGroup()) MaterialTheme.colorScheme.primary else LocalContentColor.current)
+                }
+                if (focused != null && (vm.inGroup() || vm.linesMode)) {
+                    IconButton(onClick = { vm.moveFocusedBy(-1) }) { Icon(Icons.Default.ArrowUpward, "Przesuń w górę") }
+                    IconButton(onClick = { vm.moveFocusedBy(1) }) { Icon(Icons.Default.ArrowDownward, "Przesuń w dół") }
+                }
                 if (focused != null && focused.type in setOf("bullet", "numbered", "checkbox")) {
                     IconButton(onClick = { vm.setIndent(focused, focused.indent - 1) }, enabled = focused.indent > 0) {
                         Icon(Icons.AutoMirrored.Filled.FormatIndentDecrease, "Zmniejsz wcięcie")
@@ -422,12 +654,13 @@ private fun Toolbar(vm: EditorViewModel) {
                     }
                 }
                 // Kursor w linku: edycja, otwarcie, usunięcie
-                val linkHere = focused?.let { vm.linkAt(it) }
+                val linkHere = focused?.let { f -> MarkOps.linkAt(f.marks, vm.caretInLine()) }
                 if (focused != null && linkHere != null) {
                     IconButton(onClick = { link = LinkEdit(focused, linkHere.start, linkHere.end, linkHere.href.orEmpty()) }) {
                         Icon(Icons.Default.Link, "Link", tint = MaterialTheme.colorScheme.primary)
                     }
                 }
+                ModeToggle()
                 Box {
                     IconButton(onClick = { menu = true }) { Icon(Icons.Default.AttachFile, "Dodaj zdjęcie lub plik") }
                     DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
@@ -478,6 +711,13 @@ private fun marksOutput(block: EditorBlock, dark: Boolean) = OutputTransformatio
         val start = m.start.coerceIn(0, len)
         val end = m.end.coerceIn(0, len)
         if (end <= start) continue
+        addStyle(markStyle(m, dark) ?: continue, start, end)
+    }
+}
+
+/** Styl formatowania w tekście (pogrubienie, kolor, rozmiar…). */
+private fun markStyle(m: app.mindspen.android.data.Mark, dark: Boolean): SpanStyle? {
+    return run {
         val style = when (m.type) {
             "bold" -> SpanStyle(fontWeight = FontWeight.Bold)
             "italic" -> SpanStyle(fontStyle = FontStyle.Italic)
@@ -485,22 +725,22 @@ private fun marksOutput(block: EditorBlock, dark: Boolean) = OutputTransformatio
             "strike" -> SpanStyle(textDecoration = TextDecoration.LineThrough)
             "code" -> SpanStyle(fontFamily = FontFamily.Monospace)
             "highlight" -> SpanStyle(background = androidx.compose.ui.graphics.Color(0x55FFE082))
-            "color" -> SpanStyle(color = textColor(m.value, dark) ?: continue)
+            "color" -> SpanStyle(color = textColor(m.value, dark) ?: return null)
             "font" -> SpanStyle(fontFamily = when (m.value) {
                 "serif" -> FontFamily.Serif
                 "mono" -> FontFamily.Monospace
                 "hand" -> FontFamily.Cursive
-                else -> continue
+                else -> return null
             })
             "size" -> SpanStyle(fontSize = when (m.value) {
                 "small" -> 0.85.em
                 "large" -> 1.3.em
                 "huge" -> 1.7.em
-                else -> continue
+                else -> return null
             })
-            else -> continue
+            else -> return null
         }
-        addStyle(style, start, end)
+        style
     }
 }
 
@@ -561,13 +801,13 @@ private fun StyleButton(vm: EditorViewModel, type: String, icon: ImageVector, la
 /** Link do ustawienia albo edycji: blok i zakres tekstu. */
 private class LinkEdit(val block: EditorBlock, val start: Int, val end: Int, val href: String)
 
-/** Pasek po zaznaczeniu tekstu: pogrubienie, kursywa, podkreślenie, przekreślenie, zakreślenie, link. */
+/** Pasek po zaznaczeniu tekstu (także przez kilka linii): pogrubienie, kursywa, … kolor, czcionka, rozmiar, link. */
 @Composable
-private fun FormatRow(vm: EditorViewModel, block: EditorBlock, start: Int, end: Int, onLink: (LinkEdit) -> Unit) {
+private fun FormatRow(vm: EditorViewModel, onLink: (LinkEdit) -> Unit) {
     Row(Modifier.fillMaxWidth().navigationBarsPadding().horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp)) {
         @Composable
         fun Mark(type: String, icon: ImageVector, label: String) {
-            val on = MarkOps.has(block.marks, type, start, end)
+            val on = vm.selectionHas(type)
             IconToggleButton(checked = on, onCheckedChange = { vm.toggleMark(type) }) {
                 Icon(icon, label, tint = if (on) MaterialTheme.colorScheme.primary else LocalContentColor.current)
             }
@@ -577,12 +817,30 @@ private fun FormatRow(vm: EditorViewModel, block: EditorBlock, start: Int, end: 
         Mark("underline", Icons.Default.FormatUnderlined, "Podkreślenie")
         Mark("strike", Icons.Default.StrikethroughS, "Przekreślenie")
         Mark("highlight", Icons.Default.BorderColor, "Zakreślenie")
-        StyleButton(vm, "color", Icons.Default.FormatColorText, "Kolor tekstu", MarkOps.valueOn(block.marks, "color", start, end))
-        StyleButton(vm, "font", Icons.Default.FontDownload, "Czcionka", MarkOps.valueOn(block.marks, "font", start, end))
-        StyleButton(vm, "size", Icons.Default.FormatSize, "Rozmiar tekstu", MarkOps.valueOn(block.marks, "size", start, end))
-        IconButton(onClick = { onLink(LinkEdit(block, start, end, MarkOps.linkAt(block.marks, start)?.href.orEmpty())) }) {
+        StyleButton(vm, "color", Icons.Default.FormatColorText, "Kolor tekstu", vm.selectionValue("color"))
+        StyleButton(vm, "font", Icons.Default.FontDownload, "Czcionka", vm.selectionValue("font"))
+        StyleButton(vm, "size", Icons.Default.FormatSize, "Rozmiar tekstu", vm.selectionValue("size"))
+        IconToggleButton(checked = vm.inGroup(), onCheckedChange = { vm.toggleGroup() }) {
+            Icon(Icons.Default.CropFree, if (vm.inGroup()) "Rozdziel blok" else "Zrób blok z zaznaczonych linii",
+                tint = if (vm.inGroup()) MaterialTheme.colorScheme.primary else LocalContentColor.current)
+        }
+        val target = vm.linkTarget()
+        IconButton(enabled = target != null, onClick = {
+            target?.let { (b, start, end) -> onLink(LinkEdit(b, start, end, MarkOps.linkAt(b.marks, start)?.href.orEmpty())) }
+        }) {
             Icon(Icons.Default.Link, "Link")
         }
+    }
+}
+
+/** Przełącznik trybu: ciągły tekst (domyślnie) albo każda linia osobno. Zapamiętany na tym urządzeniu. */
+@Composable
+private fun ModeToggle() {
+    val store = (LocalContext.current.applicationContext as? app.mindspen.android.MindsPenApp)?.container?.editorMode ?: return
+    val lines by store.lines.collectAsStateWithLifecycle()
+    IconToggleButton(checked = lines, onCheckedChange = { store.setLines(it) }) {
+        Icon(Icons.Default.ViewAgenda, if (lines) "Każda linia osobno (włączone)" else "Każda linia osobno",
+            tint = if (lines) MaterialTheme.colorScheme.primary else LocalContentColor.current)
     }
 }
 
