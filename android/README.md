@@ -1,4 +1,4 @@
-# Android — wersja 0.2
+# Android — wersja 0.3
 
 Kotlin 2.5, Jetpack Compose (Material 3), Room, WorkManager, OkHttp, kotlinx.serialization.
 AGP 9.5, `minSdk` 26 (Android 8), `compileSdk` 37.1, Compose BOM 2026.12. Implementuje kontrakt z [`../api`](../api/README.md).
@@ -22,6 +22,16 @@ AGP 9.5, `minSdk` 26 (Android 8), `compileSdk` 37.1, Compose BOM 2026.12. Implem
   i dostają miniaturę 512 px; limit 100 MB. W notatce miniatura (dotknięcie — pełny ekran z przybliżaniem),
   pliki otwierają się w innej aplikacji. Pliki z innych urządzeń: najpierw miniatura, oryginał przy otwarciu.
   Wysyłka zawsze przed rekordem załącznika; „Wysyłanie…” widać na miniaturze.
+- **Notatniki** (0.3): menu z lewej (☰) — „Wszystkie notatki”, Skrzynka, własne notatniki, **Kosz**, „Nowy
+  notatnik”; dla wybranego notatnika (⋮): „Udostępnij…”, „Zmień nazwę”, „Usuń notatnik” / „Opuść notatnik”.
+  Nowa notatka („+”) powstaje w wybranym notatniku; szybki zapis zawsze do Skrzynki. **Przenoszenie** notatki:
+  przycisk z nazwą notatnika u góry edytora.
+- **Wspólne notatniki rodzinne** (0.3): dodawanie osób po adresie e-mail, role „może edytować” / „tylko czyta”,
+  zmiana roli, usunięcie dostępu, przekazanie notatnika. Notatki „tylko czyta” otwierają się bez możliwości zmian.
+- **Zaproszenia z aplikacji** (0.3, administrator): menu → Zaproszenia — link do wysłania („Wyślij…”) albo
+  skopiowania, lista, anulowanie.
+- **Kosz** (0.3): przytrzymanie notatki → „Przywróć” / „Usuń na zawsze”, „Opróżnij kosz” (⋮); notatka z kosza
+  otwiera się tylko do czytania; po 30 dniach znika sama (po synchronizacji).
 - **Nic nie ginie**: jeśli serwer odrzuci nową notatkę (np. brak uprawnień do notatnika), wraca ona
   jako nowa w Skrzynce; nowy blok odrzucony w cudzej notatce trafia do notatki „Odzyskane” w Skrzynce.
 - **Synchronizacja offline**: wszystko zapisuje się najpierw w telefonie (Room), zmiany czekają w kolejce
@@ -53,7 +63,7 @@ Wersja debug ma identyfikator `app.mindspen.android.debug` i pozwala na HTTP; we
 |---|---|
 | `FractionalIndexTest`, `IdsTest` | zgodność z wektorami z `api/fixtures` (te same co serwer) |
 | `RecordsSerializationTest` | każdy rekord ze scenariuszy serwera odczytuje się i zapisuje bez utraty pól |
-| `ClientSyncTest` (Robolectric) | scalanie zmian w outboxie, `text` i `marks` zawsze razem, nowa wersja bazowa po wysyłce, niewysłane zmiany na wierzchu po pobraniu, utrata dostępu, usunięcie członkostwa, ratowanie odrzuconych notatek i bloków (bez zapętlenia, gdy serwer odrzuca wszystko), wyszukiwanie bez polskich znaków; pliki wysyłane przed rekordem załącznika, bez ponownej wysyłki, plik za duży nie blokuje synchronizacji, usuwanie zdjęcia z załącznikiem |
+| `ClientSyncTest` (Robolectric) | scalanie zmian w outboxie, `text` i `marks` zawsze razem, nowa wersja bazowa po wysyłce, niewysłane zmiany na wierzchu po pobraniu, utrata dostępu, usunięcie członkostwa, ratowanie odrzuconych notatek i bloków (bez zapętlenia, gdy serwer odrzuca wszystko), wyszukiwanie bez polskich znaków; notatniki (rola, filtr, przeniesienie, usunięcie jako ostatni wpis kolejki, niewysłany znika lokalnie), kosz i opróżnianie po 30 dniach, rola „viewer”; pliki wysyłane przed rekordem załącznika, bez ponownej wysyłki, plik za duży nie blokuje synchronizacji, usuwanie zdjęcia z załącznikiem |
 | `AttachmentNamesTest` | nazwy plików załączników, adresowanie plików skrótem SHA-256 |
 | `TextEditsTest` | przesuwanie formatowania przy pisaniu, podział bloku, skróty Markdown, link zaproszenia |
 
@@ -63,6 +73,9 @@ z „innego urządzenia” pojawiająca się sama, wyszukiwanie, szybki zapis (s
 W 0.2: aktualizacja z 0.1.2 na emulatorze (migracja bazy 1 → 2, dane i sesja zostają), zdjęcie dodane w wersji
 webowej widoczne w notatce, zdjęcie 4000×3000 z obrotem w EXIF dodane przez „Plik” → 1920×2560 z miniaturą,
 podgląd na pełnym ekranie.
+W 0.3: menu notatników, nowy notatnik i notatka w nim, przeniesienie, kosz z przywróceniem, okno udostępniania
+(członkowie z serwera, zmiana roli), zaproszenie (utworzenie, anulowanie); rola administratora uzupełniana
+z `/me` dla sesji sprzed aktualizacji.
 
 ## Budowa kodu
 
@@ -96,6 +109,5 @@ Decyzje:
 
 - Widżet na ekranie głównym (Glance).
 - Formatowanie zaznaczonego tekstu, wcięcia list, przeciąganie bloków.
-- Notatniki, kosz i udostępnianie w interfejsie (serwer już to obsługuje).
 - Notatka głosowa.
 - Wersja release: podpisywanie i ścieżka testów wewnętrznych w Google Play.

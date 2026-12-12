@@ -5,7 +5,10 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonArray
@@ -39,6 +42,21 @@ data class UserDto(
     val inboxNotebookId: String,
     val createdAt: String,
 )
+
+@Serializable
+data class MemberDto(val userId: String, val displayName: String, val email: String, val role: String)
+
+@Serializable
+data class InviteDto(
+    val id: String,
+    val email: String? = null,
+    val createdAt: String,
+    val expiresAt: String,
+    val usedAt: String? = null,
+)
+
+@Serializable
+data class InviteCreated(val invite: InviteDto, val token: String, val url: String)
 
 @Serializable
 data class TokenResponse(
@@ -117,6 +135,47 @@ class ApiClient(private val http: OkHttpClient, private val session: SessionStor
         return authed("GET", "/sync/changes$query", null)
     }
 
+    /** Odświeża rolę i imię z profilu (GET /me). */
+    suspend fun refreshProfile() {
+        val user = AppJson.decodeFromJsonElement(UserDto.serializer(), authed("GET", "/me", null))
+        session.updateProfile(user.role, user.displayName)
+    }
+
+    // ------------------------------------------------------------------ udostępnianie i zaproszenia
+
+    suspend fun members(notebookId: String): List<MemberDto> =
+        AppJson.decodeFromJsonElement(ListSerializer(MemberDto.serializer()), authedElement("GET", "/notebooks/$notebookId/members", null))
+
+    suspend fun addMember(notebookId: String, email: String, role: String): MemberDto = AppJson.decodeFromJsonElement(
+        MemberDto.serializer(),
+        authed("POST", "/notebooks/$notebookId/members",
+            JsonObject(mapOf("email" to JsonPrimitive(email.trim()), "role" to JsonPrimitive(role)))),
+    )
+
+    suspend fun changeMemberRole(notebookId: String, userId: String, role: String) {
+        authed("PATCH", "/notebooks/$notebookId/members/$userId", JsonObject(mapOf("role" to JsonPrimitive(role))))
+    }
+
+    /** Usunięcie członka (właściciel) albo opuszczenie notatnika (sam członek). */
+    suspend fun removeMember(notebookId: String, userId: String) {
+        authed("DELETE", "/notebooks/$notebookId/members/$userId", null)
+    }
+
+    suspend fun invites(): List<InviteDto> =
+        AppJson.decodeFromJsonElement(ListSerializer(InviteDto.serializer()), authedElement("GET", "/invites", null))
+
+    suspend fun createInvite(email: String?): InviteCreated = AppJson.decodeFromJsonElement(
+        InviteCreated.serializer(),
+        authed("POST", "/invites", JsonObject(mapOf(
+            "email" to (email?.trim()?.takeIf { it.isNotEmpty() }?.let { JsonPrimitive(it) } ?: JsonNull),
+            "expiresInDays" to JsonPrimitive(14),
+        ))),
+    )
+
+    suspend fun cancelInvite(inviteId: String) {
+        authed("DELETE", "/invites/$inviteId", null)
+    }
+
     // ------------------------------------------------------------------ pliki (api/README.md, rozdział 7)
 
     override suspend fun hasBlob(sha256: String): Boolean {
@@ -174,7 +233,10 @@ class ApiClient(private val http: OkHttpClient, private val session: SessionStor
         return refresh(current.accessToken)
     }
 
-    private suspend fun authed(method: String, path: String, body: JsonObject?): JsonObject {
+    private suspend fun authed(method: String, path: String, body: JsonObject?): JsonObject =
+        authedElement(method, path, body) as? JsonObject ?: JsonObject(emptyMap())
+
+    private suspend fun authedElement(method: String, path: String, body: JsonObject?): JsonElement {
         val s = session.current() ?: throw SessionExpiredException()
         var raw = execute(request(s.serverUrl, method, path, body, s.accessToken))
         if (raw.status == 401) {
@@ -187,7 +249,7 @@ class ApiClient(private val http: OkHttpClient, private val session: SessionStor
             }
         }
         if (raw.status !in 200..299) throw problem(raw)
-        return if (raw.body.isBlank()) JsonObject(emptyMap()) else AppJson.parseToJsonElement(raw.body).jsonObject
+        return if (raw.body.isBlank()) JsonObject(emptyMap()) else AppJson.parseToJsonElement(raw.body)
     }
 
     /** Refresh token jest jednorazowy — odświeżamy tylko raz naraz (inaczej serwer uzna to za kradzież). */
@@ -212,7 +274,7 @@ class ApiClient(private val http: OkHttpClient, private val session: SessionStor
     private fun request(serverUrl: String, method: String, path: String, body: JsonObject?, token: String?): Request {
         val builder = Request.Builder().url(serverUrl.trimEnd('/') + "/api/v1" + path)
         if (token != null) builder.header("Authorization", "Bearer $token")
-        builder.method(method, body?.toString()?.toRequestBody(json) ?: if (method == "POST") "".toRequestBody(json) else null)
+        builder.method(method, body?.toString()?.toRequestBody(json) ?: if (method == "POST" || method == "PATCH") "".toRequestBody(json) else null)
         return builder.build()
     }
 

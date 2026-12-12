@@ -1,0 +1,254 @@
+import { useEffect, useState, type FormEvent } from 'react';
+import {
+  addMember, cancelInvite, changeMemberRole, createInvite, listInvites, listMembers, removeMember,
+  type Invite, type Member, type ShareRole,
+} from '../api/family';
+import { repo, scheduler, session } from '../container';
+import type { NotebookItem } from '../data/notesRepo';
+import { ApiError } from '../sync/syncEngine';
+import { CloseIcon } from './icons';
+import { Modal } from './Modal';
+
+const ROLE_LABEL: Record<string, string> = { owner: 'właściciel', editor: 'może edytować', viewer: 'tylko czyta' };
+
+function message(e: unknown, notFound = 'Nie znaleziono.'): string {
+  if (e instanceof ApiError) {
+    if (e.status === 404) return notFound;
+    if (e.code === 'member_exists') return 'Ta osoba ma już dostęp do notatnika.';
+    if (e.status === 403) return 'Nie masz do tego uprawnień.';
+    if (e.code === 'validation_failed') return 'Sprawdź wpisany adres e-mail.';
+    return e.message;
+  }
+  return 'Brak połączenia z serwerem. Spróbuj ponownie.';
+}
+
+/** Nowy notatnik albo zmiana nazwy. */
+export function NameDialog({ title, initial = '', onSave, onClose }: {
+  title: string;
+  initial?: string;
+  onSave: (name: string) => Promise<void> | void;
+  onClose: () => void;
+}) {
+  const [name, setName] = useState(initial);
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!name.trim()) return;
+    await onSave(name.trim());
+    onClose();
+  };
+  return (
+    <Modal title={title} onClose={onClose}>
+      <form className="modal-body" onSubmit={submit}>
+        <input aria-label="Nazwa notatnika" placeholder="np. Zakupy, Dom, Przepisy" maxLength={200} value={name}
+          onChange={(e) => setName(e.target.value)} />
+        <div className="modal-actions">
+          <button type="button" onClick={onClose}>Anuluj</button>
+          <button type="submit" className="primary" disabled={!name.trim()}>Zapisz</button>
+        </div>
+      </form>
+    </Modal>
+  );
+}
+
+/** Usunięcie notatnika (właściciel) albo opuszczenie cudzego. */
+export function DeleteNotebookDialog({ item, onDone, onClose }: { item: NotebookItem; onDone: () => void; onClose: () => void }) {
+  const [count, setCount] = useState<number | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const owner = item.role === 'owner';
+  useEffect(() => void repo.notebookNoteCount(item.notebook.id).then(setCount), [item]);
+  const confirm = async () => {
+    setError(null);
+    try {
+      if (owner) {
+        await repo.deleteNotebook(item.notebook.id);
+      } else {
+        const me = session.user?.id;
+        if (!me) return;
+        await removeMember(item.notebook.id, me);
+        scheduler.request(0); // serwer odbierze dostęp — synchronizacja usunie notatnik z tego urządzenia
+      }
+      onDone();
+      onClose();
+    } catch (e) {
+      setError(message(e));
+    }
+  };
+  return (
+    <Modal title={owner ? `Usunąć notatnik „${item.name}”?` : `Opuścić notatnik „${item.name}”?`} onClose={onClose}>
+      <div className="modal-body">
+        {owner ? (
+          <p>
+            {count ? `Notatki z tego notatnika (${count}) zostaną przeniesione do Skrzynki. ` : 'Notatnik jest pusty. '}
+            {item.shared && 'Notatnik zniknie u wszystkich osób, którym go udostępniono.'}
+          </p>
+        ) : (
+          <p>Przestaniesz widzieć notatki z tego notatnika. Właściciel może udostępnić go ponownie.</p>
+        )}
+        {error && <p className="error">{error}</p>}
+        <div className="modal-actions">
+          <button type="button" onClick={onClose}>Anuluj</button>
+          <button type="button" className="primary danger" onClick={confirm}>{owner ? 'Usuń notatnik' : 'Opuść'}</button>
+        </div>
+      </div>
+    </Modal>
+  );
+}
+
+/** Udostępnianie notatnika: lista osób, role, dodawanie po adresie e-mail. */
+export function ShareDialog({ item, onClose }: { item: NotebookItem; onClose: () => void }) {
+  const [members, setMembers] = useState<Member[] | null>(null);
+  const [email, setEmail] = useState('');
+  const [role, setRole] = useState<ShareRole>('editor');
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const id = item.notebook.id;
+  const owner = item.role === 'owner';
+  const admin = session.user?.role === 'admin';
+
+  const load = async () => {
+    try {
+      // Nowy notatnik musi najpierw trafić na serwer
+      if (!item.synced) await scheduler.now();
+      setMembers(await listMembers(id));
+    } catch (e) {
+      setError(message(e, 'Notatnik nie dotarł jeszcze na serwer — sprawdź połączenie i spróbuj za chwilę.'));
+    }
+  };
+  useEffect(() => void load(), [id]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const add = async (e: FormEvent) => {
+    e.preventDefault();
+    setBusy(true);
+    setError(null);
+    try {
+      await addMember(id, email, role);
+      setEmail('');
+      await load();
+      scheduler.request(0);
+    } catch (err) {
+      setError(message(err, admin
+        ? 'Nie ma konta z tym adresem. Najpierw wyślij tej osobie zaproszenie (menu konta → Zaproszenia).'
+        : 'Nie ma konta z tym adresem. Poproś administratora o zaproszenie dla tej osoby.'));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const update = async (m: Member, value: string) => {
+    setError(null);
+    try {
+      if (value === 'remove') await removeMember(id, m.userId);
+      else await changeMemberRole(id, m.userId, value as ShareRole | 'owner');
+      await load();
+      scheduler.request(0);
+    } catch (err) {
+      setError(message(err));
+    }
+  };
+
+  return (
+    <Modal title={`Udostępnij „${item.name}”`} onClose={onClose} wide>
+      <div className="modal-body">
+        <ul className="member-list">
+          {members === null && !error && <li className="muted">Wczytywanie…</li>}
+          {members?.map((m) => (
+            <li key={m.userId}>
+              <span className="member-name">{m.displayName}<span className="muted"> · {m.email}</span></span>
+              {owner && m.role !== 'owner' ? (
+                <select aria-label={`Uprawnienia: ${m.displayName}`} value={m.role} onChange={(e) => void update(m, e.target.value)}>
+                  <option value="editor">może edytować</option>
+                  <option value="viewer">tylko czyta</option>
+                  <option value="owner">przekaż notatnik (zostanie właścicielem)</option>
+                  <option value="remove">usuń dostęp</option>
+                </select>
+              ) : (
+                <span className="muted">{ROLE_LABEL[m.role]}</span>
+              )}
+            </li>
+          ))}
+        </ul>
+        {owner ? (
+          <form className="share-form" onSubmit={add}>
+            <input type="email" required placeholder="Adres e-mail osoby z kontem w Mind's Pen" aria-label="Adres e-mail"
+              value={email} onChange={(e) => setEmail(e.target.value)} />
+            <select aria-label="Uprawnienia" value={role} onChange={(e) => setRole(e.target.value as ShareRole)}>
+              <option value="editor">może edytować</option>
+              <option value="viewer">tylko czyta</option>
+            </select>
+            <button type="submit" className="primary" disabled={busy}>Dodaj</button>
+          </form>
+        ) : (
+          <p className="muted">Osoby może dodawać tylko właściciel notatnika.</p>
+        )}
+        {error && <p className="error">{error}</p>}
+      </div>
+    </Modal>
+  );
+}
+
+/** Zaproszenia (administrator): nowy link, lista, anulowanie. */
+export function InvitesDialog({ onClose }: { onClose: () => void }) {
+  const [invites, setInvites] = useState<Invite[] | null>(null);
+  const [email, setEmail] = useState('');
+  const [link, setLink] = useState<string | null>(null);
+  const [copied, setCopied] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const load = () => listInvites().then(setInvites, (e) => setError(message(e)));
+  useEffect(() => void load(), []);
+
+  const create = async (e: FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    setCopied(false);
+    try {
+      const r = await createInvite(email || null);
+      setLink(r.url);
+      setEmail('');
+      await load();
+    } catch (err) {
+      setError(message(err));
+    }
+  };
+  const copy = async () => {
+    if (!link) return;
+    await navigator.clipboard.writeText(link);
+    setCopied(true);
+  };
+  const status = (i: Invite) =>
+    i.usedAt ? 'wykorzystane' : new Date(i.expiresAt) < new Date() ? 'wygasło'
+      : `ważne do ${new Date(i.expiresAt).toLocaleDateString('pl-PL')}`;
+
+  return (
+    <Modal title="Zaproszenia" onClose={onClose} wide>
+      <div className="modal-body">
+        <p className="muted">Link z zaproszeniem pozwala założyć konto. Wyślij go, np. SMS-em albo w komunikatorze.</p>
+        <form className="share-form" onSubmit={create}>
+          <input type="email" placeholder="E-mail osoby (opcjonalnie — wtedy tylko na ten adres)" aria-label="E-mail"
+            value={email} onChange={(e) => setEmail(e.target.value)} />
+          <button type="submit" className="primary">Utwórz link</button>
+        </form>
+        {link && (
+          <div className="invite-link">
+            <code>{link}</code>
+            <button type="button" className="primary" onClick={copy}>{copied ? 'Skopiowano' : 'Kopiuj'}</button>
+          </div>
+        )}
+        {error && <p className="error">{error}</p>}
+        <ul className="member-list">
+          {invites?.map((i) => (
+            <li key={i.id}>
+              <span className="member-name">{i.email ?? 'dowolny adres'}<span className="muted"> · {status(i)}</span></span>
+              {!i.usedAt && new Date(i.expiresAt) > new Date() && (
+                <button type="button" className="icon-button" title="Anuluj zaproszenie" aria-label="Anuluj zaproszenie"
+                  onClick={() => void cancelInvite(i.id).then(load, (e) => setError(message(e)))}>
+                  <CloseIcon size={16} />
+                </button>
+              )}
+            </li>
+          ))}
+          {invites?.length === 0 && <li className="muted">Nie ma jeszcze zaproszeń.</li>}
+        </ul>
+      </div>
+    </Modal>
+  );
+}

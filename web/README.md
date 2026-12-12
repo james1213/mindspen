@@ -1,4 +1,4 @@
-# Web — wersja 0.2
+# Web — wersja 0.3
 
 Aplikacja webowa (PWA) — ta sama posłuży później jako aplikacja na Windows (Tauri).
 TypeScript, React 19, Vite 8, Dexie (IndexedDB), `openapi-fetch` z typami wygenerowanymi z [`../api/openapi.yaml`](../api/openapi.yaml).
@@ -25,7 +25,18 @@ Implementuje kontrakt z [`../api`](../api/README.md) tak samo jak aplikacja na A
   i „Pobierz”), pliki mają kartę z nazwą i rozmiarem. Pliki z innych urządzeń: najpierw miniatura, oryginał dopiero
   przy otwarciu (api/README.md, rozdział 7). Dodane offline czekają w kolejce i wysyłają się **przed** rekordem
   załącznika; „Wysyłanie…” widać na miniaturze.
-- **Przypinanie**, **kosz z „Cofnij”**.
+- **Notatniki** (0.3): wybór nad listą — „Wszystkie notatki”, Skrzynka, własne notatniki, **Kosz**; nowy notatnik,
+  zmiana nazwy, usunięcie (notatki trafiają do Skrzynki). Nowa notatka powstaje w wybranym notatniku; „Udostępnij”
+  i skrót z ikony zawsze do Skrzynki. W widoku wszystkich notatek przy notatce widać nazwę notatnika.
+  **Przenoszenie** notatki: przycisk z nazwą notatnika nad notatką.
+- **Wspólne notatniki rodzinne** (0.3): „Udostępnij…” — dodanie osoby z kontem po adresie e-mail, role
+  „może edytować” / „tylko czyta”, zmiana roli, usunięcie dostępu, przekazanie notatnika; członek może notatnik
+  opuścić. Notatki z roli „tylko czyta” otwierają się bez możliwości zmian (z informacją na górze).
+- **Zaproszenia z aplikacji** (0.3, administrator): menu konta → Zaproszenia — link do skopiowania, opcjonalnie
+  tylko na wskazany adres, lista zaproszeń, anulowanie.
+- **Kosz** (0.3): notatki od ostatnio usuniętych, otwierane tylko do czytania z „Przywróć” i „Usuń na zawsze”,
+  „Opróżnij kosz”; po 30 dniach notatki znikają same.
+- **Przypinanie**, „Cofnij” zaraz po przeniesieniu do kosza.
 - **Local-first i offline**: wszystko zapisuje się najpierw w przeglądarce (IndexedDB), zmiany czekają
   w kolejce (outbox) i wysyłają się ~1 s po edycji, po odzyskaniu sieci, po powrocie do karty i co 5 minut.
   WebSocket przynosi zmiany z innych urządzeń w kilka sekund. Service worker pozwala otworzyć aplikację bez sieci.
@@ -68,7 +79,7 @@ npm run typecheck
 |---|---|
 | `core/core.test.ts` | `keyBetween` na wektorach z `api/fixtures` (te same co serwer i Android), UUIDv7, wyszukiwanie bez polskich znaków, skróty Markdown, przesuwanie/scalanie/przełączanie formatowania |
 | `data/attachments.test.ts` | nazwy plików (rozszerzenie po przekodowaniu, limit 255 znaków) |
-| `sync/syncEngine.test.ts` | pliki wysyłane przed rekordem załącznika, bez ponownej wysyłki pliku, który serwer ma, plik odrzucony jako za duży nie blokuje synchronizacji, usuwanie zdjęcia z załącznikiem; outbox (kolejność, scalanie, `text` + `marks` razem), zmiany pisane w trakcie wysyłki, niewysłane zmiany na wierzchu po pobraniu, ratowanie odrzuconych notatek i bloków (bez zapętlenia), utrata dostępu, usunięte członkostwo, `410`, wyszukiwanie, znikanie pustej notatki |
+| `sync/syncEngine.test.ts` | notatniki (rola, wysyłka bez `ownerId`, filtr listy, przeniesienie, usunięcie: najpierw przeniesienia, usunięcie jako ostatni wpis, notatnik niewysłany znika lokalnie), kosz (kolejność, trwałe usunięcie, opróżnianie po 30 dniach, cudze notatki zostają), rola „viewer”; pliki wysyłane przed rekordem załącznika, bez ponownej wysyłki pliku, który serwer ma, plik odrzucony jako za duży nie blokuje synchronizacji, usuwanie zdjęcia z załącznikiem; outbox (kolejność, scalanie, `text` + `marks` razem), zmiany pisane w trakcie wysyłki, niewysłane zmiany na wierzchu po pobraniu, ratowanie odrzuconych notatek i bloków (bez zapętlenia), utrata dostępu, usunięte członkostwo, `410`, wyszukiwanie, znikanie pustej notatki |
 
 Przetestowane ręcznie w Chrome z serwerem deweloperskim: logowanie i rejestracja z zaproszenia, szybkie pisanie
 ze skrótami i pogrubieniem (wszystko trafia na serwer), zmiana „z innego urządzenia” pojawiająca się sama,
@@ -76,6 +87,9 @@ Backspace/łączenie bloków, wyszukiwanie, kosz z „Cofnij”, widok telefonu,
 wersja produkcyjna z nagłówkiem Content-Security-Policy z nginx (bez błędów), wylogowanie.
 W 0.2: zdjęcie 3000×2000 zmniejszone do 2560×1707 z miniaturą, plik PDF, wysyłka na serwer, pobranie
 po wyczyszczeniu pamięci (najpierw tylko miniatura, oryginał po otwarciu podglądu), usuwanie, zdjęcie z Androida.
+W 0.3: nowy notatnik, notatka w nim, przeniesienie, udostępnienie (adres bez konta — czytelny komunikat; konto
+testowe — dodane), zmiana roli na „tylko czyta” i ta sama notatka u drugiej osoby bez możliwości edycji,
+zaproszenie (utworzenie, anulowanie), kosz z przywróceniem.
 
 Po zmianie `api/openapi.yaml`: `npm run gen:api` (typy w `src/api/schema.d.ts`).
 
@@ -86,9 +100,9 @@ src/
 ├── core/       indeksy kolejności, UUIDv7, ujednolicanie tekstu, skróty Markdown, formatowanie, SHA-256, zdjęcia
 ├── data/       rekordy, baza IndexedDB (Dexie), LocalStore (zmiany + outbox), NotesRepo, attachments (import plików)
 ├── sync/       SyncEngine (push/pull), SyncScheduler (kiedy synchronizować), SyncSocket (WebSocket)
-├── api/        klient REST z typami z openapi.yaml, tokeny i ich odświeżanie
+├── api/        klient REST z typami z openapi.yaml, tokeny i ich odświeżanie, family.ts (udostępnianie, zaproszenia)
 ├── auth/       sesja (logowanie, rejestracja, wylogowanie, praca offline)
-├── ui/         ekrany: logowanie, rejestracja, lista, edytor (editor/: model, blok, obsługa contenteditable)
+├── ui/         ekrany: logowanie, rejestracja, lista z notatnikami, edytor (editor/), okna (FamilyDialogs, Modal)
 └── container.ts  połączenie części (odpowiednik AppContainer.kt)
 ```
 
@@ -101,13 +115,14 @@ Decyzje:
   i formatowanie przechwytujemy (`keydown` + `beforeinput` dla klawiatur ekranowych); w trakcie składania znaków
   przez IME (np. klawiatura telefonu) nie ruszamy DOM.
 - **Edytor trzyma stan lokalnie** i zapisuje do bazy w tle przez jedną kolejkę, więc pisanie nigdy nie czeka na bazę.
+- **Usunięcie notatnika jako osobny, ostatni wpis w kolejce** — serwer odrzuca usunięcie niepustego notatnika,
+  więc najpierw idą przeniesienia notatek (zwykłe scalanie zmian mogłoby postawić usunięcie przed nimi).
 - **Odczyt paczki outboxa i oznaczenie jej „w drodze” w jednej transakcji** — bez tego zmiana wpisana dokładnie
   w chwili rozpoczęcia wysyłki doklejała się do wpisu już wysyłanego i ginęła (wykryte przy szybkim pisaniu).
 - Bez `React.StrictMode`: podwójne montowanie w trybie deweloperskim skasowałoby nową notatkę jako „pustą”.
 
 ## Na później
 
-- Kosz i notatniki w interfejsie, udostępnianie.
 - Podpisy pod zdjęciami, „Udostępnij” zdjęć do zainstalowanej PWA, czyszczenie starych plików z pamięci przeglądarki.
 - Cofnij/Ponów w edytorze, zaznaczanie wielu bloków, przeciąganie bloków.
 - Linki (wstawianie), tagi.

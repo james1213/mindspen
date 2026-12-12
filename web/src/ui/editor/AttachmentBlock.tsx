@@ -8,7 +8,7 @@ import type { EditorBlock, EditorModel } from './editorModel';
 import { saveFile, useFileUrl } from './files';
 
 /** Blok zdjęcia albo pliku: miniatura / karta pliku, wysyłanie, usuwanie, podgląd. */
-export function AttachmentBlock({ model, block }: { model: EditorModel; block: EditorBlock }) {
+export function AttachmentBlock({ model, block, readOnly = false }: { model: EditorModel; block: EditorBlock; readOnly?: boolean }) {
   const attachment = useLiveQuery(
     () => (block.attachmentId ? repo.attachment(block.attachmentId).then((a) => a ?? null) : Promise.resolve(null)),
     [block.attachmentId],
@@ -19,7 +19,7 @@ export function AttachmentBlock({ model, block }: { model: EditorModel; block: E
   );
   const [preview, setPreview] = useState(false);
 
-  const remove = (
+  const remove = readOnly ? null : (
     <button type="button" className="icon-button attachment-remove" title="Usuń" aria-label="Usuń załącznik"
       onClick={() => model.removeAttachment(block.id)}>
       <CloseIcon size={16} />

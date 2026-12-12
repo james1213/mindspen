@@ -23,6 +23,8 @@ import app.mindspen.android.data.AppDatabase
 import app.mindspen.android.data.LocalStore
 import app.mindspen.android.data.ImportedFile
 import app.mindspen.android.data.Mark
+import app.mindspen.android.data.NoteFilter
+import app.mindspen.android.data.Role
 import app.mindspen.android.data.PendingUpload
 import app.mindspen.android.data.NotesRepository
 import app.mindspen.android.data.NotesRepository.Companion.obj
@@ -55,7 +57,7 @@ class ClientSyncTest {
     fun setUp() {
         db = AppDatabase.create(ApplicationProvider.getApplicationContext(), name = null)
         store = LocalStore(db) { me }
-        notes = NotesRepository(store, { inbox }) {}
+        notes = NotesRepository(store, { inbox }, { me }) {}
         server = FakeServer(me)
         blobDir = kotlin.io.path.createTempDirectory("blobs").toFile()
         engine = SyncEngine(store, server, { me }, { inbox }) { java.io.File(blobDir, it) }
@@ -267,6 +269,88 @@ class ClientSyncTest {
         val attachmentId = db.blocks().get(blockId)!!.attachmentId!!
         notes.deleteAttachmentBlock(noteId, blockId)
         assertTrue(db.attachments().get(attachmentId)!!.deleted)
+    }
+
+    @Test
+    fun newNotebookIsOwnedAndSentWithoutOwnerId() = runTest {
+        val id = notes.createNotebook("  Zakupy ")
+        val list = notes.observeNotebooks().first()
+        assertEquals(listOf("Zakupy" to Role.OWNER), list.filter { !it.isInbox }.map { it.name to it.role })
+        engine.sync()
+        val pushed = server.pushed.single { it["id"]!!.jsonPrimitive.content == id }
+        assertEquals("Zakupy", pushed["patch"]!!.jsonObject["name"]!!.jsonPrimitive.content)
+        assertTrue("ownerId" !in pushed["patch"]!!.jsonObject)
+    }
+
+    @Test
+    fun notesInNotebookFilterAndMove() = runTest {
+        val nb = notes.createNotebook("Dom")
+        val inNb = notes.createNote("W domu", nb)
+        val inInbox = notes.createNote("W skrzynce")
+        assertEquals(listOf(inNb), notes.observeNotes("", NoteFilter.Notebook(nb)).first().map { it.note.id })
+        assertEquals("Dom", notes.observeNotes("").first().single { it.note.id == inNb }.notebookName)
+        notes.moveNote(inInbox, nb)
+        assertEquals(setOf(inNb, inInbox), notes.observeNotes("", NoteFilter.Notebook(nb)).first().map { it.note.id }.toSet())
+    }
+
+    @Test
+    fun deletingNotebookMovesNotesFirstAndIsLastInOutbox() = runTest {
+        val nb = notes.createNotebook("Stary")
+        val a = notes.createNote("a", nb)
+        val b = notes.createNote("b", nb)
+        engine.sync()
+        notes.renameNotebook(nb, "Stary 2") // niewysłana zmiana notatnika PRZED przeniesieniami
+        notes.moveToTrash(b)
+        notes.deleteNotebook(nb)
+        assertEquals(inbox, db.notes().get(a)!!.notebookId)
+        assertEquals(inbox, db.notes().get(b)!!.notebookId)
+        val last = db.outbox().nextBatch(500).last()
+        assertEquals("notebook", last.entity)
+        assertTrue(last.patch.contains("\"deleted\":true"))
+    }
+
+    @Test
+    fun unsyncedNotebookDisappearsLocally() = runTest {
+        val nb = notes.createNotebook("Pomyłka")
+        val n = notes.createNote("x", nb)
+        notes.deleteNotebook(nb)
+        engine.sync()
+        assertTrue("notebook:$nb" !in server.records)
+        assertEquals(inbox, server.records["note:$n"]!!["notebookId"]!!.jsonPrimitive.content)
+    }
+
+    @Test
+    fun trashListDeleteForeverAndPurgeOlderThan30Days() = runTest {
+        val old = notes.createNote("stara")
+        val fresh = notes.createNote("świeża")
+        notes.moveToTrash(old)
+        notes.moveToTrash(fresh)
+        db.notes().upsert(db.notes().get(old)!!.copy(trashedAt = "2020-01-01T00:00:00Z"))
+        assertEquals(listOf(fresh, old), notes.observeNotes("", NoteFilter.Trash).first().map { it.note.id })
+        assertTrue(notes.observeNotes("stara").first().isEmpty())
+        assertEquals(1, notes.emptyTrash(30))
+        notes.deleteForever(fresh)
+        assertTrue(notes.observeNotes("", NoteFilter.Trash).first().isEmpty())
+    }
+
+    @Test
+    fun viewerInSharedNotebookIsReadOnly() = runTest {
+        val nbId = Ids.v7()
+        val noteId = Ids.v7()
+        val now = "2026-12-01T00:00:00Z"
+        fun meta(id: String, entity: String, extra: Map<String, Any?>) = obj(
+            *(mapOf("id" to id, "entity" to entity, "version" to 1, "seq" to 1, "createdAt" to now, "createdBy" to "x",
+                "updatedAt" to now, "updatedBy" to "x", "deleted" to false) + extra).toList().toTypedArray(),
+        )
+        store.put(meta(nbId, "notebook", mapOf("kind" to "regular", "name" to "Babcia", "icon" to null, "ownerId" to "x")))
+        store.put(meta(Ids.v7(), "notebookMember", mapOf("notebookId" to nbId, "userId" to me, "role" to "viewer", "displayName" to "Ja")))
+        store.put(meta(Ids.v7(), "notebookMember", mapOf("notebookId" to nbId, "userId" to "x", "role" to "owner", "displayName" to "Babcia")))
+        store.put(meta(noteId, "note", mapOf("notebookId" to nbId, "pinned" to false, "trashedAt" to now, "editedAt" to now)))
+        val nb = notes.observeNotebooks().first().single { it.notebook.id == nbId }
+        assertEquals(Role.VIEWER, nb.role)
+        assertTrue(nb.shared)
+        assertTrue(notes.observeReadOnly(noteId).first())
+        assertEquals(0, notes.emptyTrash(30)) // cudzej notatki z kosza nie usuwamy
     }
 
     @Test

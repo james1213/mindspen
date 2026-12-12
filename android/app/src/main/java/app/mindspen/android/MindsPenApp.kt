@@ -6,6 +6,7 @@ import androidx.core.content.pm.ShortcutInfoCompat
 import androidx.core.content.pm.ShortcutManagerCompat
 import androidx.core.graphics.drawable.IconCompat
 import androidx.lifecycle.ProcessLifecycleOwner
+import kotlinx.coroutines.launch
 import app.mindspen.android.capture.QuickCaptureActivity
 
 class MindsPenApp : Application() {
@@ -17,6 +18,10 @@ class MindsPenApp : Application() {
         container = AppContainer(this)
         ProcessLifecycleOwner.get().lifecycle.addObserver(container.socket)
         if (container.session.current() != null) container.scheduler.schedulePeriodic()
+        // Sesja sprzed 0.3 nie zna roli (administrator widzi „Zaproszenia”) — uzupełniamy ją w tle
+        if (container.session.current()?.let { it.role == null } == true) {
+            container.scope.launch { runCatching { container.api.refreshProfile() } }
+        }
         // Długie przytrzymanie ikony → „Nowa notatka”
         ShortcutManagerCompat.pushDynamicShortcut(
             this,

@@ -1,0 +1,384 @@
+package app.mindspen.android.ui
+
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import android.widget.Toast
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.material.icons.outlined.Group
+import androidx.compose.material.icons.outlined.Inbox
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
+import app.mindspen.android.AppContainer
+import app.mindspen.android.api.ApiException
+import app.mindspen.android.api.InviteDto
+import app.mindspen.android.api.MemberDto
+import app.mindspen.android.data.NotebookItem
+import app.mindspen.android.data.Role
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.Locale
+
+private val ROLE_LABEL = mapOf("owner" to "właściciel", "editor" to "może edytować", "viewer" to "tylko czyta")
+
+fun notebookIcon(item: NotebookItem): ImageVector = when {
+    item.isInbox -> Icons.Outlined.Inbox
+    item.shared -> Icons.Outlined.Group
+    else -> Icons.Outlined.Folder
+}
+
+private fun message(e: Throwable, notFound: String = "Nie znaleziono."): String = when {
+    e is ApiException && e.status == 404 -> notFound
+    e is ApiException && e.code == "member_exists" -> "Ta osoba ma już dostęp do notatnika."
+    e is ApiException && e.status == 403 -> "Nie masz do tego uprawnień."
+    e is ApiException && e.code == "validation_failed" -> "Sprawdź wpisany adres e-mail."
+    e is ApiException -> e.message ?: "Błąd serwera"
+    else -> "Brak połączenia z serwerem. Spróbuj ponownie."
+}
+
+/** Nowy notatnik albo zmiana nazwy. */
+@Composable
+fun NameDialog(title: String, initial: String = "", onSave: (String) -> Unit, onDismiss: () -> Unit) {
+    var name by remember { mutableStateOf(initial) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
+        text = {
+            OutlinedTextField(value = name, onValueChange = { name = it.take(200) }, singleLine = true,
+                placeholder = { Text("np. Zakupy, Dom, Przepisy") }, modifier = Modifier.fillMaxWidth())
+        },
+        confirmButton = {
+            TextButton(enabled = name.isNotBlank(), onClick = { onSave(name.trim()); onDismiss() }) { Text("Zapisz") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Anuluj") } },
+    )
+}
+
+/** Usunięcie notatnika (właściciel) albo opuszczenie cudzego. */
+@Composable
+fun DeleteNotebookDialog(container: AppContainer, item: NotebookItem, onDone: () -> Unit, onDismiss: () -> Unit) {
+    val scope = rememberCoroutineScope()
+    val owner = item.role == Role.OWNER
+    var count by remember { mutableStateOf<Int?>(null) }
+    var error by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(item) { count = container.notes.notebookNoteCount(item.notebook.id) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(if (owner) "Usunąć notatnik „${item.name}”?" else "Opuścić notatnik „${item.name}”?") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    if (owner) {
+                        (if ((count ?: 0) > 0) "Notatki z tego notatnika ($count) zostaną przeniesione do Skrzynki. " else "Notatnik jest pusty. ") +
+                            (if (item.shared) "Notatnik zniknie u wszystkich osób, którym go udostępniono." else "")
+                    } else {
+                        "Przestaniesz widzieć notatki z tego notatnika. Właściciel może udostępnić go ponownie."
+                    },
+                )
+                error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+            }
+        },
+        confirmButton = {
+            Button(
+                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                onClick = {
+                    scope.launch {
+                        try {
+                            if (owner) {
+                                container.notes.deleteNotebook(item.notebook.id)
+                            } else {
+                                val me = container.session.current()?.userId ?: return@launch
+                                container.api.removeMember(item.notebook.id, me)
+                                container.scheduler.syncNow() // serwer odebrał dostęp — synchronizacja usunie notatnik
+                            }
+                            onDone()
+                            onDismiss()
+                        } catch (e: Exception) {
+                            error = message(e)
+                        }
+                    }
+                },
+            ) { Text(if (owner) "Usuń notatnik" else "Opuść") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Anuluj") } },
+    )
+}
+
+/** Udostępnianie notatnika: lista osób, role, dodawanie po adresie e-mail. */
+@Composable
+fun ShareDialog(container: AppContainer, item: NotebookItem, onDismiss: () -> Unit) {
+    val scope = rememberCoroutineScope()
+    val id = item.notebook.id
+    val owner = item.role == Role.OWNER
+    val admin = container.session.current()?.role == "admin"
+    var members by remember { mutableStateOf<List<MemberDto>?>(null) }
+    var email by remember { mutableStateOf("") }
+    var role by remember { mutableStateOf("editor") }
+    var error by remember { mutableStateOf<String?>(null) }
+    var busy by remember { mutableStateOf(false) }
+
+    suspend fun load() {
+        try {
+            if (!item.synced) container.sync.sync() // nowy notatnik musi najpierw trafić na serwer
+            members = container.api.members(id)
+        } catch (e: Exception) {
+            error = message(e, "Notatnik nie dotarł jeszcze na serwer — sprawdź połączenie i spróbuj za chwilę.")
+        }
+    }
+    LaunchedEffect(id) { load() }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Udostępnij „${item.name}”") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                LazyColumn(Modifier.heightIn(max = 260.dp)) {
+                    items(members.orEmpty(), key = { it.userId }) { m ->
+                        MemberRow(m, editable = owner && m.role != "owner") { value ->
+                            scope.launch {
+                                error = null
+                                try {
+                                    if (value == "remove") container.api.removeMember(id, m.userId)
+                                    else container.api.changeMemberRole(id, m.userId, value)
+                                    load()
+                                    container.scheduler.syncNow()
+                                } catch (e: Exception) {
+                                    error = message(e)
+                                }
+                            }
+                        }
+                        HorizontalDivider()
+                    }
+                }
+                if (members == null && error == null) Text("Wczytywanie…", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (owner) {
+                    OutlinedTextField(
+                        value = email, onValueChange = { email = it }, singleLine = true,
+                        label = { Text("E-mail osoby z kontem w Mind's Pen") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        RoleChooser(role, includeAdmin = false) { role = it }
+                        Box(Modifier.weight(1f))
+                        Button(enabled = !busy && email.isNotBlank(), onClick = {
+                            scope.launch {
+                                busy = true
+                                error = null
+                                try {
+                                    container.api.addMember(id, email, role)
+                                    email = ""
+                                    load()
+                                    container.scheduler.syncNow()
+                                } catch (e: Exception) {
+                                    error = message(e, if (admin) {
+                                        "Nie ma konta z tym adresem. Najpierw wyślij tej osobie zaproszenie (menu → Zaproszenia)."
+                                    } else {
+                                        "Nie ma konta z tym adresem. Poproś administratora o zaproszenie dla tej osoby."
+                                    })
+                                } finally {
+                                    busy = false
+                                }
+                            }
+                        }) { Text("Dodaj") }
+                    }
+                } else {
+                    Text("Osoby może dodawać tylko właściciel notatnika.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Gotowe") } },
+    )
+}
+
+@Composable
+private fun MemberRow(m: MemberDto, editable: Boolean, onChange: (String) -> Unit) {
+    var menu by remember { mutableStateOf(false) }
+    Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(m.displayName, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(m.email, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        Box {
+            TextButton(enabled = editable, onClick = { menu = true }) { Text(ROLE_LABEL[m.role] ?: m.role) }
+            DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                DropdownMenuItem(text = { Text("może edytować") }, onClick = { menu = false; onChange("editor") })
+                DropdownMenuItem(text = { Text("tylko czyta") }, onClick = { menu = false; onChange("viewer") })
+                DropdownMenuItem(text = { Text("przekaż notatnik (zostanie właścicielem)") }, onClick = { menu = false; onChange("owner") })
+                DropdownMenuItem(text = { Text("usuń dostęp", color = MaterialTheme.colorScheme.error) },
+                    onClick = { menu = false; onChange("remove") })
+            }
+        }
+    }
+}
+
+@Composable
+private fun RoleChooser(role: String, @Suppress("SameParameterValue") includeAdmin: Boolean, onChange: (String) -> Unit) {
+    var menu by remember { mutableStateOf(false) }
+    Box {
+        TextButton(onClick = { menu = true }) { Text(ROLE_LABEL[role] ?: role) }
+        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+            DropdownMenuItem(text = { Text("może edytować") }, onClick = { menu = false; onChange("editor") })
+            DropdownMenuItem(text = { Text("tylko czyta") }, onClick = { menu = false; onChange("viewer") })
+            if (includeAdmin) Unit
+        }
+    }
+}
+
+/** Zaproszenia (administrator): nowy link, wysłanie przez „Udostępnij”, lista, anulowanie. */
+@Composable
+fun InvitesDialog(container: AppContainer, onDismiss: () -> Unit) {
+    val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+    var invites by remember { mutableStateOf<List<InviteDto>?>(null) }
+    var email by remember { mutableStateOf("") }
+    var link by remember { mutableStateOf<String?>(null) }
+    var error by remember { mutableStateOf<String?>(null) }
+
+    suspend fun load() {
+        try {
+            invites = container.api.invites()
+        } catch (e: Exception) {
+            error = message(e)
+        }
+    }
+    LaunchedEffect(Unit) { load() }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Zaproszenia") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("Link z zaproszeniem pozwala założyć konto. Wyślij go, np. SMS-em albo w komunikatorze.",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                OutlinedTextField(value = email, onValueChange = { email = it }, singleLine = true,
+                    label = { Text("E-mail (opcjonalnie — tylko na ten adres)") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email), modifier = Modifier.fillMaxWidth())
+                Button(modifier = Modifier.fillMaxWidth(), onClick = {
+                    scope.launch {
+                        error = null
+                        try {
+                            link = container.api.createInvite(email).url
+                            email = ""
+                            load()
+                        } catch (e: Exception) {
+                            error = message(e)
+                        }
+                    }
+                }) { Text("Utwórz link") }
+                link?.let { url ->
+                    Text(url, style = MaterialTheme.typography.bodySmall)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        TextButton(onClick = { shareText(context, url) }) { Text("Wyślij…") }
+                        TextButton(onClick = { copy(context, url) }) { Text("Kopiuj") }
+                    }
+                }
+                error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                LazyColumn(Modifier.heightIn(max = 200.dp)) {
+                    items(invites.orEmpty(), key = { it.id }) { inv ->
+                        val active = inv.usedAt == null && Instant.parse(inv.expiresAt).isAfter(Instant.now())
+                        Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text(inv.email ?: "dowolny adres", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(status(inv), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            if (active) {
+                                IconButton(onClick = {
+                                    scope.launch {
+                                        runCatching { container.api.cancelInvite(inv.id) }.onFailure { error = message(it) }
+                                        load()
+                                    }
+                                }) { Icon(Icons.Default.Close, "Anuluj zaproszenie", Modifier.size(18.dp)) }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Gotowe") } },
+    )
+}
+
+private fun status(inv: InviteDto): String = when {
+    inv.usedAt != null -> "wykorzystane"
+    Instant.parse(inv.expiresAt).isBefore(Instant.now()) -> "wygasło"
+    else -> "ważne do " + DateTimeFormatter.ofPattern("d MMM yyyy", Locale.forLanguageTag("pl-PL"))
+        .withZone(ZoneId.systemDefault()).format(Instant.parse(inv.expiresAt))
+}
+
+private fun shareText(context: Context, text: String) {
+    val send = Intent(Intent.ACTION_SEND).setType("text/plain")
+        .putExtra(Intent.EXTRA_TEXT, "Zaproszenie do Mind's Pen: $text")
+    context.startActivity(Intent.createChooser(send, "Wyślij zaproszenie"))
+}
+
+private fun copy(context: Context, text: String) {
+    context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Zaproszenie", text))
+    Toast.makeText(context, "Skopiowano", Toast.LENGTH_SHORT).show()
+}
+
+/** Przeniesienie notatki do innego notatnika (tylko te, w których wolno pisać). */
+@Composable
+fun MoveNoteDialog(notebooks: List<NotebookItem>, currentId: String?, onMove: (String) -> Unit, onDismiss: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Przenieś do notatnika") },
+        text = {
+            LazyColumn {
+                items(notebooks.filter { it.canEdit && it.notebook.id != currentId }, key = { it.notebook.id }) { nb ->
+                    Row(
+                        Modifier.fillMaxWidth().clickable { onMove(nb.notebook.id); onDismiss() }.padding(vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(notebookIcon(nb), null, tint = MaterialTheme.colorScheme.primary)
+                        Text(nb.name, modifier = Modifier.padding(start = 16.dp))
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Anuluj") } },
+    )
+}

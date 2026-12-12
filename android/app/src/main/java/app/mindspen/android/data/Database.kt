@@ -45,7 +45,22 @@ data class NoteListItem(
     val snippet: String?,
     val images: Int = 0,
     val files: Int = 0,
+    /** Nazwa notatnika (bez Skrzynki) — pokazywana w widoku „Wszystkie notatki”. */
+    val notebookName: String? = null,
 )
+
+/** Kolumny listy notatek: tytuł, podgląd, liczba zdjęć i plików, nazwa notatnika (wspólne dla wszystkich widoków). */
+private const val NOTE_LIST_COLUMNS = """
+    SELECT n.*,
+        (SELECT b.text FROM blocks b WHERE b.noteId = n.id AND b.deleted = 0 AND b.text != ''
+         ORDER BY b.position, b.id LIMIT 1) AS title,
+        (SELECT b.text FROM blocks b WHERE b.noteId = n.id AND b.deleted = 0 AND b.text != ''
+         ORDER BY b.position, b.id LIMIT 1 OFFSET 1) AS snippet,
+        (SELECT COUNT(*) FROM blocks b WHERE b.noteId = n.id AND b.deleted = 0 AND b.type = 'image') AS images,
+        (SELECT COUNT(*) FROM blocks b WHERE b.noteId = n.id AND b.deleted = 0 AND b.type = 'file') AS files,
+        (SELECT CASE WHEN nb.kind = 'inbox' THEN NULL ELSE nb.name END FROM notebooks nb WHERE nb.id = n.notebookId) AS notebookName
+    FROM notes n
+"""
 
 @Dao
 interface NotebookDao {
@@ -58,7 +73,7 @@ interface NotebookDao {
     @Query("DELETE FROM notebooks WHERE id = :id")
     suspend fun delete(id: String)
 
-    @Query("SELECT * FROM notebooks WHERE deleted = 0 ORDER BY CASE kind WHEN 'inbox' THEN 0 ELSE 1 END, name")
+    @Query("SELECT * FROM notebooks WHERE deleted = 0 ORDER BY CASE kind WHEN 'inbox' THEN 0 ELSE 1 END, name COLLATE NOCASE")
     fun observeAll(): Flow<List<NotebookRecord>>
 }
 
@@ -75,6 +90,9 @@ interface MemberDao {
 
     @Query("SELECT role FROM members WHERE notebookId = :notebookId AND userId = :userId AND deleted = 0")
     suspend fun role(notebookId: String, userId: String): String?
+
+    @Query("SELECT * FROM members WHERE deleted = 0")
+    fun observeAll(): Flow<List<NotebookMemberRecord>>
 }
 
 @Dao
@@ -91,37 +109,42 @@ interface NoteDao {
     @Query("SELECT id FROM notes WHERE notebookId = :notebookId")
     suspend fun idsInNotebook(notebookId: String): List<String>
 
+    /** Notatki poza koszem; [notebookId] = null — ze wszystkich notatników. */
     @Query(
-        """
-        SELECT n.*,
-            (SELECT b.text FROM blocks b WHERE b.noteId = n.id AND b.deleted = 0 AND b.text != ''
-             ORDER BY b.position, b.id LIMIT 1) AS title,
-            (SELECT b.text FROM blocks b WHERE b.noteId = n.id AND b.deleted = 0 AND b.text != ''
-             ORDER BY b.position, b.id LIMIT 1 OFFSET 1) AS snippet,
-            (SELECT COUNT(*) FROM blocks b WHERE b.noteId = n.id AND b.deleted = 0 AND b.type = 'image') AS images,
-            (SELECT COUNT(*) FROM blocks b WHERE b.noteId = n.id AND b.deleted = 0 AND b.type = 'file') AS files
-        FROM notes n
-        WHERE n.deleted = 0 AND n.trashedAt IS NULL
+        NOTE_LIST_COLUMNS + """
+        WHERE n.deleted = 0 AND n.trashedAt IS NULL AND (:notebookId IS NULL OR n.notebookId = :notebookId)
         ORDER BY n.pinned DESC, n.editedAt DESC
         """
     )
-    fun observeList(): Flow<List<NoteListItem>>
+    fun observeList(notebookId: String? = null): Flow<List<NoteListItem>>
 
     @Query(
-        """
-        SELECT n.*,
-            (SELECT b.text FROM blocks b WHERE b.noteId = n.id AND b.deleted = 0 AND b.text != ''
-             ORDER BY b.position, b.id LIMIT 1) AS title,
-            (SELECT b.text FROM blocks b WHERE b.noteId = n.id AND b.deleted = 0 AND b.text != ''
-             ORDER BY b.position, b.id LIMIT 1 OFFSET 1) AS snippet,
-            (SELECT COUNT(*) FROM blocks b WHERE b.noteId = n.id AND b.deleted = 0 AND b.type = 'image') AS images,
-            (SELECT COUNT(*) FROM blocks b WHERE b.noteId = n.id AND b.deleted = 0 AND b.type = 'file') AS files
-        FROM notes n
-        WHERE n.deleted = 0 AND n.trashedAt IS NULL AND n.id IN (SELECT noteId FROM search WHERE search MATCH :query)
+        NOTE_LIST_COLUMNS + """
+        WHERE n.deleted = 0 AND n.trashedAt IS NULL AND (:notebookId IS NULL OR n.notebookId = :notebookId)
+            AND n.id IN (SELECT noteId FROM search WHERE search MATCH :query)
         ORDER BY n.pinned DESC, n.editedAt DESC
         """
     )
-    fun observeSearch(query: String): Flow<List<NoteListItem>>
+    fun observeSearch(query: String, notebookId: String? = null): Flow<List<NoteListItem>>
+
+    /** Kosz: od ostatnio usuniętych; [query] = null — bez wyszukiwania. */
+    @Query(
+        NOTE_LIST_COLUMNS + """
+        WHERE n.deleted = 0 AND n.trashedAt IS NOT NULL
+            AND (:query IS NULL OR n.id IN (SELECT noteId FROM search WHERE search MATCH :query))
+        ORDER BY n.trashedAt DESC
+        """
+    )
+    fun observeTrash(query: String?): Flow<List<NoteListItem>>
+
+    @Query("SELECT * FROM notes WHERE deleted = 0 AND trashedAt IS NOT NULL")
+    suspend fun trashed(): List<NoteRecord>
+
+    @Query("SELECT * FROM notes WHERE notebookId = :notebookId AND deleted = 0")
+    suspend fun inNotebook(notebookId: String): List<NoteRecord>
+
+    @Query("SELECT * FROM notes WHERE id = :id")
+    fun observe(id: String): Flow<NoteRecord?>
 }
 
 @Dao

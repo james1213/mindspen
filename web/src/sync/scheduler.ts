@@ -20,6 +20,8 @@ export class SyncScheduler {
   constructor(
     private readonly engine: SyncEngine,
     private readonly canSync: () => boolean,
+    /** Po udanej synchronizacji (np. czyszczenie starego kosza). */
+    private readonly afterSync: () => void = () => {},
   ) {}
 
   get status() {
@@ -78,6 +80,7 @@ export class SyncScheduler {
       await withLock('mindspen-sync', () => this.engine.sync());
       this.retryDelay = 5_000;
       this.setStatus('idle');
+      this.afterSync();
     } catch (e) {
       // Sieć albo serwer niedostępne — spróbujemy ponownie (z rosnącym odstępem do 5 min)
       if (!(e instanceof ApiError) || e.status >= 500 || e.status === 429) {

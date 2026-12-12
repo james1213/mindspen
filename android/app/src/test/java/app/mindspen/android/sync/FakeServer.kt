@@ -65,7 +65,9 @@ class FakeServer(private val userId: String) : SyncApi {
             val version = (current?.get("version")?.jsonPrimitive?.long ?: 0) + 1
             val base = current ?: JsonObject(
                 mapOf("id" to JsonPrimitive(id), "entity" to JsonPrimitive(entity), "createdBy" to JsonPrimitive(userId),
-                    "deleted" to JsonPrimitive(false)),
+                    "deleted" to JsonPrimitive(false)) +
+                    // Jak prawdziwy serwer: właścicielem nowego notatnika jest autor
+                    (if (entity == "notebook") mapOf("ownerId" to JsonPrimitive(userId), "kind" to JsonPrimitive("regular")) else emptyMap()),
             )
             val updated = base.applyPatch(patch).applyPatch(
                 JsonObject(

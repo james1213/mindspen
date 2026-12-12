@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { repo } from '../container';
+import type { NoteFilter } from '../data/notesRepo';
 import { Editor } from './editor/Editor';
 import { NotesList } from './NotesList';
 import { navigate } from './router';
@@ -13,17 +14,44 @@ interface Toast {
 }
 
 /** Główny ekran: lista po lewej, notatka po prawej (na telefonie — jedno albo drugie). */
+const FILTER_KEY = 'mindspen.filter';
+
+function savedFilter(): NoteFilter {
+  try {
+    const f = JSON.parse(localStorage.getItem(FILTER_KEY) ?? '') as NoteFilter;
+    return f && ['all', 'notebook', 'trash'].includes(f.kind) ? f : { kind: 'all' };
+  } catch {
+    return { kind: 'all' };
+  }
+}
+
 export function MainScreen({ url }: { url: URL }) {
   const match = /^\/n\/([0-9a-f-]{36})$/.exec(url.pathname);
   const noteId = match?.[1] ?? null;
   const [toast, setToast] = useState<Toast | null>(null);
+  const [filter, setFilterState] = useState<NoteFilter>(savedFilter);
+  const filterRef = useRef(filter);
   const creating = useRef(false);
 
-  const newNote = useCallback(async (text = '') => {
+  const setFilter = useCallback((f: NoteFilter) => {
+    filterRef.current = f;
+    setFilterState(f);
+    localStorage.setItem(FILTER_KEY, JSON.stringify(f));
+  }, []);
+
+  /** Nowa notatka w wybranym notatniku (jeśli wolno w nim pisać), inaczej w Skrzynce. */
+  const newNote = useCallback(async (text = '', inbox = false) => {
     if (creating.current) return;
     creating.current = true;
     try {
-      const id = await repo.createNote(text);
+      const f = filterRef.current;
+      let notebookId: string | undefined;
+      if (!inbox && f.kind === 'notebook') {
+        const nb = (await repo.notebooks()).find((n) => n.notebook.id === f.id);
+        if (nb && nb.role !== 'viewer') notebookId = nb.notebook.id;
+      }
+      if (f.kind === 'trash') setFilter({ kind: 'all' });
+      const id = await repo.createNote(text, undefined, notebookId);
       createdHere.add(id);
       navigate(`/n/${id}`);
     } finally {
@@ -40,7 +68,7 @@ export function MainScreen({ url }: { url: URL }) {
       .filter((s, i, all) => all.indexOf(s) === i)
       .join('\n');
     history.replaceState(null, '', '/');
-    void newNote(text);
+    void newNote(text, true); // „Udostępnij” i skrót z ikony — zawsze do Skrzynki
   }, [url, newNote]);
 
   // Ctrl+Alt+N — nowa notatka z dowolnego miejsca
@@ -72,10 +100,15 @@ export function MainScreen({ url }: { url: URL }) {
 
   return (
     <div className={`main${noteId ? ' has-note' : ''}`}>
-      <NotesList selectedId={noteId} onOpen={(id) => navigate(`/n/${id}`)} onNew={() => void newNote()} />
+      <NotesList filter={filter} onFilter={setFilter} selectedId={noteId} onOpen={(id) => navigate(`/n/${id}`)}
+        onNew={() => void newNote()} />
       {noteId ? (
         <Editor key={noteId} noteId={noteId} isNew={createdHere.has(noteId)} onBack={back} onTrashed={trashed}
-          onMessage={(text) => setToast({ text })} />
+          onMessage={(text) => setToast({ text })}
+          onDeleted={() => {
+            navigate('/');
+            setToast({ text: 'Notatka usunięta na zawsze' });
+          }} />
       ) : (
         <section className="editor empty-editor only-wide">
           <p>Wybierz notatkę z listy albo</p>

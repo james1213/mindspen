@@ -16,6 +16,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import app.mindspen.android.MindsPenApp
+import app.mindspen.android.data.NotesRepository
 import app.mindspen.android.api.ApiException
 import app.mindspen.android.api.SessionExpiredException
 import java.io.IOException
@@ -70,6 +71,8 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
         if (container.session.current() == null) return Result.success()
         return try {
             container.sync.sync()
+            // Notatki dłużej niż 30 dni w koszu znikają na zawsze (api/README.md, rozdział 3)
+            if (container.notes.emptyTrash(NotesRepository.TRASH_DAYS) > 0) container.sync.sync()
             Result.success()
         } catch (e: SessionExpiredException) {
             Result.success() // interfejs pokaże ekran logowania

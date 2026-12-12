@@ -29,6 +29,8 @@ data class Session(
     val sessionId: String,
     val accessToken: String,
     val refreshToken: String,
+    /** admin / member — administrator może tworzyć zaproszenia; null = jeszcze nieznana (sesja sprzed 0.3). */
+    val role: String? = null,
 )
 
 /** Szyfrowanie tokenów przed zapisem na dysk. */
@@ -81,6 +83,7 @@ class SessionStore(context: Context, private val cipher: TokenCipher) {
         val access = stringPreferencesKey("accessToken")
         val refresh = stringPreferencesKey("refreshToken")
         val lastServer = stringPreferencesKey("lastServerUrl")
+        val role = stringPreferencesKey("role")
     }
 
     private val store = context.sessionDataStore
@@ -103,19 +106,26 @@ class SessionStore(context: Context, private val cipher: TokenCipher) {
             sessionId = p[Keys.sessionId] ?: "",
             accessToken = p[Keys.access]?.let(cipher::decrypt) ?: return null,
             refreshToken = p[Keys.refresh]?.let(cipher::decrypt) ?: return null,
+            role = p[Keys.role],
         )
     }
 
     suspend fun signIn(serverUrl: String, t: TokenResponse) {
         val s = Session(serverUrl.trimEnd('/'), t.user.id, t.user.email, t.user.displayName, t.user.inboxNotebookId,
-            t.sessionId, t.accessToken, t.refreshToken ?: error("Brak refresh tokenu w odpowiedzi"))
+            t.sessionId, t.accessToken, t.refreshToken ?: error("Brak refresh tokenu w odpowiedzi"), t.user.role)
         save(s)
     }
 
     suspend fun updateTokens(t: TokenResponse) {
         val s = current() ?: return
         save(s.copy(accessToken = t.accessToken, refreshToken = t.refreshToken ?: s.refreshToken,
-            displayName = t.user.displayName))
+            displayName = t.user.displayName, role = t.user.role))
+    }
+
+    /** Rola i imię z profilu (GET /me) — dla sesji zapisanych przed wersją 0.3. */
+    suspend fun updateProfile(role: String, displayName: String) {
+        val s = current() ?: return
+        save(s.copy(role = role, displayName = displayName))
     }
 
     private suspend fun save(s: Session) {
@@ -129,13 +139,14 @@ class SessionStore(context: Context, private val cipher: TokenCipher) {
             p[Keys.sessionId] = s.sessionId
             p[Keys.access] = cipher.encrypt(s.accessToken)
             p[Keys.refresh] = cipher.encrypt(s.refreshToken)
+            s.role?.let { p[Keys.role] = it }
         }
         _session.value = s
     }
 
     suspend fun clear() {
         store.edit { p ->
-            listOf(Keys.server, Keys.userId, Keys.email, Keys.displayName, Keys.inbox, Keys.sessionId, Keys.access, Keys.refresh)
+            listOf(Keys.server, Keys.userId, Keys.email, Keys.displayName, Keys.inbox, Keys.sessionId, Keys.access, Keys.refresh, Keys.role)
                 .forEach { p.remove(it) }
         }
         _session.value = null

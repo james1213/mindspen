@@ -16,6 +16,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.encodeToJsonElement
 import android.net.Uri
@@ -80,6 +81,9 @@ class EditorViewModel(
         private set
     var loaded by mutableStateOf(false)
         private set
+    /** Tylko czytanie: rola „viewer” w notatniku albo notatka w koszu — edytor niczego nie tworzy ani nie zapisuje. */
+    var readOnly by mutableStateOf(true)
+        private set
     /** Krótki komunikat dla użytkownika (np. plik za duży). */
     var message by mutableStateOf<String?>(null)
         private set
@@ -98,10 +102,12 @@ class EditorViewModel(
         }
         viewModelScope.launch {
             pinned = repo.note(noteId)?.pinned ?: false
+            readOnly = repo.observeReadOnly(noteId).first()
             blocks += repo.blocks(noteId).map(::toEditor)
-            if (blocks.isEmpty()) appendParagraph()
+            if (blocks.isEmpty() && !readOnly) appendParagraph()
             loaded = true
-            if (isNew) requestFocus(blocks.last(), blocks.last().text.length)
+            if (isNew && !readOnly) blocks.lastOrNull()?.let { requestFocus(it, it.text.length) }
+            launch { repo.observeReadOnly(noteId).collect { readOnly = it } }
             repo.observeBlocks(noteId).collect(::merge)
         }
     }
@@ -243,6 +249,7 @@ class EditorViewModel(
 
     /** Dotknięcie pustego miejsca pod notatką: kursor na końcu (albo nowy akapit za listą/nagłówkiem). */
     fun focusEnd() {
+        if (readOnly) return
         val last = blocks.lastOrNull()
         when {
             last == null || last.type != "paragraph" -> requestFocus(appendParagraph(), 0)
@@ -421,7 +428,7 @@ class EditorViewModel(
                 blocks.add(previous.coerceAtMost(blocks.size), toEditor(rec))
             }
         }
-        if (blocks.isEmpty() && loaded) appendParagraph()
+        if (blocks.isEmpty() && loaded && !readOnly) appendParagraph()
     }
 
     private fun apply(b: EditorBlock, rec: BlockRecord) {

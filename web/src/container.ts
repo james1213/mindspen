@@ -2,7 +2,7 @@ import { syncApi, tokens } from './api/client';
 import { Session } from './auth/session';
 import { AppDb } from './data/db';
 import { LocalStore } from './data/localStore';
-import { NotesRepo } from './data/notesRepo';
+import { NotesRepo, TRASH_DAYS } from './data/notesRepo';
 import { SyncScheduler } from './sync/scheduler';
 import { SyncSocket } from './sync/socket';
 import { SyncEngine } from './sync/syncEngine';
@@ -15,8 +15,11 @@ export const db = new AppDb();
 export const store = new LocalStore(db, () => me()?.id ?? 'unknown');
 const engine = new SyncEngine(store, syncApi, () => me()?.id, () => me()?.inboxNotebookId,
   (sha) => db.files.get(sha).then((f) => f?.data));
-export const scheduler = new SyncScheduler(engine, () => session.current.status === 'loggedIn');
-export const repo = new NotesRepo(store, () => me()?.inboxNotebookId, () => scheduler.request());
+export const scheduler = new SyncScheduler(engine, () => session.current.status === 'loggedIn', () => {
+  // Po synchronizacji: notatki dłużej niż 30 dni w koszu znikają na zawsze
+  void repo.emptyTrash(TRASH_DAYS).catch((e) => console.warn('Czyszczenie kosza nieudane', e));
+});
+export const repo = new NotesRepo(store, () => me()?.inboxNotebookId, () => scheduler.request(), () => me()?.id);
 const socket = new SyncSocket(tokens, (initial) => scheduler.request(initial ? 0 : 300));
 
 session.wipeLocalData = async () => {

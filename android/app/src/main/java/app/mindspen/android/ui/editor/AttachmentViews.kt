@@ -66,7 +66,7 @@ import kotlin.math.max
 
 /** Blok zdjęcia albo pliku: miniatura / karta pliku, wysyłanie, usuwanie, podgląd na pełnym ekranie. */
 @Composable
-fun AttachmentBlockView(container: AppContainer, vm: EditorViewModel, block: EditorBlock) {
+fun AttachmentBlockView(container: AppContainer, vm: EditorViewModel, block: EditorBlock, readOnly: Boolean = false) {
     val id = block.attachmentId
     val attachment by remember(id) {
         if (id == null) kotlinx.coroutines.flow.flowOf(null) else container.notes.observeAttachment(id)
@@ -89,10 +89,12 @@ fun AttachmentBlockView(container: AppContainer, vm: EditorViewModel, block: Edi
                 }
             }
         }
-        Surface(shape = RoundedCornerShape(50), tonalElevation = 4.dp,
-            modifier = Modifier.align(if (block.type == "image") Alignment.TopEnd else Alignment.CenterEnd).padding(4.dp)) {
-            IconButton(onClick = { vm.removeAttachment(block) }, modifier = Modifier.size(36.dp)) {
-                Icon(Icons.Default.Close, "Usuń załącznik", modifier = Modifier.size(18.dp))
+        if (!readOnly) {
+            Surface(shape = RoundedCornerShape(50), tonalElevation = 4.dp,
+                modifier = Modifier.align(if (block.type == "image") Alignment.TopEnd else Alignment.CenterEnd).padding(4.dp)) {
+                IconButton(onClick = { vm.removeAttachment(block) }, modifier = Modifier.size(36.dp)) {
+                    Icon(Icons.Default.Close, "Usuń załącznik", modifier = Modifier.size(18.dp))
+                }
             }
         }
     }

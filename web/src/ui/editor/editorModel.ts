@@ -63,6 +63,8 @@ export class EditorModel {
     private readonly isNew: boolean,
     /** Przygotowanie pliku (zmniejszenie zdjęcia, skrót, zapis lokalny) — patrz data/attachments.ts. */
     private readonly importFile: (file: File) => Promise<ImportedFile> = () => Promise.reject(new Error('brak')),
+    /** Tylko czytanie (rola „viewer” albo notatka w koszu) — model niczego nie tworzy ani nie zapisuje. */
+    readonly readOnly = false,
   ) {}
 
   // ------------------------------------------------------------------ cykl życia i React
@@ -84,9 +86,9 @@ export class EditorModel {
     this.pinned = note?.pinned ?? false;
     if (this.disposed) return;
     this.blocks = (await this.repo.blocks(this.noteId)).map(toEditor);
-    if (this.blocks.length === 0) this.appendParagraph();
+    if (this.blocks.length === 0 && !this.readOnly) this.appendParagraph();
     this.loaded = true;
-    if (this.isNew) {
+    if (this.isNew && !this.readOnly) {
       const last = this.blocks[this.blocks.length - 1];
       this.requestFocus(last.id, last.text.length);
     }
@@ -386,6 +388,7 @@ export class EditorModel {
 
   /** Kliknięcie pustego miejsca pod notatką: kursor na końcu (albo nowy akapit za listą/nagłówkiem). */
   focusEnd() {
+    if (this.readOnly) return;
     const last = this.blocks[this.blocks.length - 1];
     if (!last || last.type !== 'paragraph') {
       const b = this.appendParagraph();
@@ -556,7 +559,7 @@ export class EditorModel {
         dirty = true;
       }
     }
-    if (this.blocks.length === 0 && this.loaded) {
+    if (this.blocks.length === 0 && this.loaded && !this.readOnly) {
       this.appendParagraph();
       dirty = true;
     }

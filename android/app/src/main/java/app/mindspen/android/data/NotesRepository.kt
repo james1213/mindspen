@@ -2,6 +2,11 @@ package app.mindspen.android.data
 
 import androidx.room.withTransaction
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+import java.text.Collator
+import java.util.Locale
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
@@ -15,16 +20,132 @@ import app.mindspen.android.core.Ids
 import app.mindspen.android.core.TextFold
 
 /** Operacje na notatkach dla interfejsu. Każda zmiana zapisuje się lokalnie i trafia do outboxa. */
+/** Moja rola w notatniku (api/README.md, rozdział 5). */
+enum class Role { OWNER, EDITOR, VIEWER }
+
+/** Notatnik na liście, z moją rolą i informacją, czy jest udostępniony innym. */
+data class NotebookItem(
+    val notebook: NotebookRecord,
+    val name: String,
+    val role: Role,
+    val shared: Boolean,
+    /** Dotarł już na serwer (dopiero wtedy da się go udostępnić). */
+    val synced: Boolean,
+) {
+    val isInbox get() = notebook.kind == "inbox"
+    val canEdit get() = role != Role.VIEWER
+}
+
+/** Co pokazuje lista: wszystkie notatki, jeden notatnik albo kosz. */
+sealed interface NoteFilter {
+    data object All : NoteFilter
+    data class Notebook(val id: String) : NoteFilter
+    data object Trash : NoteFilter
+}
+
 class NotesRepository(
     private val store: LocalStore,
     private val inboxNotebookId: () -> String?,
+    private val userId: () -> String? = { null },
     private val onChange: () -> Unit,
 ) {
     private val db = store.db
 
-    fun observeNotes(query: String): Flow<List<NoteListItem>> {
+    fun observeNotes(query: String, filter: NoteFilter = NoteFilter.All): Flow<List<NoteListItem>> {
         val fts = ftsQuery(query)
-        return if (fts == null) db.notes().observeList() else db.notes().observeSearch(fts)
+        return when (filter) {
+            NoteFilter.Trash -> db.notes().observeTrash(fts)
+            else -> {
+                val notebookId = (filter as? NoteFilter.Notebook)?.id
+                val list = if (fts == null) db.notes().observeList(notebookId) else db.notes().observeSearch(fts, notebookId)
+                // W jednym notatniku jego nazwa przy każdej notatce nic nie mówi
+                if (notebookId == null) list else list.map { items -> items.map { it.copy(notebookName = null) } }
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------ notatniki
+
+    /** Notatniki: Skrzynka pierwsza, potem alfabetycznie, z moją rolą. */
+    fun observeNotebooks(): Flow<List<NotebookItem>> =
+        combine(db.notebooks().observeAll(), db.members().observeAll()) { notebooks, members ->
+            val me = userId()
+            val collator = Collator.getInstance(Locale.forLanguageTag("pl-PL"))
+            notebooks.map { nb ->
+                val inNotebook = members.filter { it.notebookId == nb.id }
+                val mine = inNotebook.firstOrNull { it.userId == me }?.role
+                val role = when {
+                    nb.kind == "inbox" || nb.ownerId == me -> Role.OWNER
+                    mine == "owner" -> Role.OWNER
+                    mine == "editor" -> Role.EDITOR
+                    else -> Role.VIEWER
+                }
+                NotebookItem(nb, if (nb.kind == "inbox") "Skrzynka" else nb.name, role, inNotebook.size > 1, nb.version > 0)
+            }.sortedWith(compareBy<NotebookItem> { !it.isInbox }.thenComparator { a, b -> collator.compare(a.name, b.name) })
+        }
+
+    /** Notatka tylko do czytania: rola „viewer” w jej notatniku albo notatka w koszu. */
+    fun observeReadOnly(noteId: String): Flow<Boolean> =
+        combine(db.notes().observe(noteId), observeNotebooks()) { note, notebooks ->
+            note == null || note.trashedAt != null || notebooks.firstOrNull { it.notebook.id == note.notebookId }?.canEdit != true
+        }
+
+    suspend fun createNotebook(name: String): String {
+        val id = Ids.v7()
+        // ownerId ustawia serwer (nie ma go w łatce) — lokalnie potrzebny od razu, żeby znać swoją rolę
+        store.create("notebook", obj("id" to id, "kind" to "regular", "name" to name.trim(), "icon" to null,
+            "ownerId" to (userId() ?: "")))
+        onChange()
+        return id
+    }
+
+    suspend fun renameNotebook(id: String, name: String) {
+        store.update("notebook", id, obj("name" to name.trim()))
+        onChange()
+    }
+
+    /**
+     * Usuwa notatnik. Serwer pozwala usunąć tylko pusty notatnik, więc najpierw przenosimy jego notatki
+     * (także z kosza) do Skrzynki, a usunięcie idzie osobnym, ostatnim wpisem w kolejce.
+     */
+    suspend fun deleteNotebook(id: String) {
+        val inbox = inboxNotebookId() ?: return
+        if (id == inbox) return
+        db.withTransaction {
+            for (n in db.notes().inNotebook(id)) store.update("note", n.id, obj("notebookId" to inbox))
+            val notebook = db.notebooks().get(id)
+            if (notebook?.version == 0L) store.delete("notebook", id) // nigdy nie trafił na serwer
+            else store.update("notebook", id, obj("deleted" to true), separate = true)
+        }
+        onChange()
+    }
+
+    suspend fun notebookNoteCount(id: String): Int = db.notes().inNotebook(id).size
+
+    suspend fun moveNote(noteId: String, notebookId: String) {
+        store.update("note", noteId, obj("notebookId" to notebookId))
+        onChange()
+    }
+
+    /** Trwałe usunięcie — tylko notatki z kosza (serwer usuwa też jej bloki i załączniki). */
+    suspend fun deleteForever(noteId: String) {
+        val note = db.notes().get(noteId) ?: return
+        if (note.trashedAt == null) return
+        store.update("note", noteId, obj("deleted" to true))
+        onChange()
+    }
+
+    /** Opróżnia kosz (notatki, które wolno mi zmieniać); [olderThanDays] — tylko starsze niż tyle dni. */
+    suspend fun emptyTrash(olderThanDays: Int? = null): Int {
+        val limit = olderThanDays?.let { java.time.Instant.now().minus(java.time.Duration.ofDays(it.toLong())).toString() }
+        // Skrzynka jest zawsze moja — także zanim jej rekord dotrze z serwera
+        val editable = observeNotebooks().first().filter { it.canEdit }.map { it.notebook.id }.toSet() +
+            listOfNotNull(inboxNotebookId())
+        val old = db.notes().trashed().filter { it.notebookId in editable && (limit == null || it.trashedAt!! < limit) }
+        if (old.isEmpty()) return 0
+        db.withTransaction { old.forEach { store.update("note", it.id, obj("deleted" to true)) } }
+        onChange()
+        return old.size
     }
 
     fun observeBlocks(noteId: String): Flow<List<BlockRecord>> = db.blocks().observeForNote(noteId)
@@ -33,9 +154,9 @@ class NotesRepository(
 
     suspend fun note(noteId: String): NoteRecord? = db.notes().get(noteId)
 
-    /** Nowa notatka w Skrzynce; każda linia tekstu to osobny blok (skróty Markdown działają). */
-    suspend fun createNote(text: String = ""): String {
-        val notebookId = inboxNotebookId() ?: error("Brak zalogowanego użytkownika")
+    /** Nowa notatka (domyślnie w Skrzynce); każda linia tekstu to osobny blok (skróty Markdown działają). */
+    suspend fun createNote(text: String = "", notebookId: String? = inboxNotebookId()): String {
+        notebookId ?: error("Brak zalogowanego użytkownika")
         val noteId = Ids.v7()
         store.create("note", obj("id" to noteId, "notebookId" to notebookId, "editedAt" to store.now()))
         var position: String? = null
@@ -173,6 +294,9 @@ class NotesRepository(
     }
 
     companion object {
+        /** Notatki dłużej w koszu klient usuwa na zawsze (api/README.md, rozdział 3). */
+        const val TRASH_DAYS = 30
+
         /** Bloki bez tekstu do edycji: kreska, zdjęcie, plik. */
         val NON_TEXT = setOf("divider", "image", "file")
 

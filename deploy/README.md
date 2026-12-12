@@ -277,7 +277,9 @@ adb install app/build/outputs/apk/release/app-release.apk
 Plik APK możesz też wysłać rodzinie (wymaga zgody na instalację z nieznanych źródeł). Wygodniejsza droga na później:
 ścieżka **testów wewnętrznych w Google Play** (`./gradlew :app:bundleRelease`) — automatyczne aktualizacje.
 
-Rodzina: jako administrator utwórz zaproszenie (na razie przez API — w aplikacji pojawi się w kolejnej wersji):
+Rodzina: jako administrator utwórz zaproszenie w aplikacji — na komputerze **menu konta (imię na dole listy) →
+Zaproszenia**, na telefonie **☰ → Zaproszenia** — i wyślij link. Potem możesz udostępnić tej osobie notatnik
+(⋮ / „…” przy notatniku → Udostępnij). To samo przez API, np. z terminala:
 
 ```bash
 TOKEN=$(curl -s https://mindspen.com/api/v1/auth/login -H 'Content-Type: application/json' \

@@ -96,7 +96,7 @@ beforeEach(async () => {
   db = new AppDb(`test-${++n}`);
   server = new FakeServer();
   store = new LocalStore(db, () => ME);
-  repo = new NotesRepo(store, () => INBOX, () => {});
+  repo = new NotesRepo(store, () => INBOX, () => {}, () => ME);
   localFiles.clear();
   engine = new SyncEngine(store, server, () => ME, () => INBOX, async (sha) => localFiles.get(sha));
   server.serverWrite(meta(INBOX, 'notebook', { kind: 'inbox', name: 'Skrzynka', icon: null, ownerId: ME }));
@@ -122,6 +122,88 @@ async function importFake(sha: string, thumb?: string) {
     thumbnailSha256: thumb ?? null,
   };
 }
+
+describe('notatniki i kosz (0.3)', () => {
+  it('nowy notatnik: lista ze Skrzynką na początku, rola właściciela, wysyłka bez ownerId', async () => {
+    const id = await repo.createNotebook('  Zakupy ');
+    const list = await repo.notebooks();
+    expect(list.map((n) => [n.name, n.role])).toEqual([['Skrzynka', 'owner'], ['Zakupy', 'owner']]);
+    expect(list[1].synced).toBe(false);
+    await engine.sync();
+    const pushed = server.pushes.flat().find((c) => c.id === id)!;
+    expect(pushed.patch).toEqual(expect.objectContaining({ name: 'Zakupy' }));
+    expect(pushed.patch).not.toHaveProperty('ownerId');
+    expect((await repo.notebooks())[1].synced).toBe(true);
+  });
+
+  it('nowa notatka w wybranym notatniku, filtr listy i przeniesienie', async () => {
+    const nb = await repo.createNotebook('Dom');
+    const inNb = await repo.createNote('W domu', undefined, nb);
+    const inInbox = await repo.createNote('W skrzynce');
+    expect((await repo.list('', { kind: 'notebook', id: nb })).map((i) => i.note.id)).toEqual([inNb]);
+    expect((await repo.list('')).find((i) => i.note.id === inNb)?.notebookName).toBe('Dom');
+    await repo.moveNote(inInbox, nb);
+    expect((await repo.list('', { kind: 'notebook', id: nb })).map((i) => i.note.id).sort()).toEqual([inNb, inInbox].sort());
+  });
+
+  it('usunięcie notatnika najpierw przenosi jego notatki (także z kosza) do Skrzynki', async () => {
+    const nb = await repo.createNotebook('Stary');
+    const a = await repo.createNote('a', undefined, nb);
+    const b = await repo.createNote('b', undefined, nb);
+    await engine.sync();
+    await repo.renameNotebook(nb, 'Stary 2'); // niewysłana zmiana notatnika PRZED przeniesieniami
+    await repo.moveToTrash(b);
+    await repo.deleteNotebook(nb);
+    expect((await db.notes.get(a))?.notebookId).toBe(INBOX);
+    expect((await db.notes.get(b))?.notebookId).toBe(INBOX);
+    expect((await repo.notebooks()).map((n) => n.name)).toEqual(['Skrzynka']);
+    // usunięcie notatnika jest ostatnim wpisem — serwer odrzuca usunięcie niepustego notatnika
+    const order = await db.outbox.orderBy('order').toArray();
+    expect(order.at(-1)).toMatchObject({ entity: 'notebook', patch: { deleted: true } });
+    await engine.sync();
+    expect(server.records.get(nb)?.deleted).toBe(true);
+  });
+
+  it('notatnik, który nie dotarł na serwer, znika tylko lokalnie', async () => {
+    const nb = await repo.createNotebook('Pomyłka');
+    const n = await repo.createNote('x', undefined, nb);
+    await repo.deleteNotebook(nb);
+    expect(await db.outbox.where('[entity+recordId]').equals(['notebook', nb]).count()).toBe(0);
+    await engine.sync();
+    expect(server.records.has(nb)).toBe(false);
+    expect(server.records.get(n)?.notebookId).toBe(INBOX);
+  });
+
+  it('kosz: lista od ostatnio usuniętych, trwałe usunięcie, opróżnianie starszych niż 30 dni', async () => {
+    const a = await repo.createNote('stara');
+    const b = await repo.createNote('świeża');
+    await repo.moveToTrash(a);
+    await repo.moveToTrash(b);
+    await db.notes.update(a, { trashedAt: new Date(Date.now() - 40 * 86_400_000).toISOString() });
+    expect((await repo.list('', { kind: 'trash' })).map((i) => i.note.id)).toEqual([b, a]);
+    expect(await repo.list('stara')).toEqual([]); // kosz nie jest w zwykłej liście
+    expect(await repo.emptyTrash(30)).toBe(1);
+    expect((await repo.list('', { kind: 'trash' })).map((i) => i.note.id)).toEqual([b]);
+    await repo.deleteForever(b);
+    expect(await repo.list('', { kind: 'trash' })).toEqual([]);
+    await engine.sync();
+    expect(server.records.get(b)?.deleted).toBe(true);
+  });
+
+  it('w cudzym notatniku z rolą „viewer” notatka jest tylko do czytania i kosz jej nie usuwa', async () => {
+    const nbId = '01900000-0000-7000-8000-0000000000f1';
+    const noteId = '01900000-0000-7000-8000-0000000000f2';
+    server.serverWrite(meta(nbId, 'notebook', { kind: 'regular', name: 'Babcia', icon: null, ownerId: 'inny' }));
+    server.serverWrite(meta('m3', 'notebookMember', { notebookId: nbId, userId: ME, role: 'viewer', displayName: 'Ja' }));
+    server.serverWrite(meta('m4', 'notebookMember', { notebookId: nbId, userId: 'inny', role: 'owner', displayName: 'Babcia' }));
+    server.serverWrite(meta(noteId, 'note', { notebookId: nbId, pinned: false, trashedAt: '2020-01-01T00:00:00.000Z', editedAt: '2020-01-01T00:00:00.000Z' }));
+    await engine.pull();
+    const nb = (await repo.notebooks()).find((n) => n.notebook.id === nbId)!;
+    expect(nb).toMatchObject({ role: 'viewer', shared: true });
+    expect(await repo.noteRole(noteId)).toBe('viewer');
+    expect(await repo.emptyTrash(30)).toBe(0);
+  });
+});
 
 describe('zdjęcia i pliki (api/README.md, rozdział 7)', () => {
   it('pliki trafiają na serwer przed rekordem załącznika; blok wskazuje załącznik', async () => {

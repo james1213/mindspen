@@ -12,13 +12,14 @@ interface Props {
   focus: FocusRequest | null;
   placeholder?: string;
   onFileErrors: (errors: string[]) => void;
+  readOnly?: boolean;
 }
 
 const BULLETS = ['•', '◦', '▪'];
 const MARK_KEYS: Record<string, MarkType> = { b: 'bold', i: 'italic', u: 'underline' };
 
 /** Jeden blok notatki: znacznik listy / pole wyboru i edytowalny tekst. */
-export function BlockView({ model, block, number, focus, placeholder, onFileErrors }: Props) {
+export function BlockView({ model, block, number, focus, placeholder, onFileErrors, readOnly = false }: Props) {
   const ref = useRef<HTMLDivElement>(null);
   const composing = useRef(false);
   const id = block.id;
@@ -131,7 +132,7 @@ export function BlockView({ model, block, number, focus, placeholder, onFileErro
       case 'checkbox':
         return (
           <span className="marker" contentEditable={false}>
-            <input type="checkbox" checked={block.checked} aria-label="Zrobione"
+            <input type="checkbox" checked={block.checked} aria-label="Zrobione" disabled={readOnly}
               onChange={() => model.toggleChecked(id)} />
           </span>
         );
@@ -141,7 +142,7 @@ export function BlockView({ model, block, number, focus, placeholder, onFileErro
   })();
 
   if (block.type === 'divider') return <div className="block block-divider" data-block-id={id}><hr /></div>;
-  if (block.type === 'image' || block.type === 'file') return <AttachmentBlock model={model} block={block} />;
+  if (block.type === 'image' || block.type === 'file') return <AttachmentBlock model={model} block={block} readOnly={readOnly} />;
 
   const cls = ['block', `block-${block.type}`];
   if (block.type === 'heading') cls.push(`level-${block.level ?? 1}`);
@@ -153,7 +154,7 @@ export function BlockView({ model, block, number, focus, placeholder, onFileErro
       {block.conflictOf && (
         <div className="conflict-label" contentEditable={false}>
           Wersja z innego urządzenia — połącz teksty, a potem
-          <button type="button" onClick={() => model.resolveConflict(id)}>zachowaj jako zwykły tekst</button>
+          {!readOnly && <button type="button" onClick={() => model.resolveConflict(id)}>zachowaj jako zwykły tekst</button>}
         </div>
       )}
       <div className="block-row">
@@ -161,7 +162,7 @@ export function BlockView({ model, block, number, focus, placeholder, onFileErro
         <div
           ref={ref}
           className={`ce${block.text.length === 0 ? ' empty' : ''}`}
-          contentEditable
+          contentEditable={!readOnly}
           suppressContentEditableWarning
           spellCheck
           role="textbox"

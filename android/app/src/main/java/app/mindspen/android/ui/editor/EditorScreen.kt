@@ -23,6 +23,14 @@ import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.launch
+import app.mindspen.android.ui.MoveNoteDialog
+import app.mindspen.android.ui.notebookIcon
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -93,6 +101,12 @@ fun EditorScreen(container: AppContainer, noteId: String, isNew: Boolean, onBack
         EditorViewModel(container.notes, container.scope, noteId, isNew, container.importer::import)
     }
     val snackbar = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
+    val note by remember(noteId) { container.db.notes().observe(noteId) }.collectAsStateWithLifecycle(initialValue = null)
+    val notebooks by remember { container.notes.observeNotebooks() }.collectAsStateWithLifecycle(initialValue = emptyList())
+    val notebook = notebooks.firstOrNull { it.notebook.id == note?.notebookId }
+    val trashed = note?.trashedAt != null
+    var moving by remember { mutableStateOf(false) }
     LaunchedEffect(vm.message) {
         vm.message?.let {
             snackbar.showSnackbar(it)
@@ -104,23 +118,50 @@ fun EditorScreen(container: AppContainer, noteId: String, isNew: Boolean, onBack
         snackbarHost = { SnackbarHost(snackbar) },
         topBar = {
             TopAppBar(
-                title = {},
+                title = {
+                    // Notatnik notatki — dotknięcie przenosi do innego
+                    notebook?.let { nb ->
+                        AssistChip(
+                            onClick = { moving = true },
+                            enabled = !vm.readOnly,
+                            label = { Text(nb.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                            leadingIcon = { Icon(notebookIcon(nb), null, Modifier.size(18.dp)) },
+                        )
+                    }
+                },
                 navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Wróć") } },
                 actions = {
-                    IconButton(onClick = vm::togglePin) {
-                        Icon(if (vm.pinned) Icons.Filled.PushPin else Icons.Outlined.PushPin,
-                            if (vm.pinned) "Odepnij" else "Przypnij")
+                    if (!vm.readOnly) {
+                        IconButton(onClick = vm::togglePin) {
+                            Icon(if (vm.pinned) Icons.Filled.PushPin else Icons.Outlined.PushPin,
+                                if (vm.pinned) "Odepnij" else "Przypnij")
+                        }
+                        IconButton(onClick = { vm.moveToTrash(); onBack() }) { Icon(Icons.Default.Delete, "Przenieś do kosza") }
                     }
-                    IconButton(onClick = { vm.moveToTrash(); onBack() }) { Icon(Icons.Default.Delete, "Przenieś do kosza") }
                 },
             )
         },
     ) { padding ->
         Column(Modifier.fillMaxSize().padding(padding).imePadding()) {
+            if (trashed) {
+                Banner(if (notebook?.canEdit == true) "Notatka jest w koszu — usunie się na zawsze po 30 dniach." else "Notatka jest w koszu.") {
+                    if (notebook?.canEdit == true) {
+                        TextButton(onClick = { scope.launch { container.notes.restoreFromTrash(noteId) } }) { Text("Przywróć") }
+                        TextButton(onClick = {
+                            scope.launch {
+                                container.notes.deleteForever(noteId)
+                                onBack()
+                            }
+                        }) { Text("Usuń na zawsze", color = MaterialTheme.colorScheme.error) }
+                    }
+                }
+            } else if (vm.readOnly && vm.loaded && notebook != null) {
+                Banner("Tylko do odczytu — możesz czytać notatki z notatnika „${notebook.name}”, ale nie zmieniać.") {}
+            }
             LazyColumn(modifier = Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(horizontal = 20.dp)) {
                 itemsIndexed(vm.blocks, key = { _, b -> b.id }) { index, block ->
                     if (block.type == "image" || block.type == "file") {
-                        AttachmentBlockView(container, vm, block)
+                        AttachmentBlockView(container, vm, block, readOnly = vm.readOnly)
                     } else {
                         BlockRow(vm, block, number = listNumber(vm.blocks, index))
                     }
@@ -133,7 +174,22 @@ fun EditorScreen(container: AppContainer, noteId: String, isNew: Boolean, onBack
                     )
                 }
             }
-            Toolbar(vm)
+            if (!vm.readOnly) Toolbar(vm)
+        }
+    }
+    if (moving) {
+        MoveNoteDialog(notebooks, note?.notebookId, onMove = { id -> scope.launch { container.notes.moveNote(noteId, id) } },
+            onDismiss = { moving = false })
+    }
+}
+
+/** Pasek informacji nad notatką (kosz, tylko do odczytu) z opcjonalnymi przyciskami. */
+@Composable
+private fun Banner(text: String, actions: @Composable () -> Unit) {
+    Surface(color = MaterialTheme.colorScheme.secondaryContainer) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+            Text(text, style = MaterialTheme.typography.bodyMedium)
+            Row { actions() }
         }
     }
 }
@@ -180,7 +236,7 @@ private fun BlockRow(vm: EditorViewModel, block: EditorBlock, number: Int) {
             Box {
                 when (block.type) {
                     "checkbox" -> Checkbox(checked = block.checked, onCheckedChange = { vm.toggleChecked(block) },
-                        modifier = Modifier.size(36.dp))
+                        enabled = !vm.readOnly, modifier = Modifier.size(36.dp))
                     "bullet" -> Prefix("•", style)
                     "numbered" -> Prefix("$number.", style)
                     "quote" -> Box(Modifier.padding(top = 6.dp, end = 10.dp).width(3.dp).height(20.dp).background(colors.outline))
@@ -189,6 +245,7 @@ private fun BlockRow(vm: EditorViewModel, block: EditorBlock, number: Int) {
             }
             BasicTextField(
                 state = block.state,
+                readOnly = vm.readOnly,
                 inputTransformation = vm.inputTransformation(block),
                 outputTransformation = remember(block) { marksOutput(block) },
                 textStyle = style,

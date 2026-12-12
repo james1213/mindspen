@@ -39,7 +39,7 @@ class AppContainer(context: Context) {
     val importer = AttachmentImporter(context.contentResolver, blobs, db)
     val sync = SyncEngine(store, api, { session.current()?.userId }, { session.current()?.inboxNotebookId }, blobs::file)
     val scheduler = SyncScheduler(context, scope)
-    val notes = NotesRepository(store, { session.current()?.inboxNotebookId }) { scheduler.requestSoon() }
+    val notes = NotesRepository(store, { session.current()?.inboxNotebookId }, { session.current()?.userId }) { scheduler.requestSoon() }
     val socket = SyncSocket(http, session, api, scheduler, scope)
 
     private val downloads = mutableMapOf<String, Deferred<java.io.File>>()

@@ -1,10 +1,14 @@
 import { useLiveQuery } from 'dexie-react-hooks';
 import { useEffect, useRef, useState, useSyncExternalStore, type DragEvent, type MouseEvent, type ReactNode } from 'react';
 import { db, repo } from '../../container';
+import type { NotebookItem } from '../../data/notesRepo';
+import type { NoteRecord } from '../../data/records';
+import { Menu } from '../Modal';
 import { importFile } from '../../data/attachments';
 import type { BlockType, MarkType } from '../../data/records';
 import {
-  BackIcon, BoldIcon, CheckListIcon, HeadingIcon, ItalicIcon, ListIcon, NumberedIcon, PaperclipIcon, PinIcon, TrashIcon,
+  BackIcon, BoldIcon, CheckListIcon, HeadingIcon, InboxIcon, ItalicIcon, ListIcon, NotebookIcon, NumberedIcon, PaperclipIcon,
+  PinIcon, RestoreIcon, TrashIcon, UsersIcon,
 } from '../icons';
 import { BlockView } from './BlockView';
 import { getSelection } from './dom';
@@ -17,35 +21,60 @@ interface Props {
   onTrashed: (noteId: string) => void;
   /** Krótki komunikat dla użytkownika (np. plik za duży). */
   onMessage: (text: string) => void;
+  /** Notatka usunięta na zawsze (z kosza). */
+  onDeleted: () => void;
 }
 
 /** Edytor notatki: nagłówek z akcjami, pasek formatowania i bloki. */
-export function Editor({ noteId, isNew, onBack, onTrashed, onMessage }: Props) {
+export function Editor({ noteId, isNew, onBack, onTrashed, onMessage, onDeleted }: Props) {
   const [model, setModel] = useState<EditorModel | null>(null);
+  const note = useLiveQuery(() => repo.note(noteId).then((n) => n ?? null), [noteId]);
+  const notebooks = useLiveQuery(() => repo.notebooks(), []);
+  const notebook = note && notebooks?.find((n) => n.notebook.id === note.notebookId);
+  const trashed = !!note && note.trashedAt !== null;
+  // Rola znana dopiero po wczytaniu notatki i notatników; do tego czasu nie tworzymy modelu
+  const readOnly = note === undefined || notebooks === undefined ? undefined
+    : trashed || (notebook?.role ?? 'viewer') === 'viewer';
 
   useEffect(() => {
-    const m = new EditorModel(repo, noteId, isNew, (file) => importFile(db, file));
+    if (readOnly === undefined) return;
+    const m = new EditorModel(repo, noteId, isNew, (file) => importFile(db, file), readOnly);
     setModel(m);
     void m.load();
     return () => void m.dispose();
-  }, [noteId, isNew]);
+  }, [noteId, isNew, readOnly]);
 
-  // Notatka usunięta albo przeniesiona do kosza na innym urządzeniu — wracamy do listy
-  const note = useLiveQuery(() => repo.note(noteId).then((n) => n ?? null), [noteId]);
+  // Notatka usunięta na innym urządzeniu (albo odebrano dostęp) — wracamy do listy
   useEffect(() => {
-    if (note === null || (note && note.trashedAt !== null)) onBack();
+    if (note === null) onBack();
   }, [note, onBack]);
 
-  if (!model || model.noteId !== noteId) return <div className="editor" />;
-  return <EditorBody model={model} onBack={onBack} onTrashed={onTrashed} onMessage={onMessage} />;
+  if (!model || model.noteId !== noteId || !note || model.readOnly !== readOnly) return <div className="editor" />;
+  return (
+    <EditorBody model={model} note={note} notebook={notebook ?? undefined} notebooks={notebooks ?? []} trashed={trashed}
+      onBack={onBack} onTrashed={onTrashed} onMessage={onMessage} onDeleted={onDeleted} />
+  );
 }
 
-function EditorBody({ model, onBack, onTrashed, onMessage }: { model: EditorModel } & Pick<Props, 'onBack' | 'onTrashed' | 'onMessage'>) {
+interface BodyProps extends Pick<Props, 'onBack' | 'onTrashed' | 'onMessage' | 'onDeleted'> {
+  model: EditorModel;
+  note: NoteRecord;
+  notebook: NotebookItem | undefined;
+  notebooks: NotebookItem[];
+  trashed: boolean;
+}
+
+function EditorBody({ model, note, notebook, notebooks, trashed, onBack, onTrashed, onMessage, onDeleted }: BodyProps) {
+  const readOnly = model.readOnly;
+  const [moveOpen, setMoveOpen] = useState(false);
+  const editable = notebook?.role !== 'viewer';
+  const targets = notebooks.filter((n) => n.role !== 'viewer' && n.notebook.id !== note.notebookId);
   useSyncExternalStore(model.subscribe, model.getSnapshot);
   const fileInput = useRef<HTMLInputElement>(null);
   const [dragging, setDragging] = useState(false);
   const fileErrors = (errors: string[]) => errors.length > 0 && onMessage(errors.join(' '));
   const addFiles = (files: File[], afterId?: string | null) => {
+    if (readOnly) return;
     if (files.length > 0) void model.addFiles(files, afterId === undefined ? model.focusedId : afterId).then(fileErrors);
   };
   const hasFiles = (e: DragEvent) => [...e.dataTransfer.types].includes('Files');
@@ -74,7 +103,7 @@ function EditorBody({ model, onBack, onTrashed, onMessage }: { model: EditorMode
         <button type="button" className="icon-button only-narrow" onClick={onBack} aria-label="Wróć do listy">
           <BackIcon />
         </button>
-        <div className="toolbar" role="toolbar" aria-label="Formatowanie" onMouseDown={keep}>
+        {!readOnly && <div className="toolbar" role="toolbar" aria-label="Formatowanie" onMouseDown={keep}>
           <ToolButton label="Lista zadań" active={focused?.type === 'checkbox'} onClick={() => blockType('checkbox')}>
             <CheckListIcon />
           </ToolButton>
@@ -102,23 +131,63 @@ function EditorBody({ model, onBack, onTrashed, onMessage }: { model: EditorMode
             addFiles([...(e.target.files ?? [])]);
             e.target.value = '';
           }} />
-        </div>
+        </div>}
         <div className="spacer" />
-        <ToolButton label={model.pinned ? 'Odepnij' : 'Przypnij na górze listy'} active={model.pinned}
-          onClick={() => model.togglePin()}>
-          <PinIcon />
-        </ToolButton>
-        <ToolButton label="Przenieś do kosza" onClick={async () => {
-          await model.moveToTrash();
-          onTrashed(model.noteId);
-        }}>
-          <TrashIcon />
-        </ToolButton>
+        {notebook && (
+          <div className="picker">
+            <button type="button" className="notebook-chip" disabled={readOnly || targets.length === 0}
+              title={readOnly ? notebook.name : 'Przenieś do innego notatnika'} aria-haspopup="menu"
+              onClick={() => setMoveOpen(!moveOpen)}>
+              {notebook.notebook.kind === 'inbox' ? <InboxIcon size={15} /> : notebook.shared ? <UsersIcon size={15} /> : <NotebookIcon size={15} />}
+              <span>{notebook.name}</span>
+            </button>
+            <Menu open={moveOpen} onClose={() => setMoveOpen(false)} align="right">
+              <div className="menu-title">Przenieś do:</div>
+              {targets.map((t) => (
+                <button type="button" role="menuitem" key={t.notebook.id} onClick={() => void repo.moveNote(note.id, t.notebook.id)}>
+                  {t.notebook.kind === 'inbox' ? <InboxIcon size={16} /> : <NotebookIcon size={16} />} {t.name}
+                </button>
+              ))}
+            </Menu>
+          </div>
+        )}
+        {!readOnly && (
+          <>
+            <ToolButton label={model.pinned ? 'Odepnij' : 'Przypnij na górze listy'} active={model.pinned}
+              onClick={() => model.togglePin()}>
+              <PinIcon />
+            </ToolButton>
+            <ToolButton label="Przenieś do kosza" onClick={async () => {
+              await model.moveToTrash();
+              onTrashed(model.noteId);
+            }}>
+              <TrashIcon />
+            </ToolButton>
+          </>
+        )}
       </header>
+      {trashed && (
+        <div className="banner">
+          <span>Notatka jest w koszu{editable ? ' — usunie się na zawsze po 30 dniach.' : '.'}</span>
+          {editable && (
+            <>
+              <button type="button" className="text-button" onClick={() => void repo.restoreFromTrash(note.id)}>
+                <RestoreIcon size={16} /> Przywróć
+              </button>
+              <button type="button" className="text-button danger" onClick={() => void repo.deleteForever(note.id).then(onDeleted)}>
+                Usuń na zawsze
+              </button>
+            </>
+          )}
+        </div>
+      )}
+      {!trashed && readOnly && (
+        <div className="banner">Tylko do odczytu — możesz czytać notatki z notatnika „{notebook?.name}”, ale nie zmieniać.</div>
+      )}
       <div
         className={`editor-scroll${dragging ? ' dragging' : ''}`}
         onDragOver={(e) => {
-          if (!hasFiles(e)) return;
+          if (!hasFiles(e) || readOnly) return;
           e.preventDefault();
           setDragging(true);
         }}
@@ -140,11 +209,12 @@ function EditorBody({ model, onBack, onTrashed, onMessage }: { model: EditorMode
               block={b}
               number={numbers[i]}
               focus={model.focus}
-              placeholder={i === 0 && model.blocks.length === 1 ? 'Zacznij pisać…' : undefined}
+              placeholder={i === 0 && model.blocks.length === 1 && !readOnly ? 'Zacznij pisać…' : undefined}
               onFileErrors={fileErrors}
+              readOnly={readOnly}
             />
           ))}
-          <div className="note-end" onClick={() => model.focusEnd()} />
+          <div className={`note-end${readOnly ? ' read-only' : ''}`} onClick={() => model.focusEnd()} />
         </article>
       </div>
     </div>

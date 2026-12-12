@@ -102,8 +102,14 @@ export class LocalStore {
     });
   }
 
-  /** Zmienia rekord lokalnie i scala zmianę z niewysłanym wpisem outboxa tego rekordu. */
-  async update(entity: Exclude<Entity, 'notebookMember'>, id: string, patch: Patch): Promise<Json | undefined> {
+  /**
+   * Zmienia rekord lokalnie i scala zmianę z niewysłanym wpisem outboxa tego rekordu.
+   * `separate` — osobny wpis na końcu kolejki (gdy kolejność względem innych zmian ma znaczenie,
+   * np. usunięcie notatnika dopiero po przeniesieniu jego notatek).
+   */
+  async update(
+    entity: Exclude<Entity, 'notebookMember'>, id: string, patch: Patch, separate = false,
+  ): Promise<Json | undefined> {
     return this.tx(async () => {
       const current = await this.get(entity, id);
       if (!current) return undefined;
@@ -117,7 +123,7 @@ export class LocalStore {
       }
       const updated = { ...current, ...changed, updatedAt: this.now(), updatedBy: this.userId() };
       await this.put(updated);
-      await this.enqueue(entity, id, Number(current.version ?? 0), changed);
+      await this.enqueue(entity, id, Number(current.version ?? 0), changed, separate);
       return updated;
     });
   }
@@ -145,8 +151,8 @@ export class LocalStore {
     return all.sort((a, b) => a.order - b.order);
   }
 
-  private async enqueue(entity: Entity, recordId: string, baseVersion: number, patch: Patch): Promise<void> {
-    const pending = (await this.pendingFor(entity, recordId)).find((e) => e.inFlight === 0);
+  private async enqueue(entity: Entity, recordId: string, baseVersion: number, patch: Patch, separate = false): Promise<void> {
+    const pending = separate ? undefined : (await this.pendingFor(entity, recordId)).find((e) => e.inFlight === 0);
     if (pending) {
       await this.db.outbox.put({ ...pending, patch: { ...pending.patch, ...patch } });
       return;

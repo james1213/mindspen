@@ -4,13 +4,33 @@ import { uuidv7 } from '../core/ids';
 import { words } from '../core/textFold';
 import type { LocalStore } from './localStore';
 import type { ImportedFile } from './attachments';
-import type { AttachmentRecord, BlockRecord, BlockType, Mark, NoteRecord, Patch } from './records';
+import type { AttachmentRecord, BlockRecord, BlockType, Mark, NoteRecord, NotebookRecord, Patch } from './records';
 
 export interface NoteListItem {
   note: NoteRecord;
   title: string;
   preview: string;
+  /** Nazwa notatnika (pokazywana w widoku „Wszystkie notatki”, gdy to nie Skrzynka). */
+  notebookName?: string;
 }
+
+export type Role = 'owner' | 'editor' | 'viewer';
+
+/** Notatnik na liście, z moją rolą i informacją, czy jest udostępniony innym. */
+export interface NotebookItem {
+  notebook: NotebookRecord;
+  name: string;
+  role: Role;
+  shared: boolean;
+  /** Notatnik jeszcze nie dotarł na serwer (nie da się go udostępnić). */
+  synced: boolean;
+}
+
+/** Co pokazuje lista: wszystkie notatki, jeden notatnik albo kosz. */
+export type NoteFilter = { kind: 'all' } | { kind: 'notebook'; id: string } | { kind: 'trash' };
+
+/** Notatki dłużej w koszu klient usuwa na zawsze (api/README.md, rozdział 3). */
+export const TRASH_DAYS = 30;
 
 const byPosition = (a: BlockRecord, b: BlockRecord) =>
   a.position < b.position ? -1 : a.position > b.position ? 1 : a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
@@ -25,6 +45,7 @@ export class NotesRepo {
     private readonly store: LocalStore,
     private readonly inboxNotebookId: () => string | undefined,
     private readonly onChange: () => void,
+    private readonly userId: () => string | undefined = () => undefined,
   ) {}
 
   private get db() {
@@ -43,12 +64,96 @@ export class NotesRepo {
     return n && !n.deleted ? n : undefined;
   }
 
-  /** Lista notatek (bez kosza) z tytułem i podglądem; `query` — wyszukiwanie po prefiksach słów, bez polskich znaków. */
-  async list(query: string): Promise<NoteListItem[]> {
+  // ------------------------------------------------------------------ notatniki
+
+  /** Notatniki: Skrzynka pierwsza, potem alfabetycznie (api/README.md, rozdział 3). */
+  async notebooks(): Promise<NotebookItem[]> {
+    const me = this.userId();
+    const members = (await this.db.members.toArray()).filter((m) => !m.deleted);
+    const items = (await this.db.notebooks.toArray())
+      .filter((n) => !n.deleted)
+      .map((notebook): NotebookItem => {
+        const inNotebook = members.filter((m) => m.notebookId === notebook.id);
+        const mine = inNotebook.find((m) => m.userId === me)?.role;
+        const role: Role = notebook.ownerId === me || notebook.kind === 'inbox' ? 'owner' : (mine ?? 'viewer');
+        return {
+          notebook, role, synced: notebook.version > 0,
+          name: notebook.kind === 'inbox' ? 'Skrzynka' : notebook.name,
+          shared: inNotebook.length > 1,
+        };
+      });
+    return items.sort((a, b) =>
+      Number(b.notebook.kind === 'inbox') - Number(a.notebook.kind === 'inbox') ||
+      a.name.localeCompare(b.name, 'pl', { sensitivity: 'base' }));
+  }
+
+  /** Moja rola w notatniku notatki (viewer — tylko czytanie). */
+  async noteRole(noteId: string): Promise<Role | undefined> {
+    const note = await this.db.notes.get(noteId);
+    if (!note) return undefined;
+    return (await this.notebooks()).find((n) => n.notebook.id === note.notebookId)?.role ?? 'viewer';
+  }
+
+  async createNotebook(name: string): Promise<string> {
+    const id = uuidv7();
+    // ownerId ustawia serwer (nie ma go w łatce) — lokalnie potrzebny od razu, żeby znać swoją rolę
+    await this.store.create('notebook', { id, kind: 'regular', name: name.trim(), icon: null, ownerId: this.userId() });
+    this.onChange();
+    return id;
+  }
+
+  async renameNotebook(id: string, name: string): Promise<void> {
+    await this.store.update('notebook', id, { name: name.trim() });
+    this.onChange();
+  }
+
+  /**
+   * Usuwa notatnik. Serwer pozwala usunąć tylko pusty notatnik, więc najpierw przenosimy jego notatki
+   * (także te w koszu) do Skrzynki — w tej samej kolejce, przed usunięciem.
+   */
+  async deleteNotebook(id: string): Promise<void> {
+    const inbox = this.inboxNotebookId();
+    if (!inbox || id === inbox) throw new Error('Skrzynki nie da się usunąć');
+    await this.store.tx(async () => {
+      const notes = await this.db.notes.where('notebookId').equals(id).filter((n) => !n.deleted).toArray();
+      for (const n of notes) await this.store.update('note', n.id, { notebookId: inbox });
+      const notebook = await this.db.notebooks.get(id);
+      if (notebook?.version === 0) {
+        // Nigdy nie trafił na serwer — wystarczy usunąć go lokalnie (razem z jego wpisem w kolejce)
+        await this.store.delete('notebook', id);
+      } else {
+        // Osobny wpis na końcu kolejki: serwer usuwa tylko pusty notatnik (inaczej validation_failed)
+        await this.store.update('notebook', id, { deleted: true }, true);
+      }
+    });
+    this.onChange();
+  }
+
+  /** Ile notatek (poza usuniętymi) jest w notatniku — także w koszu. */
+  async notebookNoteCount(id: string): Promise<number> {
+    return this.db.notes.where('notebookId').equals(id).filter((n) => !n.deleted).count();
+  }
+
+  async moveNote(noteId: string, notebookId: string): Promise<void> {
+    await this.store.update('note', noteId, { notebookId });
+    this.onChange();
+  }
+
+  // ------------------------------------------------------------------ lista
+
+  /**
+   * Lista notatek z tytułem i podglądem; `query` — wyszukiwanie po prefiksach słów, bez polskich znaków.
+   * Kosz: od ostatnio usuniętych.
+   */
+  async list(query: string, filter: NoteFilter = { kind: 'all' }): Promise<NoteListItem[]> {
     let notes: NoteRecord[];
     const q = words(query);
+    const trash = filter.kind === 'trash';
+    const visible = (n: NoteRecord) =>
+      !n.deleted && (trash ? n.trashedAt !== null : n.trashedAt === null) &&
+      (filter.kind !== 'notebook' || n.notebookId === filter.id);
     if (q.length === 0) {
-      notes = await this.db.notes.filter((n) => !n.deleted && n.trashedAt === null).toArray();
+      notes = await this.db.notes.filter(visible).toArray();
     } else {
       let ids: Set<string> | undefined;
       for (const w of q) {
@@ -58,11 +163,11 @@ export class NotesRepo {
         ids = ids ? new Set([...ids].filter((id) => hits.has(id))) : hits;
         if (ids.size === 0) break;
       }
-      notes = (await this.db.notes.bulkGet([...(ids ?? [])])).filter(
-        (n): n is NoteRecord => !!n && !n.deleted && n.trashedAt === null,
-      );
+      notes = (await this.db.notes.bulkGet([...(ids ?? [])])).filter((n): n is NoteRecord => !!n && visible(n));
     }
-    notes.sort(byListOrder);
+    if (trash) notes.sort((a, b) => (a.trashedAt! < b.trashedAt! ? 1 : a.trashedAt! > b.trashedAt! ? -1 : 0));
+    else notes.sort(byListOrder);
+    const names = new Map((await this.notebooks()).filter((n) => n.notebook.kind !== 'inbox').map((n) => [n.notebook.id, n.name]));
     return Promise.all(
       notes.map(async (note) => {
         const blocks = await this.blocks(note.id);
@@ -74,16 +179,18 @@ export class NotesRepo {
           if (images > 0) lines.push(images === 1 ? 'Zdjęcie' : `Zdjęcia (${images})`);
           else if (files > 0) lines.push(files === 1 ? 'Plik' : `Pliki (${files})`);
         }
-        return { note, title: lines[0] ?? '', preview: lines.slice(1, 3).join(' · ') };
+        return {
+          note, title: lines[0] ?? '', preview: lines.slice(1, 3).join(' · '),
+          notebookName: filter.kind === 'notebook' ? undefined : names.get(note.notebookId),
+        };
       }),
     );
   }
 
   // ------------------------------------------------------------------ zmiany
 
-  /** Nowa notatka w Skrzynce; każda linia tekstu to osobny blok (skróty Markdown działają). */
-  async createNote(text = '', id: string = uuidv7()): Promise<string> {
-    const notebookId = this.inboxNotebookId();
+  /** Nowa notatka (domyślnie w Skrzynce); każda linia tekstu to osobny blok (skróty Markdown działają). */
+  async createNote(text = '', id: string = uuidv7(), notebookId: string | undefined = this.inboxNotebookId()): Promise<string> {
     if (!notebookId) throw new Error('Brak zalogowanego użytkownika');
     await this.store.tx(async () => {
       await this.store.create('note', { id, notebookId, editedAt: this.store.now() });
@@ -187,6 +294,31 @@ export class NotesRepo {
   async restoreFromTrash(noteId: string): Promise<void> {
     await this.store.update('note', noteId, { trashedAt: null });
     this.onChange();
+  }
+
+  /** Trwałe usunięcie — tylko notatki z kosza (serwer usuwa też jej bloki i załączniki). */
+  async deleteForever(noteId: string): Promise<void> {
+    const note = await this.db.notes.get(noteId);
+    if (!note || note.trashedAt === null) return;
+    await this.store.update('note', noteId, { deleted: true });
+    this.onChange();
+  }
+
+  /** Opróżnia kosz (notatki, które wolno mi zmieniać); `olderThanDays` — tylko starsze niż tyle dni. */
+  async emptyTrash(olderThanDays?: number): Promise<number> {
+    const limit = olderThanDays === undefined ? null : new Date(Date.now() - olderThanDays * 86_400_000).toISOString();
+    const editable = new Set((await this.notebooks()).filter((n) => n.role !== 'viewer').map((n) => n.notebook.id));
+    const inbox = this.inboxNotebookId();
+    if (inbox) editable.add(inbox); // Skrzynka jest zawsze moja — także zanim jej rekord dotrze z serwera
+    const old = await this.db.notes
+      .filter((n) => !n.deleted && n.trashedAt !== null && editable.has(n.notebookId) && (limit === null || n.trashedAt < limit))
+      .toArray();
+    if (old.length === 0) return 0;
+    await this.store.tx(async () => {
+      for (const n of old) await this.store.update('note', n.id, { deleted: true });
+    });
+    this.onChange();
+    return old.length;
   }
 
   /**

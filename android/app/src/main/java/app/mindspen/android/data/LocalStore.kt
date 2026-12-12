@@ -132,7 +132,11 @@ class LocalStore(
     }
 
     /** Zmienia rekord lokalnie i scala zmianę z niewysłanym wpisem outboxa tego rekordu. */
-    suspend fun update(entity: String, id: String, patch: JsonObject): JsonObject? = db.withTransaction {
+    /**
+     * [separate] — osobny wpis na końcu kolejki (gdy kolejność względem innych zmian ma znaczenie,
+     * np. usunięcie notatnika dopiero po przeniesieniu jego notatek).
+     */
+    suspend fun update(entity: String, id: String, patch: JsonObject, separate: Boolean = false): JsonObject? = db.withTransaction {
         val current = get(entity, id) ?: return@withTransaction null
         val changedFields = patch.filter { (k, v) -> current[k] != v }.toMutableMap()
         if (changedFields.isEmpty()) return@withTransaction current
@@ -146,7 +150,7 @@ class LocalStore(
             .applyPatch(JsonObject(mapOf("updatedAt" to JsonPrimitive(now()), "updatedBy" to JsonPrimitive(userId()))))
         put(updated)
         val baseVersion = current["version"]!!.jsonPrimitive.longOrNull ?: 0
-        enqueue(entity, id, baseVersion, changed)
+        enqueue(entity, id, baseVersion, changed, separate)
         updated
     }
 
@@ -165,9 +169,9 @@ class LocalStore(
         true
     }
 
-    private suspend fun enqueue(entity: String, recordId: String, baseVersion: Long, patch: JsonObject) {
+    private suspend fun enqueue(entity: String, recordId: String, baseVersion: Long, patch: JsonObject, separate: Boolean = false) {
         val outbox = db.outbox()
-        val pending = outbox.pendingFor(entity, recordId)
+        val pending = if (separate) null else outbox.pendingFor(entity, recordId)
         if (pending != null) {
             val merged = AppJson.parseToJsonElement(pending.patch).jsonObject.applyPatch(patch)
             outbox.upsert(pending.copy(patch = merged.toString()))

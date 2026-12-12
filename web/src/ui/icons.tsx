@@ -29,3 +29,10 @@ export const PaperclipIcon = icon(<path d="M21 11.5l-8.5 8.5a5 5 0 01-7-7L14 4.5
 export const FileIcon = icon(<><path d="M14 3H7a2 2 0 00-2 2v14a2 2 0 002 2h10a2 2 0 002-2V8z" /><path d="M14 3v5h5" /></>);
 export const CloseIcon = icon(<path d="M6 6l12 12M18 6L6 18" />);
 export const DownloadIcon = icon(<path d="M12 4v11M7 10l5 5 5-5M5 20h14" />);
+export const NotebookIcon = icon(<><path d="M5 4h12a2 2 0 012 2v14H7a2 2 0 01-2-2z" /><path d="M5 18a2 2 0 012-2h12M9 8h6" /></>);
+export const InboxIcon = icon(<><path d="M4 13l2-8h12l2 8v6H4z" /><path d="M4 13h5l1 2h4l1-2h5" /></>);
+export const UsersIcon = icon(<><circle cx="9" cy="8" r="3" /><path d="M3 20a6 6 0 0112 0M16 5a3 3 0 010 6M21 20a6 6 0 00-4-5.6" /></>);
+export const ChevronDownIcon = icon(<path d="M6 9l6 6 6-6" />);
+export const MoreIcon = icon(<><circle cx="5" cy="12" r="1" /><circle cx="12" cy="12" r="1" /><circle cx="19" cy="12" r="1" /></>);
+export const RestoreIcon = icon(<path d="M4 12a8 8 0 108-8 8 8 0 00-6 2.7M4 4v5h5" />);
+export const MailIcon = icon(<><rect x="3" y="5" width="18" height="14" rx="2" /><path d="M3 7l9 6 9-6" /></>);
