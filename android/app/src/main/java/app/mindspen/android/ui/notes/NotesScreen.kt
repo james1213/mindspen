@@ -292,7 +292,11 @@ private fun NotebookDrawer(
         LazyColumn(Modifier.padding(horizontal = 12.dp)) {
             item {
                 Column(Modifier.padding(horizontal = 16.dp, vertical = 20.dp)) {
-                    Text("Mind's Pen", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+                    Row(verticalAlignment = Alignment.Bottom) {
+                        Text("Mind's Pen", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+                        Text(" ${app.mindspen.android.BuildConfig.VERSION_NAME}", style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 6.dp, bottom = 3.dp))
+                    }
                     Text(session?.displayName ?: "", style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }

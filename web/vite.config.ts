@@ -2,11 +2,14 @@
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import { VitePWA } from 'vite-plugin-pwa';
+import pkg from './package.json' with { type: 'json' };
 
 // Serwer deweloperski Javy (server/: ./gradlew bootTestRun) — inny adres: MINDSPEN_API=http://localhost:18080 npm run dev
 const api = process.env.MINDSPEN_API ?? 'http://localhost:8080';
 
 export default defineConfig({
+  // Numer wersji z package.json — widoczny w aplikacji (stopka listy, ekran logowania)
+  define: { __APP_VERSION__: JSON.stringify(pkg.version) },
   plugins: [
     react(),
     VitePWA({

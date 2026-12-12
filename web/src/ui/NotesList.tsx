@@ -1,6 +1,8 @@
 import { useLiveQuery } from 'dexie-react-hooks';
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { API_BASE } from '../api/client';
 import { db, repo, scheduler, session } from '../container';
+import { APP_VERSION } from '../version';
 import type { NoteFilter, NotebookItem } from '../data/notesRepo';
 import { DeleteNotebookDialog, InvitesDialog, NameDialog, ShareDialog } from './FamilyDialogs';
 import {
@@ -209,6 +211,11 @@ function Footer({ onInvites }: { onInvites: () => void }) {
   const unsent = useLiveQuery(() => db.outbox.count(), []) ?? 0;
   const user = session.user;
   const [menu, setMenu] = useState(false);
+  const [server, setServer] = useState<string | null>(null);
+  // Wersja serwera (GET /health) — przydaje się przy sprawdzaniu, czy aktualizacja dotarła wszędzie
+  useEffect(() => {
+    fetch(`${API_BASE}/health`).then((r) => r.json()).then((h: { version?: string }) => setServer(h.version ?? null), () => {});
+  }, []);
 
   const logout = async () => {
     await scheduler.now().catch(() => {});
@@ -226,6 +233,9 @@ function Footer({ onInvites }: { onInvites: () => void }) {
         {status === 'syncing' && <><SyncIcon size={14} /> Synchronizuję…</>}
         {status === 'offline' && <><CloudOffIcon size={14} /> Offline{unsent > 0 ? ' — zmiany wyślą się później' : ''}</>}
         {status === 'idle' && (unsent > 0 ? 'Zapisuję…' : 'Zapisane')}
+        <span className="app-version" title={`Mind's Pen ${APP_VERSION}${server ? ` · serwer ${server}` : ''}`}>
+          · v{APP_VERSION}
+        </span>
       </span>
       <span className="user picker">
         <button type="button" className="text-button" aria-haspopup="menu" onClick={() => setMenu(!menu)}>
@@ -236,6 +246,8 @@ function Footer({ onInvites }: { onInvites: () => void }) {
             <button type="button" role="menuitem" onClick={onInvites}><MailIcon size={16} /> Zaproszenia</button>
           )}
           <button type="button" role="menuitem" onClick={() => void logout()}><LogoutIcon size={16} /> Wyloguj</button>
+          <div className="menu-sep" />
+          <div className="menu-title">Mind's Pen {APP_VERSION}{server ? ` · serwer ${server}` : ''}</div>
         </Menu>
       </span>
     </footer>
