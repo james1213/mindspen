@@ -1,10 +1,21 @@
 import { detectShortcut } from '../core/blockShortcuts';
 import { keyBetween } from '../core/fractionalIndex';
-import { uuidv7 } from '../core/ids';
+import { noteTagId, uuidv7 } from '../core/ids';
 import { words } from '../core/textFold';
 import type { LocalStore } from './localStore';
 import type { ImportedFile } from './attachments';
-import type { AttachmentRecord, BlockRecord, BlockType, Mark, NoteRecord, NotebookRecord, Patch } from './records';
+import type { AttachmentRecord, BlockRecord, BlockType, Mark, NoteRecord, NotebookRecord, Patch, TagRecord } from './records';
+
+/** Linia notatki z importu; `file` — załącznik (plik już zapisany przez importFile). */
+export interface ImportedBlock {
+  type: BlockType;
+  text: string;
+  marks: Mark[];
+  level: number | null;
+  indent: number;
+  checked: boolean;
+  file?: ImportedFile;
+}
 
 export interface NoteListItem {
   note: NoteRecord;
@@ -365,6 +376,62 @@ export class NotesRepo {
     if (note.version === 0) await this.store.deleteNoteLocally(noteId);
     else await this.moveToTrash(noteId);
     return true;
+  }
+
+  // ------------------------------------------------------------------ import
+
+  /**
+   * Cała zaimportowana notatka w jednej transakcji: notatka (z oryginalnymi datami), linie, załączniki
+   * (pliki muszą być już zapisane — importFile) i tagi (istniejące o tej samej nazwie są używane ponownie).
+   */
+  async importNote(input: {
+    notebookId: string;
+    title: string | null;
+    createdAt: string | null;
+    editedAt: string | null;
+    blocks: ImportedBlock[];
+    tags: string[];
+  }): Promise<string> {
+    const id = uuidv7();
+    const me = this.userId();
+    await this.store.tx(async () => {
+      const now = this.store.now();
+      const createdAt = input.createdAt ?? now;
+      await this.store.create('note', {
+        id, notebookId: input.notebookId, title: input.title, createdAt, editedAt: input.editedAt ?? createdAt,
+      });
+      let position: string | null = null;
+      const lines = input.blocks.length > 0 ? input.blocks : [{ type: 'paragraph' as const, text: '', marks: [], level: null, indent: 0, checked: false }];
+      for (const b of lines) {
+        position = keyBetween(position, null);
+        let attachmentId: string | null = null;
+        if (b.file) {
+          attachmentId = uuidv7();
+          const f = b.file;
+          await this.store.create('attachment', {
+            id: attachmentId, noteId: id, sha256: f.sha256, mimeType: f.mimeType, fileName: f.fileName, size: f.size,
+            width: f.width, height: f.height, thumbnailSha256: f.thumbnailSha256, createdAt,
+          });
+        }
+        await this.store.create('block', {
+          id: uuidv7(), noteId: id, position, createdAt,
+          type: b.file ? (b.file.isImage ? 'image' : 'file') : b.type,
+          text: b.text, marks: b.marks, level: b.level, indent: b.indent, checked: b.checked, attachmentId,
+        });
+      }
+      const tags = (await this.db.tags.toArray()).filter((t) => !t.deleted);
+      for (const name of new Set(input.tags.map((t) => t.trim().slice(0, 100)).filter((t) => t))) {
+        let tag = tags.find((t) => t.name.localeCompare(name, 'pl', { sensitivity: 'accent' }) === 0);
+        if (!tag) {
+          // ownerId ustawia serwer — lokalnie potrzebny od razu (jak przy notatniku)
+          tag = await this.store.create<TagRecord>('tag', { id: uuidv7(), ownerId: me, name, createdAt: now });
+          tags.push(tag);
+        }
+        await this.store.create('noteTag', { id: noteTagId(id, tag.id), ownerId: me, noteId: id, tagId: tag.id, createdAt: now });
+      }
+    });
+    this.onChange();
+    return id;
   }
 
   private async touch(noteId: string) {
