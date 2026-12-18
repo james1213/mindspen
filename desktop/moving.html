@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="pl">
+  <head>
+    <meta charset="utf-8" />
+    <title>Mind's Pen</title>
+    <style>
+      :root { color-scheme: light dark; }
+      body {
+        margin: 0; height: 100vh; display: flex; flex-direction: column; justify-content: center; gap: 12px; padding: 0 28px;
+        box-sizing: border-box; font: 15px 'Segoe UI', sans-serif; background: light-dark(#f7faf9, #151a18); color: light-dark(#1b2421, #e4ebe8);
+        user-select: none; cursor: default;
+      }
+      progress { width: 100%; height: 10px; accent-color: light-dark(#2e6b5e, #86c5b3); }
+      p { margin: 0; }
+      small { opacity: .7; }
+    </style>
+  </head>
+  <body>
+    <p>Przenoszę notatki do nowego folderu…</p>
+    <progress id="bar" max="100" value="0"></progress>
+    <small id="text">Nie wyłączaj komputera. Aplikacja otworzy się sama.</small>
+  </body>
+</html>

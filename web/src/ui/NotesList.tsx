@@ -9,11 +9,12 @@ import { importState } from '../import/importState';
 import type { SyncProgress } from '../sync/syncEngine';
 import { DeleteNotebookDialog, InvitesDialog, NameDialog, ShareDialog } from './FamilyDialogs';
 import {
-  CheckIcon, ChevronDownIcon, CloseIcon, CloudOffIcon, ImportIcon, InboxIcon, LogoutIcon, MailIcon, MoreIcon, NotebookIcon, PaletteIcon, PinIcon, PlusIcon, SearchIcon,
+  CheckIcon, ChevronDownIcon, CloseIcon, CloudOffIcon, FolderIcon, ImportIcon, InboxIcon, LogoutIcon, MailIcon, MoreIcon, NotebookIcon, PaletteIcon, PinIcon, PlusIcon, SearchIcon,
   SyncIcon, TrashIcon, UsersIcon,
 } from './icons';
 import { Menu, Modal } from './Modal';
 import { isDesktop } from '../platform';
+import { DataFolderDialog } from './DataFolderDialog';
 import { setOnClose, useOnClose } from './DesktopShell';
 import { ImportDialog } from './ImportDialog';
 import { SendProgress, worthShowingProgress } from './SendProgress';
@@ -42,7 +43,8 @@ function shortDate(iso: string): string {
 
 type Dialog =
   | { kind: 'create' } | { kind: 'rename'; item: NotebookItem } | { kind: 'share'; item: NotebookItem }
-  | { kind: 'delete'; item: NotebookItem } | { kind: 'emptyTrash' } | { kind: 'trashNotes'; ids: string[] } | { kind: 'invites' } | { kind: 'theme' } | { kind: 'import' };
+  | { kind: 'delete'; item: NotebookItem } | { kind: 'emptyTrash' } | { kind: 'trashNotes'; ids: string[] } | { kind: 'invites' } | { kind: 'theme' } | { kind: 'import' }
+  | { kind: 'dataFolder' };
 
 /** Lista notatek z wyborem notatnika, wyszukiwaniem, przyciskiem „Nowa notatka” i stanem synchronizacji. */
 export function NotesList({ filter, onFilter, selectedId, onOpen, onNew }: Props) {
@@ -178,7 +180,7 @@ export function NotesList({ filter, onFilter, selectedId, onOpen, onNew }: Props
       </ul>
       <div className="scroll-top-place"><ScrollTopButton target={listRef} /></div>
       <Footer onInvites={() => setDialog({ kind: 'invites' })} onTheme={() => setDialog({ kind: 'theme' })}
-        onImport={() => setDialog({ kind: 'import' })} />
+        onImport={() => setDialog({ kind: 'import' })} onDataFolder={() => setDialog({ kind: 'dataFolder' })} />
       {!marking && !trash && current?.role !== 'viewer' && (
         <button type="button" className="fab only-narrow" onClick={onNew} aria-label="Nowa notatka">
           <PlusIcon size={28} />
@@ -210,6 +212,7 @@ export function NotesList({ filter, onFilter, selectedId, onOpen, onNew }: Props
       )}
       {dialog?.kind === 'invites' && <InvitesDialog onClose={close} />}
       {dialog?.kind === 'theme' && <ThemeDialog onClose={close} />}
+      {dialog?.kind === 'dataFolder' && <DataFolderDialog onClose={close} />}
       {dialog?.kind === 'import' && (
         <ImportDialog onClose={close} onDone={(id) => {
           close();
@@ -394,7 +397,12 @@ function syncLabel(p: SyncProgress | null): { text: string; hint: string; part?:
   };
 }
 
-function Footer({ onInvites, onTheme, onImport }: { onInvites: () => void; onTheme: () => void; onImport: () => void }) {
+function Footer({ onInvites, onTheme, onImport, onDataFolder }: {
+  onInvites: () => void;
+  onTheme: () => void;
+  onImport: () => void;
+  onDataFolder: () => void;
+}) {
   const status = useSyncExternalStore(scheduler.subscribe, scheduler.getSnapshot);
   const progress = syncLabel(useSyncExternalStore(scheduler.subscribe, scheduler.getProgress));
   const unsent = useLiveQuery(() => db.outbox.count(), []) ?? 0;
@@ -443,6 +451,9 @@ function Footer({ onInvites, onTheme, onImport }: { onInvites: () => void; onThe
           )}
           <button type="button" role="menuitem" onClick={onTheme}><PaletteIcon size={16} /> Motyw…</button>
           <button type="button" role="menuitem" onClick={onImport}><ImportIcon size={16} /> Import z Evernote…</button>
+          {isDesktop && (
+            <button type="button" role="menuitem" onClick={onDataFolder}><FolderIcon size={16} /> Folder z danymi…</button>
+          )}
           {isDesktop && (
             <button type="button" role="menuitem" onClick={() => setOnClose(onClose === 'tray' ? 'quit' : 'tray')}>
               {onClose === 'tray' ? <CheckIcon size={16} /> : <span className="menu-indent" />} Po zamknięciu działaj w tle

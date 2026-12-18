@@ -1,4 +1,5 @@
 /// <reference types="vitest/config" />
+import { readFileSync } from 'node:fs';
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import { VitePWA } from 'vite-plugin-pwa';
@@ -16,6 +17,13 @@ export default defineConfig(({ mode }) => ({
   },
   plugins: [
     react(),
+    // Okienko z postępem przenoszenia danych (desktop/src-tauri/src/lib.rs) — osobna strona, bo aplikacja jest wtedy zamknięta
+    mode === 'desktop' && {
+      name: 'moving-page',
+      generateBundle(this: { emitFile(f: { type: 'asset'; fileName: string; source: string }): void }) {
+        this.emitFile({ type: 'asset', fileName: 'moving.html', source: readFileSync('../desktop/moving.html', 'utf8') });
+      },
+    },
     mode !== 'desktop' && VitePWA({
       registerType: 'autoUpdate',
       injectRegister: 'script',

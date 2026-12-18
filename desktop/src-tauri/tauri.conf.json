@@ -15,6 +15,7 @@
     "windows": [
       {
         "label": "main",
+        "create": false,
         "title": "Mind's Pen",
         "width": 1200,
         "height": 800,
@@ -38,7 +39,8 @@
     "windows": {
       "nsis": {
         "installMode": "currentUser",
-        "languages": ["Polish"]
+        "languages": ["Polish"],
+        "installerHooks": "nsis/hooks.nsh"
       }
     }
   }

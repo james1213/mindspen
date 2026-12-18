@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from 'react';
 import { session } from './container';
 import { isDesktop } from './platform';
+import { MoveReport } from './ui/DataFolderDialog';
 import { DesktopShell } from './ui/DesktopShell';
 import { LoginScreen } from './ui/LoginScreen';
 import { MainScreen } from './ui/MainScreen';
@@ -12,6 +13,7 @@ export function App() {
     <>
       <Screen />
       {isDesktop && <DesktopShell />}
+      {isDesktop && <MoveReport />}
     </>
   );
 }

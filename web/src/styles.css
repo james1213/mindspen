@@ -146,6 +146,7 @@ a { color: var(--accent); }
   display: inline-flex; align-items: center; justify-content: center; color: var(--panel);
 }
 .note-item[aria-checked="true"] .mark { background: var(--accent); border-color: var(--accent); }
+.data-path { padding: 10px 12px; border-radius: 8px; background: var(--bg); font-family: ui-monospace, Consolas, monospace; font-size: .85rem; overflow-wrap: anywhere; user-select: all; }
 .menu-indent { width: 16px; flex: none; }
 .marking-bar { flex-wrap: wrap; }
 .marked-count { flex: 1; min-width: max-content; white-space: nowrap; font-weight: 700; font-variant-numeric: tabular-nums; }

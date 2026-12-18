@@ -17,11 +17,15 @@ tauri-build = { version = "2", features = [] }
 
 [dependencies]
 keyring = { version = "3", default-features = false, features = ["windows-native"] }
+rfd = { version = "0.18.0", features = ["common-controls-v6"] }
+serde = { version = "1.0.230", features = ["derive"] }
 tauri = { version = "2", features = ["tray-icon"] }
 tauri-plugin-global-shortcut = "2"
 tauri-plugin-opener = "2"
 tauri-plugin-single-instance = "2"
 tauri-plugin-window-state = "2"
+windows-sys = { version = "0.61", features = ["Win32_Storage_FileSystem", "Win32_Foundation"] }
+winreg = "0.56"
 
 [profile.release]
 lto = true

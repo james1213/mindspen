@@ -7,8 +7,8 @@ zbudowany z `--mode desktop` i spakowany do środka; część natywna w Ruście 
 ## Co robi inaczej niż wersja w przeglądarce
 
 - **Uruchamia się i działa bez internetu** — cała aplikacja i komplet notatek są na komputerze.
-- **Lokalna baza** (IndexedDB) w `%LOCALAPPDATA%\app.mindspen.desktop`, niezależna od przeglądarek: czyszczenie
-  historii w Chrome czy Edge jej nie rusza. Jak na Androidzie: teksty wszystkich notatek od razu, pliki przy pierwszym otwarciu.
+- **Lokalna baza** (IndexedDB) domyślnie w `%LOCALAPPDATA%\app.mindspen.desktop`, niezależna od przeglądarek: czyszczenie
+  historii w Chrome czy Edge jej nie rusza. Folder można wybrać — patrz [niżej](#folder-z-danymi). Jak na Androidzie: teksty wszystkich notatek od razu, pliki przy pierwszym otwarciu.
 - **Refresh token w Menedżerze poświadczeń Windows** (`app.mindspen.desktop`), nie w plikach aplikacji.
 - **Win+Alt+N** — nowa notatka z dowolnego programu (dopóki aplikacja działa).
 - Zamknięcie okna: przy pierwszym razie pyta, czy działać dalej w tle (ikona obok zegara), czy kończyć całkiem;
@@ -17,6 +17,25 @@ zbudowany z `--mode desktop` i spakowany do środka; część natywna w Ruście 
 - Linki z notatek otwierają się w domyślnej przeglądarce; tylko `http(s)`.
 
 Serwer musi być w wersji co najmniej **0.8.0** — od niej wpuszcza aplikację Windows (źródło `https://tauri.localhost`).
+
+## Folder z danymi
+
+Wybiera się go w instalatorze (strona „Folder z notatkami”) albo później w aplikacji: menu pod imieniem →
+**Folder z danymi…**. We wskazanym miejscu powstaje podfolder `MindsPen-dane`, a w nim `EBWebView` — profil WebView2
+(silnika Microsoft Edge). Ważne są w nim `Default\IndexedDB` (notatki, zmiany do wysłania, otwierane pliki)
+i `Default\Local Storage` (ustawienia); reszta to pliki pomocnicze silnika. Przenosi się zawsze całość.
+
+- **Przenoszenie** robi aplikacja przy zamkniętym oknie, logowanie i ustawienia zostają. Na tym samym dysku to chwila
+  (zmiana nazwy folderu), na inny dysk pliki są kopiowane z paskiem postępu. Oryginał znika dopiero po sprawdzeniu
+  kopii i zapisaniu nowego miejsca; przerwane przenoszenie (np. brak prądu) dokańcza następne uruchomienie.
+- **Nie przyjmuje** dysków sieciowych ani folderów OneDrive i Dysku Google — mogłyby uszkodzić bazę — oraz folderu,
+  w którym są już inne dane Mind's Pen.
+- **Gdy folderu nie ma** (odłączony dysk), aplikacja pyta, co zrobić, zamiast zaczynać od pustej bazy.
+- **Odinstalowanie** zostawia dane, chyba że zaznaczysz ich usunięcie; wtedy znika `EBWebView` także z wybranego folderu.
+
+Ustawienie jest w rejestrze: `HKCU\Software\app.mindspen.desktop` (`DataDir`; `PendingDataDir` — przenoszenie do zrobienia).
+Kod: [`location.rs`](src-tauri/src/location.rs), strona instalatora: [`nsis/hooks.nsh`](src-tauri/nsis/hooks.nsh)
+(musi być zapisana w UTF-8 z BOM).
 
 ## Jak zbudować instalator
 
@@ -64,7 +83,7 @@ npm --prefix desktop ci
 Jest wspólny z wersją webową i bierze się z `web/package.json`. Przed wydaniem nowej wersji podnieś go, np.:
 
 ```powershell
-npm --prefix web version 0.9.2 --no-git-tag-version
+npm --prefix web version 0.9.3 --no-git-tag-version
 ```
 
 ### 4. Budowanie
