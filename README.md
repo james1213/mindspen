@@ -30,4 +30,10 @@ Najważniejsze założenia:
 6. Obrazy i załączniki, import z Evernote, OCR
 7. Windows
 
+## Budowanie aplikacji
+
+- **Windows** (instalator `.exe`): [desktop/README.md](desktop/README.md#jak-zbudować-instalator)
+- **Android** (plik `.apk`): [deploy/README.md](deploy/README.md#7-telefon), rozdział 7
+- **Serwer i wersja webowa** na VPS: [deploy/README.md](deploy/README.md#9-aktualizacje), rozdział 9 (`./deploy/update.sh`)
+
 Szczegóły modelu danych i synchronizacji: [api/README.md](api/README.md).

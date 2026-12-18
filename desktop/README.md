@@ -18,35 +18,97 @@ zbudowany z `--mode desktop` i spakowany do środka; część natywna w Ruście 
 
 Serwer musi być w wersji co najmniej **0.8.0** — od niej wpuszcza aplikację Windows (źródło `https://tauri.localhost`).
 
-## Wymagania do budowania
+## Jak zbudować instalator
 
-- Node.js 20+, zależności w `web/` (`npm ci`)
-- [Rust](https://rustup.rs) (`winget install Rustlang.Rustup`)
-- Visual Studio Build Tools 2022 ze składnikiem „Programowanie aplikacji klasycznych w C++”
+Budować trzeba na Windows 10/11 (64-bit). Polecenia są dla PowerShella.
 
-## Budowanie instalatora
+### 1. Narzędzia (tylko za pierwszym razem)
 
-W katalogu `desktop/`:
+**Node.js 20 lub nowszy:**
 
 ```powershell
-npm ci
+winget install OpenJS.NodeJS.LTS
+```
+
+**Rust:**
+
+```powershell
+winget install Rustlang.Rustup
+```
+
+**Kompilator C++ i Windows SDK** (Visual Studio Build Tools 2022, kilka GB, prosi o zgodę administratora):
+
+```powershell
+winget install Microsoft.VisualStudio.2022.BuildTools --override "--wait --passive --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended"
+```
+
+Potem **zamknij i otwórz PowerShella na nowo** — inaczej nie zobaczy świeżo zainstalowanych programów — i sprawdź:
+
+```powershell
+node --version; rustc --version
+```
+
+### 2. Pobranie zależności
+
+W głównym katalogu projektu (za pierwszym razem i po każdym `git pull`, który zmienił `package-lock.json`):
+
+```powershell
+npm --prefix web ci
 ```
 ```powershell
-npm run build
+npm --prefix desktop ci
 ```
 
-Instalator: `src-tauri\target\release\bundle\nsis\Mind's Pen_<wersja>_x64-setup.exe`. Instaluje się na koncie
-użytkownika, bez uprawnień administratora. Numer wersji jest wspólny z wersją webową (`web/package.json`).
+### 3. Numer wersji
 
-Instalator nie jest podpisany certyfikatem, więc przy pierwszym uruchomieniu Windows SmartScreen może ostrzec
-(„Więcej informacji” → „Uruchom mimo to”). Nowszą wersję instaluje się na wierzch; notatki i logowanie zostają.
+Jest wspólny z wersją webową i bierze się z `web/package.json`. Przed wydaniem nowej wersji podnieś go, np.:
+
+```powershell
+npm --prefix web version 0.9.2 --no-git-tag-version
+```
+
+### 4. Budowanie
+
+```powershell
+npm --prefix desktop run build
+```
+
+To jedno polecenie buduje interfejs z `web/`, część w Ruście i instalator. Za pierwszym razem pobiera biblioteki
+i trwa kilka minut, następne razy 1–2 minuty. Katalog `desktop/src-tauri/target` zajmuje wtedy kilka GB; można go
+usunąć, następne budowanie utworzy go od nowa.
+
+### 5. Gotowy plik
+
+`Mind's Pen_<wersja>_x64-setup.exe` (ok. 1,5 MB) w katalogu:
+
+```powershell
+explorer desktop\src-tauri\target\release\bundle\nsis
+```
+
+Ten jeden plik wystarczy skopiować na inny komputer. Przed instalacją nowszej wersji zakończ działającą aplikację
+(ikona obok zegara → **Zakończ**), potem zainstaluj na wierzch — notatki i logowanie zostają. Instaluje się na koncie
+użytkownika, bez uprawnień administratora.
+
+Instalator nie jest podpisany certyfikatem, więc Windows SmartScreen może ostrzec: „Więcej informacji” →
+„Uruchom mimo to”.
+
+### Gdy coś nie działa
+
+| Objaw | Co zrobić |
+|---|---|
+| `cargo` / `rustc` nie jest rozpoznawany, `failed to run 'cargo metadata'` | otwórz PowerShella na nowo; jeśli dalej tak samo — zainstaluj Rusta (krok 1) |
+| `linker 'link.exe' not found` | brakuje kompilatora C++ (krok 1) |
+| `tauri` albo `vite` nie jest rozpoznawany | brakuje zależności (krok 2) |
+| nie da się nadpisać `mindspen.exe` (odmowa dostępu) | zakończ aplikację uruchomioną z katalogu `target` |
+| `npm.ps1 cannot be loaded` (wykonywanie skryptów wyłączone) | pisz `npm.cmd` zamiast `npm` |
+| aplikacja: „Brak połączenia z serwerem”, choć strona działa | serwer jest starszy niż 0.8.0 — zaktualizuj VPS (`./deploy/update.sh`) |
 
 ## Praca nad kodem
 
-Serwer deweloperski ([`server/`](../server/README.md)) i w `desktop/`:
+Uruchom serwer deweloperski ([`server/`](../server/README.md)), a potem w głównym katalogu projektu:
 
 ```powershell
-npm run dev
+npm --prefix desktop run dev
 ```
 
 Na ekranie logowania zmień serwer na `http://localhost:8080` (HTTP jest dozwolone tylko dla tego komputera).
