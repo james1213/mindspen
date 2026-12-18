@@ -250,3 +250,19 @@ describe('import do bazy', () => {
     expect(await db.notebooks.count()).toBe(0);
   });
 });
+
+describe('podglądy na liście (pamięć podręczna)', () => {
+  it('odświeżają się po zmianie linii z serwera, bez zmiany notatki', async () => {
+    const db = new AppDb(`summary-${Date.now()}`);
+    const store = new LocalStore(db, () => 'me');
+    const repo = new NotesRepo(store, () => 'inbox', () => {}, () => 'me');
+    const id = await repo.createNote('Tytuł\nstara treść');
+    expect((await repo.list(''))[0]).toMatchObject({ title: 'Tytuł', preview: 'stara treść' });
+    const [, second] = await repo.blocks(id);
+    // Jak pobranie z serwera: zapis rekordu bez dotykania notatki
+    await store.tx(() => store.put({ ...second, text: 'nowa treść', version: 2 }));
+    expect((await repo.list(''))[0].preview).toBe('nowa treść');
+    await store.tx(() => store.delete('block', second.id));
+    expect((await repo.list(''))[0].preview).toBe('');
+  });
+});

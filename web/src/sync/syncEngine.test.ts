@@ -319,6 +319,36 @@ describe('synchronizacja klienta (api/README.md, 6.3)', () => {
     expect(entry.baseVersion).toBe(1);
   });
 
+  it('pull pomija wersję, którą już mamy (np. własną zmianę odesłaną przez serwer)', async () => {
+    const id = await repo.createNote('moje');
+    await engine.sync();
+    const [b] = await repo.blocks(id);
+    // Ta sama wersja (atrapa celowo zmienia treść, żeby było widać, że nie została zapisana ponownie)
+    server.serverWrite({ ...server.records.get(b.id)!, text: 'ta sama wersja' });
+    await engine.pull();
+    expect((await db.blocks.get(b.id))?.text).toBe('moje');
+    server.serverWrite({ ...server.records.get(b.id)!, text: 'nowsza', version: 2 });
+    await engine.pull();
+    expect((await db.blocks.get(b.id))?.text).toBe('nowsza');
+  });
+
+  it('własny nowy notatnik nie jest pobierany od zera, cudzy udostępniony — tak', async () => {
+    const calls: (string | undefined)[] = [];
+    const changes = server.changes.bind(server);
+    server.changes = async (cursor: number, notebookId?: string) => {
+      calls.push(notebookId);
+      return changes(cursor);
+    };
+    const mine = await repo.createNotebook('Import');
+    await engine.sync();
+    server.serverWrite(meta('m-own', 'notebookMember', { notebookId: mine, userId: ME, role: 'owner', displayName: 'Ja' }));
+    await engine.sync();
+    expect(calls.filter((c) => c !== undefined)).toEqual([]);
+    server.serverWrite(meta('m-shared', 'notebookMember', { notebookId: SHARED, userId: ME, role: 'editor', displayName: 'Ja' }));
+    await engine.sync();
+    expect(calls.filter((c) => c !== undefined)).toEqual([SHARED]);
+  });
+
   it('odrzucona nowa notatka w cudzym notatniku wraca jako nowa w Skrzynce', async () => {
     const id = await repo.createNote('ważna myśl');
     await store.update('note', id, { notebookId: SHARED });

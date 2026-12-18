@@ -1,6 +1,7 @@
 import { useLiveQuery } from 'dexie-react-hooks';
 import { useRef, useState } from 'react';
 import { db, repo } from '../container';
+import { importState } from '../import/importState';
 import { importEnexFiles, type ImportProgress, type ImportResult } from '../import/evernoteImport';
 import { Modal } from './Modal';
 
@@ -36,6 +37,7 @@ export function ImportDialog({ onClose, onDone }: { onClose: () => void; onDone:
     setError(null);
     abort.current = new AbortController();
     setProgress({ fileName: files[0].name, fileIndex: 0, fileCount: files.length, done: 0, total: 0 });
+    importState.set(true);
     try {
       const r = await importEnexFiles(
         files, target === PER_FILE ? { kind: 'perFile' } : { kind: 'notebook', id: target }, { repo, db },
@@ -46,6 +48,8 @@ export function ImportDialog({ onClose, onDone }: { onClose: () => void; onDone:
       console.error(e);
       setProgress(null);
       setError(`Import się nie udał: ${e instanceof Error ? e.message : String(e)}`);
+    } finally {
+      importState.set(false);
     }
   };
 

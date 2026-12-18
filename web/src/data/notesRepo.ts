@@ -4,7 +4,17 @@ import { noteTagId, uuidv7 } from '../core/ids';
 import { words } from '../core/textFold';
 import type { LocalStore } from './localStore';
 import type { ImportedFile } from './attachments';
-import type { AttachmentRecord, BlockRecord, BlockType, Mark, NoteRecord, NotebookRecord, Patch, TagRecord } from './records';
+import type { AttachmentRecord, BlockRecord, BlockType, Mark, NoteRecord, NotebookRecord, Patch } from './records';
+
+/** Notatka z importu (np. z Evernote). */
+export interface ImportedNote {
+  notebookId: string;
+  title: string | null;
+  createdAt: string | null;
+  editedAt: string | null;
+  blocks: ImportedBlock[];
+  tags: string[];
+}
 
 /** Linia notatki z importu; `file` — załącznik (plik już zapisany przez importFile). */
 export interface ImportedBlock {
@@ -57,7 +67,12 @@ export class NotesRepo {
     private readonly inboxNotebookId: () => string | undefined,
     private readonly onChange: () => void,
     private readonly userId: () => string | undefined = () => undefined,
-  ) {}
+  ) {
+    store.onBlocksChanged((noteId) => (noteId === null ? this.summaries.clear() : this.summaries.delete(noteId)));
+  }
+
+  /** Tytuły i podglądy notatek na liście (patrz `summary`). */
+  private readonly summaries = new Map<string, { key: string; title: string; preview: string }>();
 
   private get db() {
     return this.store.db;
@@ -179,31 +194,47 @@ export class NotesRepo {
     if (trash) notes.sort((a, b) => (a.trashedAt! < b.trashedAt! ? 1 : a.trashedAt! > b.trashedAt! ? -1 : 0));
     else notes.sort(byListOrder);
     const names = new Map((await this.notebooks()).filter((n) => n.notebook.kind !== 'inbox').map((n) => [n.notebook.id, n.name]));
-    return Promise.all(
-      notes.map(async (note) => {
-        const blocks = await this.blocks(note.id);
-        const lines = blocks.map((b) => b.text.trim()).filter((t) => t.length > 0);
-        const custom = note.title?.trim();
-        if (custom) {
-          // Własny tytuł — podgląd od pierwszej linijki treści
-          return {
-            note, title: custom, preview: lines.slice(0, 2).join(' · '),
-            notebookName: filter.kind === 'notebook' ? undefined : names.get(note.notebookId),
-          };
-        }
-        if (lines.length === 0) {
-          // Notatka z samym zdjęciem/plikiem — tytuł zamiast „Bez tytułu”
-          const images = blocks.filter((b) => b.type === 'image').length;
-          const files = blocks.filter((b) => b.type === 'file').length;
-          if (images > 0) lines.push(images === 1 ? 'Zdjęcie' : `Zdjęcia (${images})`);
-          else if (files > 0) lines.push(files === 1 ? 'Plik' : `Pliki (${files})`);
-        }
-        return {
-          note, title: lines[0] ?? '', preview: lines.slice(1, 3).join(' · '),
-          notebookName: filter.kind === 'notebook' ? undefined : names.get(note.notebookId),
-        };
-      }),
-    );
+    const notebookName = (note: NoteRecord) => (filter.kind === 'notebook' ? undefined : names.get(note.notebookId));
+    // Odczyt całej tabeli linii (tani `count`): lista na żywo (useLiveQuery) odświeża się po zmianie dowolnej linii,
+    // także gdy podglądy biorą się z pamięci podręcznej
+    await this.db.blocks.count();
+    return Promise.all(notes.map(async (note) => {
+      const { title, preview } = await this.summary(note);
+      return { note, title, preview, notebookName: notebookName(note) };
+    }));
+  }
+
+  /**
+   * Tytuł i podgląd notatki na liście — z pamięci podręcznej, dopóki notatka i jej linie się nie zmienią
+   * (przy tysiącach notatek czytanie wszystkich linii po każdej zmianie spowalniało pisanie).
+   */
+  private async summary(note: NoteRecord): Promise<{ title: string; preview: string }> {
+    const key = `${note.editedAt}|${note.updatedAt}|${note.title ?? ''}`;
+    const hit = this.summaries.get(note.id);
+    if (hit?.key === key) return hit;
+    const blocks = await this.blocks(note.id);
+    const lines = blocks.map((b) => b.text.trim()).filter((t) => t.length > 0);
+    const custom = note.title?.trim();
+    let title: string;
+    let preview: string;
+    if (custom) {
+      // Własny tytuł — podgląd od pierwszej linijki treści
+      title = custom;
+      preview = lines.slice(0, 2).join(' · ');
+    } else {
+      if (lines.length === 0) {
+        // Notatka z samym zdjęciem/plikiem — tytuł zamiast „Bez tytułu”
+        const images = blocks.filter((b) => b.type === 'image').length;
+        const files = blocks.filter((b) => b.type === 'file').length;
+        if (images > 0) lines.push(images === 1 ? 'Zdjęcie' : `Zdjęcia (${images})`);
+        else if (files > 0) lines.push(files === 1 ? 'Plik' : `Pliki (${files})`);
+      }
+      title = lines[0] ?? '';
+      preview = lines.slice(1, 3).join(' · ');
+    }
+    const entry = { key, title, preview };
+    this.summaries.set(note.id, entry);
+    return entry;
   }
 
   // ------------------------------------------------------------------ zmiany
@@ -381,57 +412,69 @@ export class NotesRepo {
   // ------------------------------------------------------------------ import
 
   /**
-   * Cała zaimportowana notatka w jednej transakcji: notatka (z oryginalnymi datami), linie, załączniki
-   * (pliki muszą być już zapisane — importFile) i tagi (istniejące o tej samej nazwie są używane ponownie).
+   * Paczka zaimportowanych notatek jednym zapisem zbiorczym (LocalStore.createMany): notatki z oryginalnymi datami,
+   * linie, załączniki (pliki muszą być już zapisane — importFile) i tagi (istniejące o tej samej nazwie są używane
+   * ponownie). Nie uruchamia synchronizacji — po całym imporcie wywołaj `changed()`.
    */
-  async importNote(input: {
-    notebookId: string;
-    title: string | null;
-    createdAt: string | null;
-    editedAt: string | null;
-    blocks: ImportedBlock[];
-    tags: string[];
-  }): Promise<string> {
-    const id = uuidv7();
+  async importNotes(notes: ImportedNote[]): Promise<string[]> {
     const me = this.userId();
+    const ids: string[] = [];
     await this.store.tx(async () => {
       const now = this.store.now();
-      const createdAt = input.createdAt ?? now;
-      await this.store.create('note', {
-        id, notebookId: input.notebookId, title: input.title, createdAt, editedAt: input.editedAt ?? createdAt,
-      });
-      let position: string | null = null;
-      const lines = input.blocks.length > 0 ? input.blocks : [{ type: 'paragraph' as const, text: '', marks: [], level: null, indent: 0, checked: false }];
-      for (const b of lines) {
-        position = keyBetween(position, null);
-        let attachmentId: string | null = null;
-        if (b.file) {
-          attachmentId = uuidv7();
-          const f = b.file;
-          await this.store.create('attachment', {
-            id: attachmentId, noteId: id, sha256: f.sha256, mimeType: f.mimeType, fileName: f.fileName, size: f.size,
-            width: f.width, height: f.height, thumbnailSha256: f.thumbnailSha256, createdAt,
+      const items: Parameters<LocalStore['createMany']>[0] = [];
+      const tags = (await this.db.tags.toArray()).filter((t) => !t.deleted).map((t) => ({ id: t.id, name: t.name }));
+      for (const input of notes) {
+        const id = uuidv7();
+        ids.push(id);
+        const createdAt = input.createdAt ?? now;
+        items.push({
+          entity: 'note',
+          fields: { id, notebookId: input.notebookId, title: input.title, createdAt, editedAt: input.editedAt ?? createdAt },
+        });
+        let position: string | null = null;
+        const lines = input.blocks.length > 0 ? input.blocks : [{ type: 'paragraph' as const, text: '', marks: [], level: null, indent: 0, checked: false }];
+        for (const b of lines) {
+          position = keyBetween(position, null);
+          let attachmentId: string | null = null;
+          if (b.file) {
+            attachmentId = uuidv7();
+            const f = b.file;
+            items.push({
+              entity: 'attachment',
+              fields: {
+                id: attachmentId, noteId: id, sha256: f.sha256, mimeType: f.mimeType, fileName: f.fileName, size: f.size,
+                width: f.width, height: f.height, thumbnailSha256: f.thumbnailSha256, createdAt,
+              },
+            });
+          }
+          items.push({
+            entity: 'block',
+            fields: {
+              id: uuidv7(), noteId: id, position, createdAt,
+              type: b.file ? (b.file.isImage ? 'image' : 'file') : b.type,
+              text: b.text, marks: b.marks, level: b.level, indent: b.indent, checked: b.checked, attachmentId,
+            },
           });
         }
-        await this.store.create('block', {
-          id: uuidv7(), noteId: id, position, createdAt,
-          type: b.file ? (b.file.isImage ? 'image' : 'file') : b.type,
-          text: b.text, marks: b.marks, level: b.level, indent: b.indent, checked: b.checked, attachmentId,
-        });
-      }
-      const tags = (await this.db.tags.toArray()).filter((t) => !t.deleted);
-      for (const name of new Set(input.tags.map((t) => t.trim().slice(0, 100)).filter((t) => t))) {
-        let tag = tags.find((t) => t.name.localeCompare(name, 'pl', { sensitivity: 'accent' }) === 0);
-        if (!tag) {
-          // ownerId ustawia serwer — lokalnie potrzebny od razu (jak przy notatniku)
-          tag = await this.store.create<TagRecord>('tag', { id: uuidv7(), ownerId: me, name, createdAt: now });
-          tags.push(tag);
+        for (const name of new Set(input.tags.map((t) => t.trim().slice(0, 100)).filter((t) => t))) {
+          let tag = tags.find((t) => t.name.localeCompare(name, 'pl', { sensitivity: 'accent' }) === 0);
+          if (!tag) {
+            // ownerId ustawia serwer — lokalnie potrzebny od razu (jak przy notatniku)
+            tag = { id: uuidv7(), name };
+            tags.push(tag);
+            items.push({ entity: 'tag', fields: { id: tag.id, ownerId: me, name, createdAt: now } });
+          }
+          items.push({ entity: 'noteTag', fields: { id: noteTagId(id, tag.id), ownerId: me, noteId: id, tagId: tag.id, createdAt: now } });
         }
-        await this.store.create('noteTag', { id: noteTagId(id, tag.id), ownerId: me, noteId: id, tagId: tag.id, createdAt: now });
       }
+      await this.store.createMany(items);
     });
+    return ids;
+  }
+
+  /** Daje znać, że dane się zmieniły (uruchamia synchronizację) — np. po zakończeniu importu. */
+  changed(): void {
     this.onChange();
-    return id;
   }
 
   private async touch(noteId: string) {

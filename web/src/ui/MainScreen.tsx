@@ -90,6 +90,7 @@ export function MainScreen({ url }: { url: URL }) {
   }, [toast]);
 
   const back = useCallback(() => navigate('/'), []);
+  const open = useCallback((id: string) => navigate(`/n/${id}`), []);
   const trashed = useCallback((id: string) => {
     navigate('/');
     setToast({
@@ -100,7 +101,7 @@ export function MainScreen({ url }: { url: URL }) {
 
   return (
     <div className={`main${noteId ? ' has-note' : ''}`}>
-      <NotesList filter={filter} onFilter={setFilter} selectedId={noteId} onOpen={(id) => navigate(`/n/${id}`)}
+      <NotesList filter={filter} onFilter={setFilter} selectedId={noteId} onOpen={open}
         onNew={() => void newNote()} />
       {noteId ? (
         <Editor key={noteId} noteId={noteId} isNew={createdHere.has(noteId)} onBack={back} onTrashed={trashed}

@@ -1,9 +1,10 @@
 import { useLiveQuery } from 'dexie-react-hooks';
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { memo, useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { API_BASE } from '../api/client';
 import { db, repo, scheduler, session } from '../container';
 import { APP_VERSION } from '../version';
-import type { NoteFilter, NotebookItem } from '../data/notesRepo';
+import type { NoteFilter, NoteListItem, NotebookItem } from '../data/notesRepo';
+import { importState } from '../import/importState';
 import { DeleteNotebookDialog, InvitesDialog, NameDialog, ShareDialog } from './FamilyDialogs';
 import {
   ChevronDownIcon, CloudOffIcon, ImportIcon, InboxIcon, LogoutIcon, MailIcon, MoreIcon, NotebookIcon, PaletteIcon, PinIcon, PlusIcon, SearchIcon,
@@ -41,7 +42,13 @@ type Dialog =
 export function NotesList({ filter, onFilter, selectedId, onOpen, onNew }: Props) {
   const [query, setQuery] = useState('');
   const [dialog, setDialog] = useState<Dialog | null>(null);
-  const items = useLiveQuery(() => repo.list(query, filter), [query, filter]);
+  // Podczas importu lista stoi (ostatni stan) — przeliczanie po każdej paczce spowalniało import
+  const importing = useSyncExternalStore(importState.subscribe, importState.get);
+  const lastItems = useRef<NoteListItem[] | undefined>(undefined);
+  const items = useLiveQuery(async () => {
+    if (importing && lastItems.current) return lastItems.current;
+    return (lastItems.current = await repo.list(query, filter));
+  }, [query, filter, importing]);
   const notebooks = useLiveQuery(() => repo.notebooks(), []);
   const current = filter.kind === 'notebook' ? notebooks?.find((n) => n.notebook.id === filter.id) : undefined;
   const trash = filter.kind === 'trash';
@@ -88,21 +95,8 @@ export function NotesList({ filter, onFilter, selectedId, onOpen, onNew }: Props
         )}
       </div>
       <ul className="note-list">
-        {items?.map(({ note, title, preview, notebookName }) => (
-          <li key={note.id}>
-            <button type="button" className={`note-item${note.id === selectedId ? ' selected' : ''}`}
-              onClick={() => onOpen(note.id)}>
-              <span className="note-title">
-                {note.pinned && !trash && <span className="pin" title="Przypięta"><PinIcon size={14} /></span>}
-                {title || <span className="untitled">Bez tytułu</span>}
-              </span>
-              <span className="note-meta">
-                <span className="note-date">{shortDate(trash ? note.trashedAt! : note.editedAt)}</span>
-                {notebookName && <span className="note-notebook">{notebookName}</span>}
-                {preview && <span className="note-preview">{preview}</span>}
-              </span>
-            </button>
-          </li>
+        {items?.map((item) => (
+          <NoteRow key={item.note.id} item={item} selected={item.note.id === selectedId} trash={trash} onOpen={onOpen} />
         ))}
         {items && items.length === 0 && <li className="empty-list">{emptyText}</li>}
       </ul>
@@ -149,6 +143,38 @@ export function NotesList({ filter, onFilter, selectedId, onOpen, onNew }: Props
     </nav>
   );
 }
+
+/**
+ * Pozycja listy. Przerysowuje się tylko wtedy, gdy zmieniło się to, co pokazuje — przy tysiącach notatek
+ * przerysowanie całej listy po każdym kliknięciu było wyraźnie odczuwalne.
+ */
+const NoteRow = memo(function NoteRow({ item, selected, trash, onOpen }: {
+  item: NoteListItem;
+  selected: boolean;
+  trash: boolean;
+  onOpen: (noteId: string) => void;
+}) {
+  const { note, title, preview, notebookName } = item;
+  return (
+    <li>
+      <button type="button" className={`note-item${selected ? ' selected' : ''}`} onClick={() => onOpen(note.id)}>
+        <span className="note-title">
+          {note.pinned && !trash && <span className="pin" title="Przypięta"><PinIcon size={14} /></span>}
+          {title || <span className="untitled">Bez tytułu</span>}
+        </span>
+        <span className="note-meta">
+          <span className="note-date">{shortDate(trash ? note.trashedAt! : note.editedAt)}</span>
+          {notebookName && <span className="note-notebook">{notebookName}</span>}
+          {preview && <span className="note-preview">{preview}</span>}
+        </span>
+      </button>
+    </li>
+  );
+}, (a, b) =>
+  a.selected === b.selected && a.trash === b.trash && a.onOpen === b.onOpen && a.item.title === b.item.title &&
+  a.item.preview === b.item.preview && a.item.notebookName === b.item.notebookName &&
+  a.item.note.pinned === b.item.note.pinned && a.item.note.editedAt === b.item.note.editedAt &&
+  a.item.note.trashedAt === b.item.note.trashedAt);
 
 /** Wybór: Wszystkie notatki / notatnik / Kosz, plus „Nowy notatnik”. */
 function NotebookPicker({ filter, notebooks, onFilter, onCreate }: {

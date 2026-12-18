@@ -1,6 +1,6 @@
 import { FileTooLargeError, importFile, type ImportedFile } from '../data/attachments';
 import type { AppDb } from '../data/db';
-import type { ImportedBlock, NotesRepo } from '../data/notesRepo';
+import type { ImportedBlock, ImportedNote, NotesRepo } from '../data/notesRepo';
 import type { Mark } from '../data/records';
 import { enexNotes, isEnex, type EnexNote, type EnexResource } from './enex';
 import { enmlToBlocks } from './enml';
@@ -8,6 +8,10 @@ import { enmlToBlocks } from './enml';
 /** Limity serwera (PatchValidator): tekst linii, liczba formatowań, tytuł, nazwa notatnika. */
 const MAX_TEXT = 100_000;
 const MAX_MARKS = 2000;
+
+/** Wielkość paczki zapisu: tyle notatek albo tyle linii (co pierwsze). */
+const BATCH_NOTES = 100;
+const BATCH_RECORDS = 5000;
 
 export type ImportTarget = { kind: 'perFile' } | { kind: 'notebook'; id: string };
 
@@ -128,33 +132,51 @@ export async function importEnexFiles(
 ): Promise<ImportResult> {
   const result: ImportResult = { notes: 0, attachments: 0, tags: 0, tables: 0, encrypted: 0, notebookIds: [], problems: [] };
   const tagNames = new Set<string>();
-  for (let fi = 0; fi < files.length; fi++) {
-    const file = files[fi];
-    const text = await file.text();
-    if (!isEnex(text)) {
-      result.problems.push(new NotEnexError(file.name).message);
-      continue;
-    }
-    const total = countNotes(text);
-    const notebookId = target.kind === 'notebook' ? target.id : await deps.repo.createNotebook(notebookNameFor(file.name));
-    if (!result.notebookIds.includes(notebookId)) result.notebookIds.push(notebookId);
-    let done = 0;
-    onProgress({ fileName: file.name, fileIndex: fi, fileCount: files.length, done, total });
-    for (const note of enexNotes(text)) {
-      if (signal?.aborted) return result;
-      const blocks = await convertNote(deps.db, note, result);
-      const title = note.title.replace(/\s+/g, ' ').trim().slice(0, 200) || null;
-      await deps.repo.importNote({
-        notebookId, title, createdAt: note.created, editedAt: note.updated ?? note.created, blocks, tags: note.tags,
-      });
-      note.tags.forEach((t) => tagNames.add(t.trim().toLowerCase()));
-      result.notes++;
-      done++;
+  // Notatki zapisujemy paczkami (jeden zapis zbiorczy na paczkę) — zapis rekord po rekordzie był wąskim gardłem
+  let batch: ImportedNote[] = [];
+  let batchLines = 0;
+  const flush = async () => {
+    if (batch.length === 0) return;
+    await deps.repo.importNotes(batch);
+    result.notes += batch.length;
+    batch = [];
+    batchLines = 0;
+  };
+  try {
+    for (let fi = 0; fi < files.length; fi++) {
+      const file = files[fi];
+      const text = await file.text();
+      if (!isEnex(text)) {
+        result.problems.push(new NotEnexError(file.name).message);
+        continue;
+      }
+      const total = countNotes(text);
+      const notebookId = target.kind === 'notebook' ? target.id : await deps.repo.createNotebook(notebookNameFor(file.name));
+      if (!result.notebookIds.includes(notebookId)) result.notebookIds.push(notebookId);
+      let done = 0;
       onProgress({ fileName: file.name, fileIndex: fi, fileCount: files.length, done, total });
-      // Oddech dla interfejsu (pasek postępu) przy dużych plikach
-      if (done % 10 === 0) await new Promise((r) => setTimeout(r, 0));
+      for (const note of enexNotes(text)) {
+        if (signal?.aborted) return result;
+        const blocks = await convertNote(deps.db, note, result);
+        const title = note.title.replace(/\s+/g, ' ').trim().slice(0, 200) || null;
+        batch.push({ notebookId, title, createdAt: note.created, editedAt: note.updated ?? note.created, blocks, tags: note.tags });
+        batchLines += blocks.length + 1;
+        note.tags.forEach((t) => tagNames.add(t.trim().toLowerCase()));
+        done++;
+        if (batch.length >= BATCH_NOTES || batchLines >= BATCH_RECORDS) await flush();
+        // Pasek postępu i oddech dla interfejsu co kilka notatek
+        if (done % 10 === 0 || done === total) {
+          onProgress({ fileName: file.name, fileIndex: fi, fileCount: files.length, done, total });
+          await new Promise((r) => setTimeout(r, 0));
+        }
+      }
+      await flush();
     }
+  } finally {
+    // Także po przerwaniu: przetworzone notatki (ich pliki są już zapisane) trafiają do bazy
+    await flush();
+    result.tags = tagNames.size;
+    deps.repo.changed();
   }
-  result.tags = tagNames.size;
   return result;
 }

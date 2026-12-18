@@ -1,6 +1,7 @@
+import Dexie from 'dexie';
 import { uuidv7 } from '../core/ids';
 import { words } from '../core/textFold';
-import type { AppDb } from './db';
+import type { AppDb, SearchEntry } from './db';
 import { PATCH_FIELDS, withDefaults, type AnyRecord, type Entity, type OutboxEntry, type Patch } from './records';
 
 type Json = Record<string, unknown>;
@@ -8,6 +9,20 @@ type Json = Record<string, unknown>;
 /** Porównanie wartości JSON (do wykrywania, które pola łatki naprawdę coś zmieniają). */
 export function jsonEqual(a: unknown, b: unknown): boolean {
   return JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+}
+
+/** Wpis indeksu wyszukiwania dla nowej notatki (własny tytuł) albo bloku; null — nic do indeksowania. */
+function searchEntry(r: Json): SearchEntry | null {
+  if (r.deleted) return null;
+  if (r.entity === 'note') {
+    const title = String(r.title ?? '').trim();
+    return title ? { blockId: `title:${r.id}`, noteId: r.id as string, words: words(title) } : null;
+  }
+  if (r.entity === 'block') {
+    const text = String(r.text ?? '');
+    return text.trim() ? { blockId: r.id as string, noteId: r.noteId as string, words: words(text) } : null;
+  }
+  return null;
 }
 
 function pick(record: Json, fields: readonly string[]): Patch {
@@ -26,6 +41,24 @@ export class LocalStore {
     private readonly userId: () => string,
     private readonly clock: () => number = Date.now,
   ) {}
+
+  private readonly blockListeners = new Set<(noteId: string | null) => void>();
+
+  /**
+   * Powiadomienia o zmianie linii notatki (np. dla podglądów na liście); `null` — mogło zmienić się wszystko.
+   * Woła od razu i jeszcze raz po zatwierdzeniu transakcji, żeby odczyt zrobiony w jej trakcie nie został w pamięci.
+   */
+  onBlocksChanged(listener: (noteId: string | null) => void): () => void {
+    this.blockListeners.add(listener);
+    return () => this.blockListeners.delete(listener);
+  }
+
+  blocksChanged(noteId: string | null): void {
+    if (this.blockListeners.size === 0) return;
+    const fire = () => this.blockListeners.forEach((l) => l(noteId));
+    fire();
+    Dexie.currentTransaction?.on('complete', fire);
+  }
 
   now(): string {
     return new Date(this.clock()).toISOString();
@@ -53,6 +86,7 @@ export class LocalStore {
       else await this.db.search.delete(`title:${full.id}`);
     }
     if (entity === 'block') {
+      this.blocksChanged(full.noteId as string);
       const text = String(full.text ?? '');
       if (!full.deleted && text.trim().length > 0) {
         await this.db.search.put({ blockId: full.id as string, noteId: full.noteId as string, words: words(text) });
@@ -63,6 +97,7 @@ export class LocalStore {
   }
 
   async delete(entity: Entity, id: string): Promise<void> {
+    if (entity === 'block') this.blocksChanged(((await this.db.blocks.get(id))?.noteId) ?? null);
     await this.db.table_(entity).delete(id);
     if (entity === 'block') await this.db.search.delete(id);
     if (entity === 'note') await this.db.search.delete(`title:${id}`);
@@ -106,6 +141,41 @@ export class LocalStore {
       const allowed = PATCH_FIELDS[entity].filter((f) => f !== 'deleted');
       await this.enqueue(entity, record.id as string, 0, pick(record, allowed));
       return record as unknown as T;
+    });
+  }
+
+  /**
+   * Wiele nowych rekordów naraz (import): jeden zapis zbiorczy na tabelę, indeks wyszukiwania i outbox
+   * w jednej transakcji — wielokrotnie szybciej niż `create` po kolei. Rekordy muszą być nowe (bez wpisów w outboxie).
+   */
+  async createMany(items: { entity: Exclude<Entity, 'notebookMember'>; fields: Json }[]): Promise<void> {
+    if (items.length === 0) return;
+    await this.tx(async () => {
+      const now = this.now();
+      const me = this.userId();
+      const rows = new Map<Entity, Json[]>();
+      const search: SearchEntry[] = [];
+      const outbox: OutboxEntry[] = [];
+      const last = await this.db.outbox.orderBy('order').last();
+      let order = Math.max((last?.order ?? 0) + 1, this.clock() * 1000);
+      for (const { entity, fields } of items) {
+        const record = withDefaults({
+          entity, version: 0, seq: 0, createdAt: now, createdBy: me, updatedAt: now, updatedBy: me, deleted: false,
+          ...fields,
+        }) as unknown as Json;
+        if (!rows.has(entity)) rows.set(entity, []);
+        rows.get(entity)!.push(record);
+        const entry = searchEntry(record);
+        if (entry) search.push(entry);
+        outbox.push({
+          opId: uuidv7(this.clock()), entity, recordId: record.id as string, baseVersion: 0,
+          patch: pick(record, PATCH_FIELDS[entity].filter((f) => f !== 'deleted')), inFlight: 0, order: order++,
+        });
+      }
+      for (const [entity, list] of rows) await this.db.table_(entity).bulkPut(list);
+      for (const noteId of new Set((rows.get('block') ?? []).map((b) => b.noteId as string))) this.blocksChanged(noteId);
+      await this.db.search.bulkPut(search);
+      await this.db.outbox.bulkPut(outbox);
     });
   }
 

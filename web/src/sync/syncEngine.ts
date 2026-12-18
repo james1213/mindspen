@@ -184,7 +184,9 @@ export class SyncEngine {
       }
       await this.store.tx(async () => {
         for (const rec of page.records) {
-          if (!initial && this.isMyLiveMembership(rec) && !(await this.db.members.get(rec.id as string))) {
+          // Nowe członkostwo w cudzym notatniku — trzeba pobrać jego dotychczasową zawartość. Własny, nowo utworzony
+          // notatnik (rola owner) mamy w całości lokalnie, więc pobieranie go od zera tylko by spowalniało
+          if (!initial && this.isMyLiveMembership(rec) && rec.role !== 'owner' && !(await this.db.members.get(rec.id as string))) {
             newMemberships.add(rec.notebookId as string);
           }
           await this.applyServerRecord(rec, false);
@@ -227,6 +229,11 @@ export class SyncEngine {
       return;
     }
     const pending = await this.store.pendingFor(entity, id);
+    if (!rebase && pending.length === 0) {
+      // Ta wersja już tu jest (np. własna zmiana, którą serwer odesłał w pull) — bez ponownego zapisu
+      const local = await this.store.get(entity, id);
+      if (local && Number(local.version) >= Number(record.version)) return;
+    }
     const merged = pending.reduce<Json>((acc, e) => ({ ...acc, ...e.patch }), record);
     await this.store.put(merged);
     if (rebase && pending.length > 0) {
@@ -256,6 +263,7 @@ export class SyncEngine {
         if (entity === 'block') await this.db.search.bulkDelete(ids);
       }
       await this.db.meta.put({ key: CURSOR, value: '0' });
+      this.store.blocksChanged(null);
     });
   }
 }
