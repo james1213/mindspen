@@ -1,4 +1,4 @@
-import { useEffect, useRef, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, type ReactNode } from 'react';
 import { CloseIcon } from './icons';
 
 /** Okno dialogowe: tytuł, treść, zamykanie Esc / kliknięciem obok. */
@@ -37,6 +37,13 @@ export function Menu({ open, onClose, children, align = 'left' }: {
   align?: 'left' | 'right';
 }) {
   const ref = useRef<HTMLDivElement>(null);
+  // Przy prawej krawędzi okna (wąskie okno notatki) menu dosuwa się w lewo, żeby nie było ucięte
+  useLayoutEffect(() => {
+    const menu = ref.current;
+    if (!open || !menu) return;
+    const over = menu.getBoundingClientRect().right - (document.documentElement.clientWidth - 8);
+    if (over > 0) menu.style.transform = `translateX(${-Math.ceil(over)}px)`;
+  }, [open]);
   useEffect(() => {
     if (!open) return;
     const onDown = (e: MouseEvent) => !ref.current?.parentElement?.contains(e.target as Node) && onClose();

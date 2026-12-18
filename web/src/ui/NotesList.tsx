@@ -122,7 +122,7 @@ export function NotesList({ filter, onFilter, selectedId, onOpen, onNew }: Props
     <nav className="sidebar" aria-label="Notatki">
       <div className="sidebar-top">
         {marking ? (
-          <div className="notebook-bar">
+          <div className="notebook-bar marking-bar">
             <button type="button" className="icon-button" aria-label="Zakończ zaznaczanie" onClick={stopMarking}><CloseIcon size={18} /></button>
             <span className="marked-count" role="status">Wybrano {markedIds.length}</span>
             <button type="button" className="text-button" disabled={selectable.length === 0}

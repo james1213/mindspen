@@ -4,6 +4,7 @@ import type { NoteFilter } from '../data/notesRepo';
 import { Editor } from './editor/Editor';
 import { NotesList } from './NotesList';
 import { navigate } from './router';
+import { SidebarResizer } from './SidebarResizer';
 
 /** Notatki utworzone w tej karcie — pusta nowa notatka znika po zamknięciu. */
 const createdHere = new Set<string>();
@@ -103,6 +104,7 @@ export function MainScreen({ url }: { url: URL }) {
     <div className={`main${noteId ? ' has-note' : ''}`}>
       <NotesList filter={filter} onFilter={setFilter} selectedId={noteId} onOpen={open}
         onNew={() => void newNote()} />
+      <SidebarResizer />
       {noteId ? (
         <Editor key={noteId} noteId={noteId} isNew={createdHere.has(noteId)} onBack={back} onTrashed={trashed}
           onMessage={(text) => setToast({ text })}
