@@ -4,10 +4,11 @@ import {
   type Invite, type Member, type ShareRole,
 } from '../api/family';
 import { repo, scheduler, session } from '../container';
-import type { NotebookItem } from '../data/notesRepo';
+import { TRASH_DAYS, type NotebookItem } from '../data/notesRepo';
 import { ApiError } from '../sync/syncEngine';
 import { CloseIcon } from './icons';
 import { Modal } from './Modal';
+import { SendProgress, worthShowingProgress } from './SendProgress';
 
 const ROLE_LABEL: Record<string, string> = { owner: 'właściciel', editor: 'może edytować', viewer: 'tylko czyta' };
 
@@ -54,13 +55,21 @@ export function NameDialog({ title, initial = '', onSave, onClose }: {
 export function DeleteNotebookDialog({ item, onDone, onClose }: { item: NotebookItem; onDone: () => void; onClose: () => void }) {
   const [count, setCount] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [phase, setPhase] = useState<'ask' | 'working' | 'sending'>('ask');
+  const [trashNotes, setTrashNotes] = useState(false);
   const owner = item.role === 'owner';
   useEffect(() => void repo.notebookNoteCount(item.notebook.id).then(setCount), [item]);
   const confirm = async () => {
     setError(null);
+    setPhase('working');
     try {
       if (owner) {
-        await repo.deleteNotebook(item.notebook.id);
+        await repo.deleteNotebook(item.notebook.id, trashNotes);
+        if (await worthShowingProgress()) {
+          onDone();
+          setPhase('sending');
+          return;
+        }
       } else {
         const me = session.user?.id;
         if (!me) return;
@@ -70,24 +79,46 @@ export function DeleteNotebookDialog({ item, onDone, onClose }: { item: Notebook
       onDone();
       onClose();
     } catch (e) {
+      setPhase('ask');
       setError(message(e));
     }
   };
+  if (phase === 'sending') {
+    return (
+      <Modal title={`Usuwanie notatnika „${item.name}”`} onClose={onClose}>
+        <SendProgress label={`Notatki są już w ${trashNotes ? 'koszu' : 'Skrzynce'}. Zapisuję zmiany na serwerze…`} onClose={onClose} />
+      </Modal>
+    );
+  }
   return (
     <Modal title={owner ? `Usunąć notatnik „${item.name}”?` : `Opuścić notatnik „${item.name}”?`} onClose={onClose}>
       <div className="modal-body">
         {owner ? (
-          <p>
-            {count ? `Notatki z tego notatnika (${count}) zostaną przeniesione do Skrzynki. ` : 'Notatnik jest pusty. '}
-            {item.shared && 'Notatnik zniknie u wszystkich osób, którym go udostępniono.'}
-          </p>
+          <>
+            <p>
+              {count === 0 && 'Notatnik jest pusty. '}
+              {!!count && (trashNotes
+                ? `Notatki z tego notatnika (${count}) trafią do kosza. Przez ${TRASH_DAYS} dni można je przywrócić. `
+                : `Notatki z tego notatnika (${count}) zostaną przeniesione do Skrzynki. `)}
+              {item.shared && 'Notatnik zniknie u wszystkich osób, którym go udostępniono.'}
+            </p>
+            {!!count && (
+              <label className="check-row">
+                <input type="checkbox" checked={trashNotes} disabled={phase !== 'ask'}
+                  onChange={(e) => setTrashNotes(e.target.checked)} />
+                Usuń też notatki
+              </label>
+            )}
+          </>
         ) : (
           <p>Przestaniesz widzieć notatki z tego notatnika. Właściciel może udostępnić go ponownie.</p>
         )}
         {error && <p className="error">{error}</p>}
         <div className="modal-actions">
           <button type="button" onClick={onClose}>Anuluj</button>
-          <button type="button" className="primary danger" onClick={confirm}>{owner ? 'Usuń notatnik' : 'Opuść'}</button>
+          <button type="button" className="primary danger" onClick={confirm} disabled={phase !== 'ask'}>
+            {phase === 'working' ? 'Usuwam…' : owner ? 'Usuń notatnik' : 'Opuść'}
+          </button>
         </div>
       </div>
     </Modal>

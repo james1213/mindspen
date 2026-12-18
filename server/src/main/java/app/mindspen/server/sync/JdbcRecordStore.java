@@ -120,17 +120,49 @@ public class JdbcRecordStore implements RecordStore {
 
     @Override
     public List<StoredRecord> liveChildren(EntityType parentEntity, UUID parentId) {
-        String where = switch (parentEntity) {
-            case NOTE -> "entity in ('block', 'attachment', 'noteTag') and note_id = ?";
-            case TAG -> "entity = 'noteTag' and data ->> 'tagId' = ?::text";
-            case NOTEBOOK -> "entity = 'notebookMember' and scope_notebook_id = ?";
-            default -> null;
-        };
+        String where = childrenOf(parentEntity);
         if (where == null) return List.of();
         return jdbc.sql("select " + COLUMNS + " from records where not deleted and " + where)
                 .param(parentId)
                 .query(this::map)
                 .list();
+    }
+
+    /** Warunek SQL na rekordy podrzędne (jeden parametr: id rodzica); null — encja nie ma podrzędnych. */
+    private static String childrenOf(EntityType parentEntity) {
+        return switch (parentEntity) {
+            case NOTE -> "entity in ('block', 'attachment', 'noteTag') and note_id = ?";
+            case TAG -> "entity = 'noteTag' and data ->> 'tagId' = ?::text";
+            case NOTEBOOK -> "entity = 'notebookMember' and scope_notebook_id = ?";
+            default -> null;
+        };
+    }
+
+    /** Podzapytanie `s` z nowym seq dla każdego żywego rekordu spełniającego warunek, kolejno po encji i id. */
+    private static String withNewSeq(String where) {
+        return " from (select o.entity, o.id, nextval('sync_seq') as seq from ("
+                + "select entity, id from records where not deleted and " + where
+                + " order by (entity || id::text) collate \"C\") o) s where r.entity = s.entity and r.id = s.id";
+    }
+
+    @Override
+    public void moveNoteContent(UUID noteId, UUID notebookId) {
+        events.publishEvent(new SyncWriteEvent());
+        jdbc.sql("update records r set seq = s.seq, scope_notebook_id = ?"
+                        + withNewSeq("entity in ('block', 'attachment') and note_id = ?"))
+                .params(notebookId, noteId)
+                .update();
+    }
+
+    @Override
+    public void deleteLiveChildren(EntityType parentEntity, UUID parentId, UUID userId, Instant now) {
+        String where = childrenOf(parentEntity);
+        if (where == null) return;
+        events.publishEvent(new SyncWriteEvent());
+        jdbc.sql("update records r set deleted = true, version = r.version + 1, seq = s.seq, updated_at = ?, updated_by = ?"
+                        + withNewSeq(where))
+                .params(ts(now), userId, parentId)
+                .update();
     }
 
     @Override

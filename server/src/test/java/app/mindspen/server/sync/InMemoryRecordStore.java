@@ -101,6 +101,30 @@ public class InMemoryRecordStore implements RecordStore {
         }).map(StoredRecord::copy).toList();
     }
 
+    private static final Comparator<StoredRecord> BY_ENTITY_AND_ID = Comparator.comparing(r -> r.entity.json + r.id);
+
+    @Override
+    public void moveNoteContent(UUID noteId, UUID notebookId) {
+        liveChildren(EntityType.NOTE, noteId).stream().filter(r -> r.entity != EntityType.NOTE_TAG)
+                .sorted(BY_ENTITY_AND_ID).forEach(r -> {
+                    r.seq = nextSeq();
+                    r.scopeNotebookId = notebookId;
+                    update(r);
+                });
+    }
+
+    @Override
+    public void deleteLiveChildren(EntityType parentEntity, UUID parentId, UUID userId, Instant now) {
+        liveChildren(parentEntity, parentId).stream().sorted(BY_ENTITY_AND_ID).forEach(r -> {
+            r.deleted = true;
+            r.version += 1;
+            r.seq = nextSeq();
+            r.updatedAt = now;
+            r.updatedBy = userId;
+            update(r);
+        });
+    }
+
     @Override
     public boolean hasLiveNotes(UUID notebookId) {
         return live().anyMatch(r -> r.entity == EntityType.NOTE && notebookId.equals(r.uuid("notebookId")));

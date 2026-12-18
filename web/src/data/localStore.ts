@@ -96,6 +96,35 @@ export class LocalStore {
     }
   }
 
+  /**
+   * Wiele rekordów naraz (bez outboxa): jeden zapis zbiorczy na tabelę zamiast kilku na rekord.
+   * Każdy rekord może wystąpić na liście tylko raz.
+   */
+  async putMany(records: Json[]): Promise<void> {
+    if (records.length === 0) return;
+    const rows = new Map<Entity, Json[]>();
+    const search: SearchEntry[] = [];
+    const unsearch: string[] = [];
+    const noteIds = new Set<string>();
+    for (const r of records) {
+      const full = withDefaults(r) as unknown as Json;
+      const entity = full.entity as Entity;
+      if (!rows.has(entity)) rows.set(entity, []);
+      rows.get(entity)!.push(full);
+      if (entity === 'block') noteIds.add(full.noteId as string);
+      const entry = searchEntry(full);
+      if (entry) search.push(entry);
+      else if (entity === 'block') unsearch.push(full.id as string);
+      else if (entity === 'note') unsearch.push(`title:${full.id}`);
+    }
+    await this.tx(async () => {
+      for (const [entity, list] of rows) await this.db.table_(entity).bulkPut(list);
+      for (const noteId of noteIds) this.blocksChanged(noteId);
+      if (search.length > 0) await this.db.search.bulkPut(search);
+      if (unsearch.length > 0) await this.db.search.bulkDelete(unsearch);
+    });
+  }
+
   async delete(entity: Entity, id: string): Promise<void> {
     if (entity === 'block') this.blocksChanged(((await this.db.blocks.get(id))?.noteId) ?? null);
     await this.db.table_(entity).delete(id);
@@ -206,6 +235,41 @@ export class LocalStore {
   }
 
   /**
+   * Ta sama zmiana w wielu notatkach (przeniesienie zawartości notatnika, opróżnienie kosza): wynik jak `update`
+   * po kolei, ale z zapisem zbiorczym.
+   */
+  async updateNotes(ids: string[], patch: Patch): Promise<void> {
+    if (ids.length === 0) return;
+    await this.tx(async () => {
+      const now = this.now();
+      const me = this.userId();
+      const pendingById = new Map<string, OutboxEntry>();
+      for (const e of await this.pendingForMany(ids.map((id) => ({ entity: 'note', id })))) {
+        if (e.inFlight === 0 && !pendingById.has(e.recordId)) pendingById.set(e.recordId, e);
+      }
+      const last = await this.db.outbox.orderBy('order').last();
+      let order = Math.max((last?.order ?? 0) + 1, this.clock() * 1000);
+      const rows: Json[] = [];
+      const outbox: OutboxEntry[] = [];
+      for (const note of await this.db.notes.bulkGet(ids)) {
+        if (!note) continue;
+        const current = note as unknown as Json;
+        const changed: Patch = {};
+        for (const [k, v] of Object.entries(patch)) if (!jsonEqual(current[k], v)) changed[k] = v;
+        if (Object.keys(changed).length === 0) continue;
+        rows.push({ ...current, ...changed, updatedAt: now, updatedBy: me });
+        const entry = pendingById.get(note.id);
+        outbox.push(entry ? { ...entry, patch: { ...entry.patch, ...changed } } : {
+          opId: uuidv7(this.clock()), entity: 'note', recordId: note.id, baseVersion: note.version, patch: changed,
+          inFlight: 0, order: order++,
+        });
+      }
+      await this.putMany(rows);
+      await this.db.outbox.bulkPut(outbox);
+    });
+  }
+
+  /**
    * Ponowne utworzenie rekordu odrzuconego przez serwer (np. w notatniku bez uprawnień):
    * nakłada `overrides` i wysyła całość jeszcze raz jako nowy rekord.
    */
@@ -225,6 +289,13 @@ export class LocalStore {
   /** Niewysłane (i niewysyłane właśnie) wpisy outboxa dla rekordu, w kolejności. */
   async pendingFor(entity: Entity, id: string): Promise<OutboxEntry[]> {
     const all = await this.db.outbox.where('[entity+recordId]').equals([entity, id]).toArray();
+    return all.sort((a, b) => a.order - b.order);
+  }
+
+  /** Wpisy outboxa wielu rekordów naraz, w kolejności. */
+  async pendingForMany(records: { entity: Entity; id: string }[]): Promise<OutboxEntry[]> {
+    if (records.length === 0 || (await this.db.outbox.count()) === 0) return [];
+    const all = await this.db.outbox.where('[entity+recordId]').anyOf(records.map((r) => [r.entity, r.id])).toArray();
     return all.sort((a, b) => a.order - b.order);
   }
 

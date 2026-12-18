@@ -3,7 +3,6 @@ package app.mindspen.server.sync;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
-import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Objects;
@@ -422,13 +421,7 @@ public final class SyncEngine {
         rec.deleted = true;
         touch(rec, userId, now);
         save(rec);
-        List<StoredRecord> children = new ArrayList<>(store.liveChildren(rec.entity, rec.id));
-        children.sort(BY_ENTITY_AND_ID);
-        for (StoredRecord c : children) {
-            c.deleted = true;
-            touch(c, userId, now);
-            save(c);
-        }
+        store.deleteLiveChildren(rec.entity, rec.id, userId, now);
     }
 
     /**
@@ -436,18 +429,16 @@ public final class SyncEngine {
      * starego notatnika bez dostępu do nowego — wpisy utraty dostępu.
      */
     private void afterNoteMove(StoredRecord note, UUID oldNotebookId) {
-        List<StoredRecord> children = new ArrayList<>(store.liveChildren(NOTE, note.id).stream()
-                .filter(r -> r.entity == BLOCK || r.entity == ATTACHMENT)
-                .toList());
-        children.sort(BY_ENTITY_AND_ID);
-        for (StoredRecord c : children) {
-            c.seq = store.nextSeq();
-            save(c);
-        }
+        store.moveNoteContent(note.id, note.uuid("notebookId"));
         Set<UUID> keep = store.memberIds(note.uuid("notebookId"));
         List<UUID> lost = store.memberIds(oldNotebookId).stream()
                 .filter(u -> !keep.contains(u))
                 .sorted(Comparator.comparing(UUID::toString))
+                .toList();
+        if (lost.isEmpty()) return;
+        List<StoredRecord> children = store.liveChildren(NOTE, note.id).stream()
+                .filter(r -> r.entity == BLOCK || r.entity == ATTACHMENT)
+                .sorted(BY_ENTITY_AND_ID)
                 .toList();
         for (UUID userId : lost) {
             store.addRevocation(store.nextSeq(), userId, NOTE, note.id);

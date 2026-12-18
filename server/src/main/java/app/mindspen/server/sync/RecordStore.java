@@ -40,6 +40,15 @@ public interface RecordStore {
      */
     List<StoredRecord> liveChildren(EntityType parentEntity, UUID parentId);
 
+    /**
+     * Przenosi żywe bloki i załączniki notatki do notatnika: nowy seq (kolejno po encji i id), bez nowej wersji.
+     * Zbiorczo — przy usuwaniu dużego notatnika to dziesiątki tysięcy rekordów.
+     */
+    void moveNoteContent(UUID noteId, UUID notebookId);
+
+    /** Usuwa (tombstone, nowa wersja i seq) wszystkie rekordy z {@link #liveChildren}, kolejno po encji i id. */
+    void deleteLiveChildren(EntityType parentEntity, UUID parentId, UUID userId, Instant now);
+
     boolean hasLiveNotes(UUID notebookId);
 
     /** Pierwszy żywy blok notatki o pozycji ściśle większej niż podana. */

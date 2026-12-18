@@ -180,6 +180,66 @@ describe('notatniki i kosz (0.3)', () => {
     expect(server.records.get(nb)?.deleted).toBe(true);
   });
 
+  it('usunięcie notatnika razem z notatkami: trafiają do kosza i dają się przywrócić do Skrzynki', async () => {
+    const nb = await repo.createNotebook('Nieudany import');
+    const a = await repo.createNote('a', undefined, nb);
+    const b = await repo.createNote('b', undefined, nb);
+    const other = await repo.createNote('inna');
+    await repo.moveToTrash(b);
+    await db.notes.update(b, { trashedAt: '2026-12-01T00:00:00.000Z' }); // już była w koszu — data zostaje
+    await engine.sync();
+    await db.notes.update(b, { trashedAt: '2026-12-01T00:00:00.000Z' });
+    await repo.deleteNotebook(nb, true);
+    expect((await repo.list('')).map((i) => i.note.id)).toEqual([other]);
+    expect((await repo.list('', { kind: 'trash' })).map((i) => i.note.id).sort()).toEqual([a, b].sort());
+    expect((await db.notes.get(b))?.trashedAt).toBe('2026-12-01T00:00:00.000Z');
+    await engine.sync();
+    expect(server.records.get(nb)?.deleted).toBe(true);
+    expect(server.records.get(a)).toMatchObject({ notebookId: INBOX, deleted: false });
+    expect(server.records.get(a)?.trashedAt).toBeTruthy();
+    await repo.restoreFromTrash(a);
+    expect((await repo.list('', { kind: 'notebook', id: INBOX })).map((i) => i.note.id).sort()).toEqual([a, other].sort());
+  });
+
+  it('duży notatnik: przeniesienie zbiorcze, dopisane do niewysłanych zmian; wyszukiwanie i kosz działają dalej', async () => {
+    const nb = await repo.createNotebook('Duży');
+    const ids: string[] = [];
+    for (let i = 0; i < 30; i++) ids.push(await repo.createNote(`notatka${i}\ntreść`, undefined, nb));
+    await engine.sync();
+    await repo.setTitle(ids[0], 'Przepisy babci'); // niewysłana zmiana tej samej notatki
+    await repo.deleteNotebook(nb);
+    const forFirst = await store.pendingFor('note', ids[0]);
+    expect(forFirst).toHaveLength(1);
+    expect(forFirst[0].patch).toMatchObject({ title: 'Przepisy babci', notebookId: INBOX });
+    expect(await db.outbox.count()).toBe(31);
+    await engine.sync();
+    expect(await db.outbox.count()).toBe(0);
+    expect(server.records.get(nb)?.deleted).toBe(true);
+    expect(ids.every((id) => server.records.get(id)?.notebookId === INBOX)).toBe(true);
+    expect((await repo.list('babci')).map((i) => i.note.id)).toEqual([ids[0]]);
+    expect(await blockTexts(ids[7])).toEqual(['notatka7', 'treść']);
+
+    for (const id of ids) await repo.moveToTrash(id);
+    expect(await repo.emptyTrash()).toBe(30);
+    await engine.sync();
+    expect(ids.every((id) => server.records.get(id)?.deleted)).toBe(true);
+    expect(await repo.list('babci', { kind: 'trash' })).toEqual([]);
+  });
+
+  it('zmiana zrobiona w trakcie wysyłki nie ginie przy zbiorczym zapisie odpowiedzi', async () => {
+    const id = await repo.createNote('pierwsza');
+    await repo.createNote('druga');
+    const [block] = await repo.blocks(id);
+    server.duringPush = async () => {
+      server.duringPush = undefined;
+      await repo.updateText(id, block.id, 'poprawiona', []);
+    };
+    await engine.sync();
+    expect(await blockTexts(id)).toEqual(['poprawiona']);
+    expect(server.records.get(block.id)?.text).toBe('poprawiona');
+    expect((await repo.list('poprawiona')).map((i) => i.note.id)).toEqual([id]);
+  });
+
   it('notatnik, który nie dotarł na serwer, znika tylko lokalnie', async () => {
     const nb = await repo.createNotebook('Pomyłka');
     const n = await repo.createNote('x', undefined, nb);

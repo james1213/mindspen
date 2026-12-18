@@ -12,6 +12,7 @@ import {
 } from './icons';
 import { Menu, Modal } from './Modal';
 import { ImportDialog } from './ImportDialog';
+import { SendProgress, worthShowingProgress } from './SendProgress';
 import { ThemeDialog } from './ThemeDialog';
 import { navigate } from './router';
 
@@ -120,17 +121,7 @@ export function NotesList({ filter, onFilter, selectedId, onOpen, onNew }: Props
         <DeleteNotebookDialog item={dialog.item} onClose={close} onDone={() => onFilter({ kind: 'all' })} />
       )}
       {dialog?.kind === 'emptyTrash' && (
-        <Modal title="Opróżnić kosz?" onClose={close}>
-          <div className="modal-body">
-            <p>Wszystkie notatki z kosza zostaną usunięte na zawsze, na wszystkich urządzeniach.</p>
-            <div className="modal-actions">
-              <button type="button" onClick={close}>Anuluj</button>
-              <button type="button" className="primary danger" onClick={() => void repo.emptyTrash().then(close)}>
-                Usuń na zawsze
-              </button>
-            </div>
-          </div>
-        </Modal>
+        <EmptyTrashDialog onClose={close} />
       )}
       {dialog?.kind === 'invites' && <InvitesDialog onClose={close} />}
       {dialog?.kind === 'theme' && <ThemeDialog onClose={close} />}
@@ -141,6 +132,41 @@ export function NotesList({ filter, onFilter, selectedId, onOpen, onNew }: Props
         }} />
       )}
     </nav>
+  );
+}
+
+function EmptyTrashDialog({ onClose }: { onClose: () => void }) {
+  const [phase, setPhase] = useState<'ask' | 'working' | 'sending'>('ask');
+  const confirm = async () => {
+    setPhase('working');
+    try {
+      await repo.emptyTrash();
+      if (await worthShowingProgress()) setPhase('sending');
+      else onClose();
+    } catch (e) {
+      console.error('Opróżnianie kosza nieudane', e);
+      setPhase('ask');
+    }
+  };
+  if (phase === 'sending') {
+    return (
+      <Modal title="Opróżnianie kosza" onClose={onClose}>
+        <SendProgress label="Kosz jest pusty. Usuwam notatki z serwera…" onClose={onClose} />
+      </Modal>
+    );
+  }
+  return (
+    <Modal title="Opróżnić kosz?" onClose={onClose}>
+      <div className="modal-body">
+        <p>Wszystkie notatki z kosza zostaną usunięte na zawsze, na wszystkich urządzeniach.</p>
+        <div className="modal-actions">
+          <button type="button" onClick={onClose}>Anuluj</button>
+          <button type="button" className="primary danger" disabled={phase !== 'ask'} onClick={() => void confirm()}>
+            {phase === 'working' ? 'Usuwam…' : 'Usuń na zawsze'}
+          </button>
+        </div>
+      </div>
+    </Modal>
   );
 }
 

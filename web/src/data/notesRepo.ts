@@ -135,14 +135,18 @@ export class NotesRepo {
 
   /**
    * Usuwa notatnik. Serwer pozwala usunąć tylko pusty notatnik, więc najpierw przenosimy jego notatki
-   * (także te w koszu) do Skrzynki — w tej samej kolejce, przed usunięciem.
+   * (także te w koszu) do Skrzynki — w tej samej kolejce, przed usunięciem. `trashNotes` — notatki trafiają przy tym
+   * do kosza; te, które już w nim były, zachowują swoją datę usunięcia.
    */
-  async deleteNotebook(id: string): Promise<void> {
+  async deleteNotebook(id: string, trashNotes = false): Promise<void> {
     const inbox = this.inboxNotebookId();
     if (!inbox || id === inbox) throw new Error('Skrzynki nie da się usunąć');
     await this.store.tx(async () => {
       const notes = await this.db.notes.where('notebookId').equals(id).filter((n) => !n.deleted).toArray();
-      for (const n of notes) await this.store.update('note', n.id, { notebookId: inbox });
+      const toTrash = trashNotes ? notes.filter((n) => n.trashedAt === null) : [];
+      const toMove = trashNotes ? notes.filter((n) => n.trashedAt !== null) : notes;
+      await this.store.updateNotes(toTrash.map((n) => n.id), { notebookId: inbox, trashedAt: this.store.now() });
+      await this.store.updateNotes(toMove.map((n) => n.id), { notebookId: inbox });
       const notebook = await this.db.notebooks.get(id);
       if (notebook?.version === 0) {
         // Nigdy nie trafił na serwer — wystarczy usunąć go lokalnie (razem z jego wpisem w kolejce)
@@ -389,9 +393,7 @@ export class NotesRepo {
       .filter((n) => !n.deleted && n.trashedAt !== null && editable.has(n.notebookId) && (limit === null || n.trashedAt < limit))
       .toArray();
     if (old.length === 0) return 0;
-    await this.store.tx(async () => {
-      for (const n of old) await this.store.update('note', n.id, { deleted: true });
-    });
+    await this.store.updateNotes(old.map((n) => n.id), { deleted: true });
     this.onChange();
     return old.length;
   }

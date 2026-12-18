@@ -82,7 +82,8 @@ export class SyncEngine {
       }
       await this.store.tx(async () => {
         const rescued: string[] = [];
-        for (let i = 0; i < batch.length; i++) await this.applyResult(batch[i], results[i], rescued);
+        const rest = await this.applyAccepted(batch, results);
+        for (const i of rest) await this.applyResult(batch[i], results[i], rescued);
         if (rescued.length > 0) await this.createRescueNote(rescued);
       });
     }
@@ -105,6 +106,28 @@ export class SyncEngine {
       }
       await this.db.uploads.delete(u.sha256);
     }
+  }
+
+  /**
+   * Zwykły przypadek — zmiana przyjęta, rekord bez innych niewysłanych zmian — zapisany zbiorczo.
+   * Zwraca indeksy pozostałych wyników (odrzucenia, konflikty, dalsze zmiany tego samego rekordu).
+   */
+  private async applyAccepted(batch: OutboxEntry[], results: Json[]): Promise<number[]> {
+    const pending = new Map<string, number>();
+    for (const e of await this.store.pendingForMany(batch.map((b) => ({ entity: b.entity, id: b.recordId })))) {
+      const key = `${e.entity}:${e.recordId}`;
+      pending.set(key, (pending.get(key) ?? 0) + 1);
+    }
+    const accepted: number[] = [];
+    const rest: number[] = [];
+    batch.forEach((e, i) => {
+      const r = results[i];
+      const simple = r.status === 'applied' && r.record && !r.conflictCopy && pending.get(`${e.entity}:${e.recordId}`) === 1;
+      (simple ? accepted : rest).push(i);
+    });
+    await this.db.outbox.bulkDelete(accepted.map((i) => batch[i].opId));
+    await this.store.putMany(accepted.map((i) => results[i].record as Json));
+    return rest;
   }
 
   private async applyResult(entry: OutboxEntry, result: Json, rescued: string[]): Promise<void> {
@@ -183,7 +206,15 @@ export class SyncEngine {
         continue;
       }
       await this.store.tx(async () => {
+        let content: Json[] = [];
         for (const rec of page.records) {
+          if (rec.entity !== 'notebookMember') {
+            content.push(rec);
+            continue;
+          }
+          // Zmiana członkostwa może usunąć lokalnie cały notatnik — kolejność względem reszty ma znaczenie
+          await this.applyPulled(content);
+          content = [];
           // Nowe członkostwo w cudzym notatniku — trzeba pobrać jego dotychczasową zawartość. Własny, nowo utworzony
           // notatnik (rola owner) mamy w całości lokalnie, więc pobieranie go od zera tylko by spowalniało
           if (!initial && this.isMyLiveMembership(rec) && rec.role !== 'owner' && !(await this.db.members.get(rec.id as string))) {
@@ -191,6 +222,7 @@ export class SyncEngine {
           }
           await this.applyServerRecord(rec, false);
         }
+        await this.applyPulled(content);
         for (const rv of page.revoked ?? []) await this.removeLocal(rv.entity as Entity, rv.id as string);
         cursor = page.cursor;
         await this.db.meta.put({ key: CURSOR, value: String(cursor) });
@@ -206,7 +238,7 @@ export class SyncEngine {
     for (;;) {
       const page = await this.api.changes(cursor, notebookId);
       await this.store.tx(async () => {
-        for (const rec of page.records) await this.applyServerRecord(rec, false);
+        await this.applyPulled(page.records);
       });
       cursor = page.cursor;
       if (!page.hasMore) break;
@@ -214,6 +246,35 @@ export class SyncEngine {
   }
 
   // ------------------------------------------------------------------ stan lokalny
+
+  /**
+   * Rekordy z pull (bez zmian członkostwa) jednym zapisem zbiorczym. Wersje, które już tu są (np. własna zmiana
+   * odesłana przez serwer albo linie przeniesionej notatki), pomija; rekordy z niewysłanymi zmianami idą po kolei.
+   */
+  private async applyPulled(records: Json[]): Promise<void> {
+    if (records.length === 0) return;
+    const key = (r: Json) => `${r.entity}:${r.id}`;
+    const latest = new Map<string, Json>(); // ten sam rekord dwa razy — liczy się ostatni stan
+    for (const r of records) latest.set(key(r), r);
+    const pending = new Set(
+      (await this.store.pendingForMany([...latest.values()].map((r) => ({ entity: r.entity as Entity, id: r.id as string }))))
+        .map((e) => `${e.entity}:${e.recordId}`),
+    );
+    const byEntity = new Map<Entity, Json[]>();
+    for (const [k, r] of latest) {
+      if (pending.has(k) || r.entity === 'notebookMember') await this.applyServerRecord(r, false);
+      else if (byEntity.has(r.entity as Entity)) byEntity.get(r.entity as Entity)!.push(r);
+      else byEntity.set(r.entity as Entity, [r]);
+    }
+    const fresh: Json[] = [];
+    for (const [entity, list] of byEntity) {
+      const local = await this.db.table_(entity).bulkGet(list.map((r) => r.id as string));
+      list.forEach((r, i) => {
+        if (!local[i] || Number(local[i].version) < Number(r.version)) fresh.push(r);
+      });
+    }
+    await this.store.putMany(fresh);
+  }
 
   /**
    * Zapisuje stan z serwera i nakłada na niego niewysłane zmiany tego rekordu.
