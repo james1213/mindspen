@@ -51,7 +51,7 @@ PostgreSQL w testach uruchamia się sam (biblioteka zonky embedded-postgres) —
 | `PORT` | `8080` | port HTTP |
 | `BLOBS_DIR` | `./data/blobs` | katalog na pliki (załączniki, obrazy) — **uwzględnij w kopiach zapasowych** |
 | `BLOBS_MAX_SIZE` | `100MB` | maksymalny rozmiar jednego pliku |
-| `CORS_ORIGINS` | — | dodatkowe źródła dla CORS i WebSocket, np. aplikacja Tauri (po przecinku) |
+| `CORS_ORIGINS` | — | dodatkowe źródła dla CORS i WebSocket (po przecinku); aplikacja Windows jest dozwolona zawsze |
 
 ## Budowa kodu
 

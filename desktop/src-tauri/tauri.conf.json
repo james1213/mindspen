@@ -1,0 +1,45 @@
+{
+  "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
+  "productName": "Mind's Pen",
+  "mainBinaryName": "mindspen",
+  "version": "../../web/package.json",
+  "identifier": "app.mindspen.desktop",
+  "build": {
+    "beforeDevCommand": "npm --prefix ../web run dev:desktop",
+    "devUrl": "http://localhost:5174",
+    "beforeBuildCommand": "npm --prefix ../web run build:desktop",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "withGlobalTauri": true,
+    "windows": [
+      {
+        "label": "main",
+        "title": "Mind's Pen",
+        "width": 1200,
+        "height": 800,
+        "minWidth": 380,
+        "minHeight": 480,
+        "dragDropEnabled": false,
+        "useHttpsScheme": true
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self'; connect-src 'self' ipc: http://ipc.localhost https: wss: http://localhost:* ws://localhost:* http://127.0.0.1:* ws://127.0.0.1:*; img-src 'self' blob: data:; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'",
+      "dangerousDisableAssetCspModification": ["style-src"]
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["nsis"],
+    "icon": ["icons/32x32.png", "icons/128x128.png", "icons/icon.ico"],
+    "publisher": "Mind's Pen",
+    "shortDescription": "Szybkie notatki dla Ciebie i rodziny",
+    "windows": {
+      "nsis": {
+        "installMode": "currentUser",
+        "languages": ["Polish"]
+      }
+    }
+  }
+}

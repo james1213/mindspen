@@ -7,12 +7,16 @@ import pkg from './package.json' with { type: 'json' };
 // Serwer deweloperski Javy (server/: ./gradlew bootTestRun) — inny adres: MINDSPEN_API=http://localhost:18080 npm run dev
 const api = process.env.MINDSPEN_API ?? 'http://localhost:8080';
 
-export default defineConfig({
+// `--mode desktop` — wersja do aplikacji Windows (desktop/): adres serwera i token jak w src/platform.ts, bez service workera
+export default defineConfig(({ mode }) => ({
   // Numer wersji z package.json — widoczny w aplikacji (stopka listy, ekran logowania)
-  define: { __APP_VERSION__: JSON.stringify(pkg.version) },
+  define: {
+    __APP_VERSION__: JSON.stringify(pkg.version),
+    'import.meta.env.VITE_DESKTOP': JSON.stringify(String(mode === 'desktop')),
+  },
   plugins: [
     react(),
-    VitePWA({
+    mode !== 'desktop' && VitePWA({
       registerType: 'autoUpdate',
       injectRegister: 'script',
       includeAssets: ['icon.svg', 'apple-touch-icon.png'],
@@ -43,8 +47,10 @@ export default defineConfig({
       },
     }),
   ],
+  build: mode === 'desktop' ? { outDir: '../desktop/dist', emptyOutDir: true } : {},
   server: {
-    port: 5173,
+    port: mode === 'desktop' ? 5174 : 5173,
+    strictPort: mode === 'desktop',
     proxy: { '/api': { target: api, changeOrigin: false, ws: true } },
   },
   // `npm run build && npm run preview` — wersja produkcyjna (z service workerem) lokalnie
@@ -56,4 +62,4 @@ export default defineConfig({
     environment: 'node',
     setupFiles: ['src/test/setup.ts'],
   },
-});
+}));

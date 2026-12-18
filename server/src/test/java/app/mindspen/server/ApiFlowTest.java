@@ -12,6 +12,7 @@ import app.mindspen.server.support.IntegrationTest;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.options;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 
@@ -31,6 +32,20 @@ class ApiFlowTest extends IntegrationTest {
         Response r = call(get("/api/v1/health"), null, null);
         assertThat(r.status()).isEqualTo(200);
         assertThat(r.body().get("status").asString()).isEqualTo("ok");
+    }
+
+    @Test
+    void desktopAppOriginIsAllowedAndOthersAreNot() throws Exception {
+        // Zapytanie wstępne przeglądarki (WebView2) przed wysłaniem zmian z aplikacji Windows
+        for (String origin : new String[]{"https://tauri.localhost", "https://zla-strona.example"}) {
+            var res = mvc.perform(options("/api/v1/sync/push").header("Origin", origin)
+                    .header("Access-Control-Request-Method", "POST")
+                    .header("Access-Control-Request-Headers", "authorization,content-type")).andReturn().getResponse();
+            boolean allowed = origin.equals("https://tauri.localhost");
+            assertThat(res.getStatus()).isEqualTo(allowed ? 200 : 403);
+            assertThat(res.getHeader("Access-Control-Allow-Origin")).isEqualTo(allowed ? origin : null);
+            assertThat(res.getHeader("Access-Control-Allow-Credentials")).isNull();
+        }
     }
 
     @Test

@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
 import type { MarkType } from '../../data/records';
+import { openExternal } from '../../platform';
 import { BlockView, type UnitProps } from './BlockView';
 import { DragHandle } from './DragHandle';
 import {
@@ -277,7 +278,7 @@ export function NoteDocument({ model, mode, readOnly, drop, onFileErrors, onLink
       onClick={(e) => {
         const href = (e.target as HTMLElement).closest<HTMLElement>('[data-href]')?.dataset.href;
         // Ctrl+klik (w trybie tylko do odczytu — zwykłe kliknięcie) otwiera link
-        if (href && (e.ctrlKey || e.metaKey || readOnly) && /^https?:\/\//i.test(href)) window.open(href, '_blank', 'noopener');
+        if (href && (e.ctrlKey || e.metaKey || readOnly) && /^https?:\/\//i.test(href)) openExternal(href);
       }}
     >
       {units.map((u) => {

@@ -1,6 +1,7 @@
 import { useLiveQuery } from 'dexie-react-hooks';
 import { useEffect, useRef, useState, useSyncExternalStore, type DragEvent, type MouseEvent, type ReactNode } from 'react';
 import { db, repo } from '../../container';
+import { openExternal } from '../../platform';
 import type { NotebookItem } from '../../data/notesRepo';
 import type { NoteRecord, ValueMarkType } from '../../data/records';
 import { Menu, Modal } from '../Modal';
@@ -386,7 +387,7 @@ function LinkDialog({ initial, onSave, onClose }: { initial: string; onSave: (hr
             <button type="button" className="danger" onClick={() => { onSave(null); onClose(); }}>Usuń link</button>
           )}
           {initial && /^https?:/i.test(initial) && (
-            <button type="button" onClick={() => window.open(initial, '_blank', 'noopener')}>Otwórz</button>
+            <button type="button" onClick={() => openExternal(initial)}>Otwórz</button>
           )}
           <button type="submit" className="primary" disabled={!href.trim()}>Zapisz</button>
         </div>

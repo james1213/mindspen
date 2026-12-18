@@ -17,7 +17,7 @@ Najważniejsze założenia:
 | [`server/`](server/README.md) | API, logowanie, synchronizacja, pliki | Java 21, Spring Boot 4, PostgreSQL 18 | ✅ wersja 0.4 (tytuł notatki) |
 | [`android/`](android/README.md) | Aplikacja na Androida z szybkim zapisem (skrót, kafelek, „Udostępnij”) | Kotlin, Jetpack Compose, Room, WorkManager | 🚧 wersja 0.5 (formatowanie, Cofnij/Ponów, linki, przeciąganie) |
 | [`web/`](web/README.md) | Aplikacja webowa (PWA), wspólna z wersją na Windows | TypeScript, React, Vite, IndexedDB | 🚧 wersja 0.5 (Cofnij/Ponów, linki, przeciąganie) |
-| `desktop/` | Aplikacja na Windows opakowująca `web/` | Tauri 2 | ⏳ |
+| [`desktop/`](desktop/README.md) | Aplikacja na Windows z lokalną bazą, z kodem z `web/` | Tauri 2, Rust | ✅ wersja 0.9 |
 | [`deploy/`](deploy/README.md) | Wdrożenie na VPS | Docker Compose, PostgreSQL 18, nginx + certbot, restic | ✅ gotowe do uruchomienia |
 
 ## Kolejność prac

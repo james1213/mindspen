@@ -13,6 +13,8 @@ import {
   SyncIcon, TrashIcon, UsersIcon,
 } from './icons';
 import { Menu, Modal } from './Modal';
+import { isDesktop } from '../platform';
+import { setOnClose, useOnClose } from './DesktopShell';
 import { ImportDialog } from './ImportDialog';
 import { SendProgress, worthShowingProgress } from './SendProgress';
 import { ThemeDialog } from './ThemeDialog';
@@ -389,6 +391,7 @@ function Footer({ onInvites, onTheme, onImport }: { onInvites: () => void; onThe
   const progress = syncLabel(useSyncExternalStore(scheduler.subscribe, scheduler.getProgress));
   const unsent = useLiveQuery(() => db.outbox.count(), []) ?? 0;
   const user = session.user;
+  const onClose = useOnClose();
   const [menu, setMenu] = useState(false);
   const [server, setServer] = useState<string | null>(null);
   // Wersja serwera (GET /health) — przydaje się przy sprawdzaniu, czy aktualizacja dotarła wszędzie
@@ -432,6 +435,11 @@ function Footer({ onInvites, onTheme, onImport }: { onInvites: () => void; onThe
           )}
           <button type="button" role="menuitem" onClick={onTheme}><PaletteIcon size={16} /> Motyw…</button>
           <button type="button" role="menuitem" onClick={onImport}><ImportIcon size={16} /> Import z Evernote…</button>
+          {isDesktop && (
+            <button type="button" role="menuitem" onClick={() => setOnClose(onClose === 'tray' ? 'quit' : 'tray')}>
+              {onClose === 'tray' ? <CheckIcon size={16} /> : <span className="menu-indent" />} Po zamknięciu działaj w tle
+            </button>
+          )}
           <button type="button" role="menuitem" onClick={() => void logout()}><LogoutIcon size={16} /> Wyloguj</button>
           <div className="menu-sep" />
           <div className="menu-title">Mind's Pen {APP_VERSION}{server ? ` · serwer ${server}` : ''}</div>

@@ -1,15 +1,17 @@
 import createClient from 'openapi-fetch';
+import { isDesktop, refreshTokenStore, serverUrl } from '../platform';
 import { ApiError, type SyncApi } from '../sync/syncEngine';
 import type { components, paths } from './schema';
 
 export type User = components['schemas']['User'];
 export type TokenResponse = components['schemas']['TokenResponse'];
 
-/** Adres serwera: aplikacja webowa jest serwowana z tej samej domeny co API (nginx, w dev — proxy Vite). */
-export const API_BASE = `${globalThis.location?.origin ?? 'http://localhost'}/api/v1`;
+/** Adres API: w przeglądarce ta sama domena co aplikacja (nginx, w dev — proxy Vite), w aplikacji Windows — wybrany serwer. */
+export const API_BASE = `${serverUrl()}/api/v1`;
 
 /**
- * Tokeny: access token tylko w pamięci karty, refresh token w ciasteczku HttpOnly (api/README.md, rozdział 8).
+ * Tokeny: access token tylko w pamięci karty, refresh token w ciasteczku HttpOnly, a w aplikacji Windows
+ * w Menedżerze poświadczeń (api/README.md, rozdział 8).
  * Odświeżenie jest jednorazowe (każde wydaje nowy token, a ponowne użycie starego kończy sesję),
  * więc karty odświeżają po kolei — blokada Web Locks.
  */
@@ -22,7 +24,9 @@ export class Tokens {
   /** Sesja zakończona (refresh zwrócił 401) — trzeba zalogować się ponownie. */
   onSessionLost: () => void = () => {};
 
-  set(t: TokenResponse) {
+  async set(t: TokenResponse) {
+    // Najpierw zapis: poprzedni refresh token jest już nieważny, a jego ponowne użycie kończy sesję
+    if (isDesktop && t.refreshToken) await refreshTokenStore.save(t.refreshToken);
     this.accessToken = t.accessToken;
     this.expiresAt = Date.parse(t.accessTokenExpiresAt);
     this.onTokens(t);
@@ -33,6 +37,12 @@ export class Tokens {
     this.expiresAt = 0;
   }
 
+  /** Koniec sesji na tym urządzeniu: także zapamiętany refresh token (w przeglądarce ciasteczko usuwa serwer). */
+  async forget() {
+    this.clear();
+    if (isDesktop) await refreshTokenStore.clear();
+  }
+
   /** Ważny access token (odświeża go, gdy wygasa w ciągu 30 s); null = brak sesji. */
   async get(): Promise<string | null> {
     if (this.accessToken && this.expiresAt - Date.now() > 30_000) return this.accessToken;
@@ -40,23 +50,29 @@ export class Tokens {
     return t?.accessToken ?? null;
   }
 
-  /** Odświeża tokeny przez ciasteczko; null = sesja nieważna. Błąd sieci jest przekazywany dalej. */
+  /** Odświeża tokeny (ciasteczko albo zapamiętany token); null = sesja nieważna. Błąd sieci jest przekazywany dalej. */
   refresh(): Promise<TokenResponse | null> {
     this.refreshing ??= withLock('mindspen-refresh', async () => {
+      const refreshToken = isDesktop ? await refreshTokenStore.load() : undefined;
+      if (isDesktop && !refreshToken) {
+        this.clear();
+        this.onSessionLost();
+        return null;
+      }
       const res = await fetch(`${API_BASE}/auth/refresh`, {
         method: 'POST',
         credentials: 'same-origin',
         headers: { 'Content-Type': 'application/json' },
-        body: '{}',
+        body: JSON.stringify({ refreshToken }), // undefined → {} (token jest w ciasteczku)
       });
       if (res.status === 401 || res.status === 400) {
-        this.clear();
+        await this.forget();
         this.onSessionLost();
         return null;
       }
       if (!res.ok) throw await toError(res);
       const t = (await res.json()) as TokenResponse;
-      this.set(t);
+      await this.set(t);
       return t;
     }).finally(() => (this.refreshing = undefined));
     return this.refreshing;
@@ -71,7 +87,7 @@ export class Tokens {
     if (res.status !== 401 || !token) return res;
     const code = await res.clone().json().then((b) => b?.code, () => undefined);
     if (code === 'session_revoked') {
-      this.clear();
+      await this.forget();
       this.onSessionLost();
       return res;
     }

@@ -1,6 +1,7 @@
 # Web — wersja 0.5
 
-Aplikacja webowa (PWA) — ta sama posłuży później jako aplikacja na Windows (Tauri).
+Aplikacja webowa (PWA). Ten sam kod, zbudowany z `--mode desktop`, jest w aplikacji na Windows
+([`desktop/`](../desktop/README.md)); różnice są w `src/platform.ts` i `src/ui/DesktopShell.tsx`.
 TypeScript, React 19, Vite 8, Dexie (IndexedDB), `openapi-fetch` z typami wygenerowanymi z [`../api/openapi.yaml`](../api/openapi.yaml).
 Implementuje kontrakt z [`../api`](../api/README.md) tak samo jak aplikacja na Androida.
 
@@ -136,4 +137,4 @@ Decyzje:
 
 - Podpisy pod zdjęciami, „Udostępnij” zdjęć do zainstalowanej PWA, czyszczenie starych plików z pamięci przeglądarki.
 - Zaznaczanie wielu bloków naraz, tagi.
-- Aplikacja na Windows (Tauri) z tego samego kodu.
+- Automatyczne aktualizacje aplikacji na Windows.

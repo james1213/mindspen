@@ -14,7 +14,8 @@ captures/
 .cxx/
 
 # Tauri
-src-tauri/target/
+desktop/src-tauri/target/
+desktop/src-tauri/gen/
 
 # IDE
 .idea/

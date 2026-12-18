@@ -1,0 +1,31 @@
+[package]
+name = "mindspen"
+description = "Mind's Pen — aplikacja na Windows"
+version = "0.0.0" # prawdziwy numer: web/package.json (tauri.conf.json → version)
+edition = "2021"
+
+[lib]
+name = "mindspen_lib"
+crate-type = ["rlib"]
+
+[[bin]]
+name = "mindspen"
+path = "src/main.rs"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+keyring = { version = "3", default-features = false, features = ["windows-native"] }
+tauri = { version = "2", features = ["tray-icon"] }
+tauri-plugin-global-shortcut = "2"
+tauri-plugin-opener = "2"
+tauri-plugin-single-instance = "2"
+tauri-plugin-window-state = "2"
+
+[profile.release]
+lto = true
+codegen-units = 1
+opt-level = "s"
+panic = "abort"
+strip = true

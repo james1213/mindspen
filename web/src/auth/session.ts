@@ -1,4 +1,5 @@
 import { api, tokens, unwrap, type TokenResponse, type User } from '../api/client';
+import { CLIENT, isDesktop } from '../platform';
 
 /*
  * Sesja użytkownika. Aplikacja jest local-first: jeśli w tej przeglądarce ktoś był zalogowany,
@@ -56,19 +57,19 @@ export class Session {
   }
 
   async login(email: string, password: string): Promise<void> {
-    const r = await api.POST('/auth/login', { body: { email, password, client: 'web', deviceName: deviceName() } });
+    const r = await api.POST('/auth/login', { body: { email, password, client: CLIENT, deviceName: deviceName() } });
     const t = unwrap(r);
     await this.switchUserIfNeeded(t.user);
-    tokens.set(t);
+    await tokens.set(t);
   }
 
   async register(inviteToken: string, email: string, password: string, displayName: string): Promise<void> {
     const r = await api.POST('/auth/register', {
-      body: { inviteToken, email, password, displayName, client: 'web', deviceName: deviceName() },
+      body: { inviteToken, email, password, displayName, client: CLIENT, deviceName: deviceName() },
     });
     const t = unwrap(r);
     await this.switchUserIfNeeded(t.user);
-    tokens.set(t);
+    await tokens.set(t);
   }
 
   /** Wylogowanie kończy sesję na serwerze i usuwa wszystkie dane z tej przeglądarki. */
@@ -78,7 +79,7 @@ export class Session {
     } catch {
       // offline — sesję można zakończyć później z innego urządzenia
     }
-    tokens.clear();
+    await tokens.forget().catch((e) => console.warn('Nie udało się usunąć tokenu', e));
     localStorage.removeItem(USER_KEY);
     await this.wipeLocalData();
     this.set({ status: 'loggedOut' });
@@ -113,6 +114,7 @@ export class Session {
 
 /** Nazwa urządzenia widoczna na liście sesji, np. „Chrome na Windows”. */
 export function deviceName(): string {
+  if (isDesktop) return 'Aplikacja na Windows';
   const ua = navigator.userAgent;
   const browser = /Edg\//.test(ua) ? 'Edge' : /Firefox\//.test(ua) ? 'Firefox' : /Chrome\//.test(ua) ? 'Chrome'
     : /Safari\//.test(ua) ? 'Safari' : 'Przeglądarka';

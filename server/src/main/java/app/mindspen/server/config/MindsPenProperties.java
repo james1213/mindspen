@@ -26,9 +26,15 @@ public record MindsPenProperties(
     public record Blobs(Path dir, DataSize maxSize) {
     }
 
+    /**
+     * Adres, spod którego działa aplikacja Windows (Tauri, desktop/). Zawsze dozwolony: tokeny idą w nagłówku,
+     * a nie w ciasteczku, więc samo źródło nie daje dostępu do niczego.
+     */
+    public static final String DESKTOP_ORIGIN = "https://tauri.localhost";
+
     /** Dozwolone źródła CORS i WebSocket (bez pustych wpisów). */
     public List<String> allowedOrigins() {
         List<String> extra = corsOrigins == null ? List.of() : corsOrigins.stream().filter(s -> !s.isBlank()).toList();
-        return java.util.stream.Stream.concat(java.util.stream.Stream.of(publicUrl), extra.stream()).distinct().toList();
+        return java.util.stream.Stream.concat(java.util.stream.Stream.of(publicUrl, DESKTOP_ORIGIN), extra.stream()).distinct().toList();
     }
 }

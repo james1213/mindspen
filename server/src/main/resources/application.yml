@@ -33,7 +33,7 @@ mindspen:
   blobs:
     dir: ${BLOBS_DIR:./data/blobs}
     max-size: ${BLOBS_MAX_SIZE:100MB}
-  # Dodatkowe źródła dla CORS/WebSocket, np. aplikacja Tauri (oddzielone przecinkami)
+  # Dodatkowe źródła dla CORS/WebSocket (oddzielone przecinkami); aplikacja Windows jest dozwolona zawsze
   cors-origins: ${CORS_ORIGINS:}
   # Pierwsze konto administratora (tworzone przy starcie, jeśli w bazie nie ma użytkowników)
   admin:

@@ -1,11 +1,22 @@
 import { useSyncExternalStore } from 'react';
 import { session } from './container';
+import { isDesktop } from './platform';
+import { DesktopShell } from './ui/DesktopShell';
 import { LoginScreen } from './ui/LoginScreen';
 import { MainScreen } from './ui/MainScreen';
 import { RegisterScreen } from './ui/RegisterScreen';
 import { useLocation } from './ui/router';
 
 export function App() {
+  return (
+    <>
+      <Screen />
+      {isDesktop && <DesktopShell />}
+    </>
+  );
+}
+
+function Screen() {
   const state = useSyncExternalStore(session.subscribe, session.getSnapshot);
   const url = useLocation();
   const invite = url.pathname === '/register' ? url.searchParams.get('invite') : null;
