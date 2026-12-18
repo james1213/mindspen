@@ -80,6 +80,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.ParagraphStyle
 import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.style.TextGeometricTransform
 import androidx.compose.ui.text.style.TextIndent
 import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.text.input.insert
@@ -388,7 +389,7 @@ private fun runIndent(b: EditorBlock): Int = when (b.type) {
 }
 
 /**
- * Położenie linii w wyświetlanym tekście pola. Znaki nowej linii pokazujemy jako niewidoczny znak tej samej długości
+ * Położenie linii w wyświetlanym tekście pola. Znaki nowej linii pokazujemy jako spację [LINE_END]
  * (linie dzielą style akapitów — sam znak nowej linii w stylu akapitu dawałby dodatkową pustą linię), a pusta
  * ostatnia linia dostaje niewidoczny znak, żeby kursor stał w nowej linii.
  */
@@ -409,6 +410,15 @@ private fun runGeometry(vm: EditorViewModel, run: TextRun, text: String): List<R
     return out
 }
 
+/**
+ * Spacja na końcu linii jest rozciągnięta szerzej niż ekran (spacje na końcu nie zawijają wiersza). Pozycja za nią
+ * to już początek następnej linii, a Android wybiera pozycję najbliższą palcowi — przy wąskim znaku dotknięcie końca
+ * wiersza przerzucało kursor do następnej linii i nie dało się go postawić za ostatnią literą.
+ * Nie zwiększać skali bez potrzeby: przy zbyt dużym znaku (ok. 2000×) Android liczy jego szerokość jako zero.
+ */
+internal const val LINE_END_CHAR = "\u2003"
+internal val LINE_END = SpanStyle(textGeometricTransform = TextGeometricTransform(scaleX = 150f))
+
 /** Wygląd pola ciągłego tekstu: styl każdej linii (nagłówek, cytat, wcięcie listy) i formatowanie w tekście. */
 private fun runOutput(
     vm: EditorViewModel, run: TextRun, dark: Boolean, colors: androidx.compose.material3.ColorScheme,
@@ -416,8 +426,9 @@ private fun runOutput(
 ) = OutputTransformation {
     val raw = asCharSequence().toString()
     val geo = runGeometry(vm, run, raw)
-    raw.forEachIndexed { i, c -> if (c == '\n') replace(i, i + 1, "\u200B") }
+    raw.forEachIndexed { i, c -> if (c == '\n') replace(i, i + 1, LINE_END_CHAR) }
     if (raw.isEmpty() || raw.endsWith('\n')) insert(raw.length, "\u200B")
+    raw.forEachIndexed { i, c -> if (c == '\n') addStyle(LINE_END, i, i + 1) }
     for (g in geo) {
         val b = g.block
         val start = g.start
