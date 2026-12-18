@@ -75,6 +75,9 @@ interface NotebookDao {
     @Upsert
     suspend fun upsert(record: NotebookRecord)
 
+    @Upsert
+    suspend fun upsertAll(records: List<NotebookRecord>)
+
     @Query("DELETE FROM notebooks WHERE id = :id")
     suspend fun delete(id: String)
 
@@ -89,6 +92,9 @@ interface MemberDao {
 
     @Upsert
     suspend fun upsert(record: NotebookMemberRecord)
+
+    @Upsert
+    suspend fun upsertAll(records: List<NotebookMemberRecord>)
 
     @Query("DELETE FROM members WHERE id = :id")
     suspend fun delete(id: String)
@@ -105,11 +111,20 @@ interface NoteDao {
     @Query("SELECT * FROM notes WHERE id = :id")
     suspend fun get(id: String): NoteRecord?
 
+    @Query("SELECT * FROM notes WHERE id IN (:ids)")
+    suspend fun getAll(ids: List<String>): List<NoteRecord>
+
     @Upsert
     suspend fun upsert(record: NoteRecord)
 
+    @Upsert
+    suspend fun upsertAll(records: List<NoteRecord>)
+
     @Query("DELETE FROM notes WHERE id = :id")
     suspend fun delete(id: String)
+
+    @Query("DELETE FROM notes WHERE id IN (:ids)")
+    suspend fun deleteAll(ids: List<String>)
 
     @Query("SELECT id FROM notes WHERE notebookId = :notebookId")
     suspend fun idsInNotebook(notebookId: String): List<String>
@@ -155,10 +170,15 @@ interface NoteDao {
 @Dao
 interface SearchDao {
     @Insert
-    suspend fun insert(entry: SearchEntry)
+    suspend fun insertAll(entries: List<SearchEntry>)
 
-    @Query("DELETE FROM search WHERE blockId = :blockId")
-    suspend fun deleteBlock(blockId: String)
+    // Kolumny blockId i noteId nie są indeksowane (FTS), więc każde usuwanie przegląda cały indeks —
+    // dlatego tylko zbiorczo i tylko wtedy, gdy tekst naprawdę się zmienił (LocalStore.putMany)
+    @Query("DELETE FROM search WHERE blockId IN (:blockIds)")
+    suspend fun deleteBlocks(blockIds: List<String>)
+
+    @Query("DELETE FROM search WHERE noteId IN (:noteIds)")
+    suspend fun deleteNotes(noteIds: List<String>)
 }
 
 @Dao
@@ -166,8 +186,14 @@ interface BlockDao {
     @Query("SELECT * FROM blocks WHERE id = :id")
     suspend fun get(id: String): BlockRecord?
 
+    @Query("SELECT * FROM blocks WHERE id IN (:ids)")
+    suspend fun getAll(ids: List<String>): List<BlockRecord>
+
     @Upsert
     suspend fun upsert(record: BlockRecord)
+
+    @Upsert
+    suspend fun upsertAll(records: List<BlockRecord>)
 
     @Query("DELETE FROM blocks WHERE id = :id")
     suspend fun delete(id: String)
@@ -178,8 +204,8 @@ interface BlockDao {
     @Query("SELECT * FROM blocks WHERE noteId = :noteId AND deleted = 0 ORDER BY position, id")
     suspend fun forNote(noteId: String): List<BlockRecord>
 
-    @Query("SELECT id FROM blocks WHERE noteId = :noteId")
-    suspend fun idsForNote(noteId: String): List<String>
+    @Query("DELETE FROM blocks WHERE noteId IN (:noteIds)")
+    suspend fun deleteForNotes(noteIds: List<String>)
 }
 
 @Dao
@@ -189,6 +215,9 @@ interface TagDao {
 
     @Upsert
     suspend fun upsert(record: TagRecord)
+
+    @Upsert
+    suspend fun upsertAll(records: List<TagRecord>)
 
     @Query("DELETE FROM tags WHERE id = :id")
     suspend fun delete(id: String)
@@ -202,6 +231,9 @@ interface NoteTagDao {
     @Upsert
     suspend fun upsert(record: NoteTagRecord)
 
+    @Upsert
+    suspend fun upsertAll(records: List<NoteTagRecord>)
+
     @Query("DELETE FROM note_tags WHERE id = :id")
     suspend fun delete(id: String)
 }
@@ -211,14 +243,20 @@ interface AttachmentDao {
     @Query("SELECT * FROM attachments WHERE id = :id")
     suspend fun get(id: String): AttachmentRecord?
 
+    @Query("SELECT * FROM attachments WHERE id IN (:ids)")
+    suspend fun getAll(ids: List<String>): List<AttachmentRecord>
+
     @Upsert
     suspend fun upsert(record: AttachmentRecord)
+
+    @Upsert
+    suspend fun upsertAll(records: List<AttachmentRecord>)
 
     @Query("DELETE FROM attachments WHERE id = :id")
     suspend fun delete(id: String)
 
-    @Query("SELECT id FROM attachments WHERE noteId = :noteId")
-    suspend fun idsForNote(noteId: String): List<String>
+    @Query("DELETE FROM attachments WHERE noteId IN (:noteIds)")
+    suspend fun deleteForNotes(noteIds: List<String>)
 
     @Query("SELECT * FROM attachments WHERE id = :id AND deleted = 0")
     fun observe(id: String): Flow<AttachmentRecord?>
@@ -243,6 +281,25 @@ interface UploadDao {
 interface OutboxDao {
     @Upsert
     suspend fun upsert(entry: OutboxEntry)
+
+    @Upsert
+    suspend fun upsertAll(entries: List<OutboxEntry>)
+
+    @Query("SELECT * FROM outbox WHERE entity = :entity AND recordId IN (:recordIds) AND inFlight = 0 ORDER BY createdAt")
+    suspend fun pendingForMany(entity: String, recordIds: List<String>): List<OutboxEntry>
+
+    @Query("DELETE FROM outbox WHERE opId IN (:opIds)")
+    suspend fun deleteAll(opIds: List<String>)
+
+    /** Wpisy notatek razem z ich liniami i załącznikami (przed usunięciem tych rekordów z bazy). */
+    @Query(
+        """
+        DELETE FROM outbox WHERE (entity = 'note' AND recordId IN (:noteIds))
+            OR (entity = 'block' AND recordId IN (SELECT id FROM blocks WHERE noteId IN (:noteIds)))
+            OR (entity = 'attachment' AND recordId IN (SELECT id FROM attachments WHERE noteId IN (:noteIds)))
+        """
+    )
+    suspend fun deleteForNotes(noteIds: List<String>)
 
     @Query("SELECT * FROM outbox WHERE entity = :entity AND recordId = :recordId AND inFlight = 0 ORDER BY createdAt DESC LIMIT 1")
     suspend fun pendingFor(entity: String, recordId: String): OutboxEntry?

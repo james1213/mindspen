@@ -106,13 +106,16 @@ class NotesRepository(
 
     /**
      * Usuwa notatnik. Serwer pozwala usunąć tylko pusty notatnik, więc najpierw przenosimy jego notatki
-     * (także z kosza) do Skrzynki, a usunięcie idzie osobnym, ostatnim wpisem w kolejce.
+     * (także z kosza) do Skrzynki, a usunięcie idzie osobnym, ostatnim wpisem w kolejce. [trashNotes] — notatki
+     * trafiają przy tym do kosza; te, które już w nim były, zachowują swoją datę usunięcia.
      */
-    suspend fun deleteNotebook(id: String) {
+    suspend fun deleteNotebook(id: String, trashNotes: Boolean = false) {
         val inbox = inboxNotebookId() ?: return
         if (id == inbox) return
         db.withTransaction {
-            for (n in db.notes().inNotebook(id)) store.update("note", n.id, obj("notebookId" to inbox))
+            val (toTrash, toMove) = db.notes().inNotebook(id).partition { trashNotes && it.trashedAt == null }
+            store.updateNotes(toTrash.map { it.id }, obj("notebookId" to inbox, "trashedAt" to store.now()))
+            store.updateNotes(toMove.map { it.id }, obj("notebookId" to inbox))
             val notebook = db.notebooks().get(id)
             if (notebook?.version == 0L) store.delete("notebook", id) // nigdy nie trafił na serwer
             else store.update("notebook", id, obj("deleted" to true), separate = true)
@@ -138,12 +141,10 @@ class NotesRepository(
     /** Opróżnia kosz (notatki, które wolno mi zmieniać); [olderThanDays] — tylko starsze niż tyle dni. */
     suspend fun emptyTrash(olderThanDays: Int? = null): Int {
         val limit = olderThanDays?.let { java.time.Instant.now().minus(java.time.Duration.ofDays(it.toLong())).toString() }
-        // Skrzynka jest zawsze moja — także zanim jej rekord dotrze z serwera
-        val editable = observeNotebooks().first().filter { it.canEdit }.map { it.notebook.id }.toSet() +
-            listOfNotNull(inboxNotebookId())
+        val editable = editableNotebooks()
         val old = db.notes().trashed().filter { it.notebookId in editable && (limit == null || it.trashedAt!! < limit) }
         if (old.isEmpty()) return 0
-        db.withTransaction { old.forEach { store.update("note", it.id, obj("deleted" to true)) } }
+        store.updateNotes(old.map { it.id }, obj("deleted" to true))
         onChange()
         return old.size
     }
@@ -300,6 +301,21 @@ class NotesRepository(
         store.update("note", noteId, obj("trashedAt" to store.now()))
         onChange()
     }
+
+    /** Wiele notatek naraz do kosza; pomija te, których nie wolno mi zmieniać (cudzy notatnik tylko do czytania). */
+    suspend fun moveManyToTrash(noteIds: List<String>): Int {
+        val editable = editableNotebooks()
+        val ids = noteIds.chunked(LocalStore.CHUNK).flatMap { db.notes().getAll(it) }
+            .filter { !it.deleted && it.trashedAt == null && it.notebookId in editable }.map { it.id }
+        if (ids.isEmpty()) return 0
+        store.updateNotes(ids, obj("trashedAt" to store.now()))
+        onChange()
+        return ids.size
+    }
+
+    /** Notatniki, w których wolno mi zmieniać notatki. Skrzynka jest zawsze moja — także zanim jej rekord dotrze z serwera. */
+    private suspend fun editableNotebooks(): Set<String> =
+        observeNotebooks().first().filter { it.canEdit }.map { it.notebook.id }.toSet() + listOfNotNull(inboxNotebookId())
 
     suspend fun restoreFromTrash(noteId: String) {
         store.update("note", noteId, obj("trashedAt" to null))

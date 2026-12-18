@@ -86,7 +86,7 @@ class SyncEngine(
             }
             val rescued = mutableListOf<String>()
             db.withTransaction {
-                batch.zip(results).forEach { (entry, result) -> applyResult(entry, result, rescued) }
+                applyAccepted(batch.zip(results)).forEach { (entry, result) -> applyResult(entry, result, rescued) }
                 if (rescued.isNotEmpty()) createRescueNote(rescued)
             }
         }
@@ -120,6 +120,29 @@ class SyncEngine(
             "patch" to AppJson.parseToJsonElement(e.patch),
         ),
     )
+
+    /**
+     * Zwykły przypadek — zmiana przyjęta, rekord bez innych niewysłanych zmian — zapisany zbiorczo.
+     * Zwraca pozostałe wyniki (odrzucenia, konflikty, dalsze zmiany tego samego rekordu) w kolejności.
+     */
+    private suspend fun applyAccepted(results: List<Pair<OutboxEntry, JsonObject>>): List<Pair<OutboxEntry, JsonObject>> {
+        val changedSince = pendingKeys(results.map { (e, _) -> e.entity to e.recordId })
+        val inBatch = results.groupingBy { (e, _) -> e.entity to e.recordId }.eachCount()
+        val (accepted, rest) = results.partition { (e, r) ->
+            val key = e.entity to e.recordId
+            r["status"]!!.jsonPrimitive.content == "applied" && r["record"] != null && r["conflictCopy"] == null &&
+                key !in changedSince && inBatch[key] == 1
+        }
+        accepted.map { it.first.opId }.chunked(LocalStore.CHUNK).forEach { db.outbox().deleteAll(it) }
+        store.putMany(accepted.map { (_, r) -> r["record"]!!.jsonObject })
+        return rest
+    }
+
+    /** Które z tych rekordów mają niewysłane zmiany. */
+    private suspend fun pendingKeys(records: List<Pair<String, String>>): Set<Pair<String, String>> =
+        records.groupBy({ it.first }, { it.second }).flatMap { (entity, ids) ->
+            ids.chunked(LocalStore.CHUNK).flatMap { db.outbox().pendingForMany(entity, it) }.map { it.entity to it.recordId }
+        }.toSet()
 
     private suspend fun applyResult(entry: OutboxEntry, result: JsonObject, rescued: MutableList<String>) {
         db.outbox().delete(entry.opId)
@@ -202,13 +225,25 @@ class SyncEngine(
                 continue
             }
             db.withTransaction {
+                val content = mutableListOf<JsonObject>()
                 for (r in page["records"]!!.jsonArray) {
                     val rec = r.jsonObject
-                    if (!initial && isMyLiveMembership(rec) && db.members().get(rec.id()) == null) {
+                    if (rec.entity() != "notebookMember") {
+                        content += rec
+                        continue
+                    }
+                    // Zmiana członkostwa może usunąć lokalnie cały notatnik — kolejność względem reszty ma znaczenie
+                    applyPulled(content)
+                    content.clear()
+                    // Własny, nowo utworzony notatnik (rola owner) mamy w całości lokalnie — nie trzeba go pobierać od zera
+                    if (!initial && isMyLiveMembership(rec) && rec["role"]?.jsonPrimitive?.content != "owner" &&
+                        db.members().get(rec.id()) == null
+                    ) {
                         newMemberships += rec["notebookId"]!!.jsonPrimitive.content
                     }
                     applyServerRecord(rec, rebase = false)
                 }
+                applyPulled(content)
                 for (rv in page["revoked"]?.jsonArray.orEmpty()) {
                     val o = rv.jsonObject
                     removeLocal(o["entity"]!!.jsonPrimitive.content, o["id"]!!.jsonPrimitive.content)
@@ -227,7 +262,7 @@ class SyncEngine(
         while (true) {
             val page = api.changes(cursor, notebookId)
             db.withTransaction {
-                page["records"]!!.jsonArray.forEach { applyServerRecord(it.jsonObject, rebase = false) }
+                applyPulled(page["records"]!!.jsonArray.map { it.jsonObject })
             }
             cursor = page["cursor"]!!.jsonPrimitive.long
             if (!page["hasMore"]!!.jsonPrimitive.boolean) break
@@ -235,6 +270,29 @@ class SyncEngine(
     }
 
     // ------------------------------------------------------------------ stan lokalny
+
+    /**
+     * Rekordy z pull jednym zapisem zbiorczym. Wersje, które już tu są (np. własna zmiana odesłana przez serwer albo
+     * linie przeniesionej notatki), pomija; rekordy z niewysłanymi zmianami i członkostwa idą po kolei.
+     */
+    private suspend fun applyPulled(records: List<JsonObject>) {
+        if (records.isEmpty()) return
+        val latest = records.associateBy { it.entity() to it.id() } // ten sam rekord dwa razy — liczy się ostatni stan
+        val pending = pendingKeys(latest.keys.toList())
+        val (single, bulk) = latest.entries.partition { (key, _) -> key in pending || key.first == "notebookMember" }
+        single.forEach { (_, rec) -> applyServerRecord(rec, rebase = false) }
+        val known = mutableMapOf<Pair<String, String>, Long>()
+        for ((entity, keys) in bulk.map { it.key }.groupBy { it.first }) {
+            for (ids in keys.map { it.second }.chunked(LocalStore.CHUNK)) {
+                when (entity) {
+                    "note" -> db.notes().getAll(ids).forEach { known[entity to it.id] = it.version }
+                    "block" -> db.blocks().getAll(ids).forEach { known[entity to it.id] = it.version }
+                    "attachment" -> db.attachments().getAll(ids).forEach { known[entity to it.id] = it.version }
+                }
+            }
+        }
+        store.putMany(bulk.filter { (key, rec) -> (known[key] ?: -1) < rec["version"]!!.jsonPrimitive.long }.map { it.value })
+    }
 
     /**
      * Zapisuje stan z serwera i nakłada na niego niewysłane zmiany tego rekordu.
@@ -269,10 +327,13 @@ class SyncEngine(
             for ((table, entity) in TABLES) {
                 execSQL("DELETE FROM $table WHERE id NOT IN (SELECT recordId FROM outbox WHERE entity = ?)", arrayOf(entity))
             }
-            execSQL("DELETE FROM search WHERE blockId NOT IN (SELECT id FROM blocks)")
+            execSQL("DELETE FROM search WHERE blockId NOT IN (SELECT id FROM blocks) " +
+                "AND blockId NOT IN (SELECT 'title:' || id FROM notes)")
         }
         db.meta().put(SyncMeta(CURSOR, "0"))
     }
+
+    private fun JsonObject.entity() = this["entity"]!!.jsonPrimitive.content
 
     private fun JsonObject.id() = this["id"]!!.jsonPrimitive.content
 

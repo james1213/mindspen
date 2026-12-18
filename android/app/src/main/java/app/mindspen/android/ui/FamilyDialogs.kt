@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
@@ -25,6 +26,7 @@ import androidx.compose.material.icons.outlined.Inbox
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
@@ -45,15 +47,18 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role as SemanticsRole
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import app.mindspen.android.AppContainer
 import app.mindspen.android.api.ApiException
 import app.mindspen.android.api.InviteDto
 import app.mindspen.android.api.MemberDto
 import app.mindspen.android.data.NotebookItem
+import app.mindspen.android.data.NotesRepository
 import app.mindspen.android.data.Role
 import java.time.Instant
 import java.time.ZoneId
@@ -97,11 +102,15 @@ fun NameDialog(title: String, initial: String = "", onSave: (String) -> Unit, on
 
 /** Usunięcie notatnika (właściciel) albo opuszczenie cudzego. */
 @Composable
-fun DeleteNotebookDialog(container: AppContainer, item: NotebookItem, onDone: () -> Unit, onDismiss: () -> Unit) {
+fun DeleteNotebookDialog(
+    container: AppContainer, item: NotebookItem, onDone: () -> Unit, onSending: (Sending) -> Unit, onDismiss: () -> Unit,
+) {
     val scope = rememberCoroutineScope()
     val owner = item.role == Role.OWNER
     var count by remember { mutableStateOf<Int?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
+    var trashNotes by remember { mutableStateOf(false) }
+    var working by remember { mutableStateOf(false) }
     LaunchedEffect(item) { count = container.notes.notebookNoteCount(item.notebook.id) }
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -110,23 +119,45 @@ fun DeleteNotebookDialog(container: AppContainer, item: NotebookItem, onDone: ()
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
                     if (owner) {
-                        (if ((count ?: 0) > 0) "Notatki z tego notatnika ($count) zostaną przeniesione do Skrzynki. " else "Notatnik jest pusty. ") +
+                        when {
+                            count == null -> ""
+                            count == 0 -> "Notatnik jest pusty. "
+                            trashNotes -> "Notatki z tego notatnika ($count) trafią do kosza. " +
+                                "Przez ${NotesRepository.TRASH_DAYS} dni można je przywrócić. "
+                            else -> "Notatki z tego notatnika ($count) zostaną przeniesione do Skrzynki. "
+                        } +
                             (if (item.shared) "Notatnik zniknie u wszystkich osób, którym go udostępniono." else "")
                     } else {
                         "Przestaniesz widzieć notatki z tego notatnika. Właściciel może udostępnić go ponownie."
                     },
                 )
+                if (owner && (count ?: 0) > 0) {
+                    Row(
+                        Modifier.fillMaxWidth().toggleable(value = trashNotes, enabled = !working, role = SemanticsRole.Checkbox) { trashNotes = it }
+                            .padding(vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Checkbox(checked = trashNotes, onCheckedChange = null, enabled = !working)
+                        Text("Usuń też notatki")
+                    }
+                }
                 error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             }
         },
         confirmButton = {
             Button(
+                enabled = !working,
                 colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
                 onClick = {
+                    working = true
                     scope.launch {
                         try {
                             if (owner) {
-                                container.notes.deleteNotebook(item.notebook.id)
+                                runToEnd(container) { container.notes.deleteNotebook(item.notebook.id, trashNotes) }
+                                if (worthShowingProgress(container)) {
+                                    onSending(Sending("Usuwanie notatnika „${item.name}”",
+                                        "Notatki są już w ${if (trashNotes) "koszu" else "Skrzynce"}. Zapisuję zmiany na serwerze…"))
+                                }
                             } else {
                                 val me = container.session.current()?.userId ?: return@launch
                                 container.api.removeMember(item.notebook.id, me)
@@ -134,12 +165,15 @@ fun DeleteNotebookDialog(container: AppContainer, item: NotebookItem, onDone: ()
                             }
                             onDone()
                             onDismiss()
+                        } catch (e: CancellationException) {
+                            throw e
                         } catch (e: Exception) {
                             error = message(e)
+                            working = false
                         }
                     }
                 },
-            ) { Text(if (owner) "Usuń notatnik" else "Opuść") }
+            ) { Text(if (working) "Usuwam…" else if (owner) "Usuń notatnik" else "Opuść") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Anuluj") } },
     )

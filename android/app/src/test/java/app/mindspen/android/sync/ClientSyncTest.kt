@@ -310,6 +310,69 @@ class ClientSyncTest {
     }
 
     @Test
+    fun deletingNotebookWithNotesPutsThemInTrash() = runTest {
+        val nb = notes.createNotebook("Nieudany import")
+        val a = notes.createNote("alfa", nb)
+        val b = notes.createNote("beta", nb)
+        val other = notes.createNote("inna")
+        notes.moveToTrash(b)
+        val trashedBefore = db.notes().get(b)!!.trashedAt
+        engine.sync()
+        notes.setTitle(a, "Przepisy babci") // niewysłana zmiana tej samej notatki
+        notes.deleteNotebook(nb, trashNotes = true)
+
+        val forA = db.outbox().allPendingFor("note", a).single() // dopisane do tego samego wpisu
+        assertTrue(forA.patch.contains("Przepisy babci") && forA.patch.contains(inbox) && forA.patch.contains("trashedAt"))
+        assertEquals(listOf(other), notes.observeNotes("").first().map { it.note.id })
+        assertEquals(setOf(a, b), notes.observeNotes("", NoteFilter.Trash).first().map { it.note.id }.toSet())
+        assertEquals(trashedBefore, db.notes().get(b)!!.trashedAt)
+        engine.sync()
+        assertEquals("true", server.records["notebook:$nb"]!!["deleted"]!!.jsonPrimitive.content)
+        assertEquals(inbox, server.records["note:$a"]!!["notebookId"]!!.jsonPrimitive.content)
+        notes.restoreFromTrash(a)
+        assertEquals(listOf(a), notes.observeNotes("babci").first().map { it.note.id })
+    }
+
+    @Test
+    fun manyNotesToTrashAndEmptyTrashKeepSearchIndexConsistent() = runTest {
+        val nbId = Ids.v7()
+        val foreign = Ids.v7()
+        val now = "2026-12-01T00:00:00Z"
+        fun meta(id: String, entity: String, vararg extra: Pair<String, Any?>) = obj(
+            "id" to id, "entity" to entity, "version" to 1, "seq" to 1, "createdAt" to now, "createdBy" to "x",
+            "updatedAt" to now, "updatedBy" to "x", "deleted" to false, *extra,
+        )
+        store.put(meta(nbId, "notebook", "kind" to "regular", "name" to "Babcia", "icon" to null, "ownerId" to "x"))
+        store.put(meta(Ids.v7(), "notebookMember", "notebookId" to nbId, "userId" to me, "role" to "viewer", "displayName" to "Ja"))
+        store.put(meta(foreign, "note", "notebookId" to nbId, "pinned" to false, "trashedAt" to null, "editedAt" to now))
+
+        val ids = (0 until 650).map { notes.createNote("notatka$it") } // więcej niż jedna paczka zapisu i wysyłki
+        val stays = notes.createNote("zostaje")
+        engine.sync()
+        assertEquals(650, notes.moveManyToTrash(ids + foreign)) // cudza, tylko do czytania — pominięta
+        assertEquals(setOf(stays, foreign), notes.observeNotes("").first().map { it.note.id }.toSet())
+        assertEquals(1, notes.observeNotes("notatka649", NoteFilter.Trash).first().size)
+        assertEquals(650, notes.emptyTrash())
+        engine.sync()
+        assertEquals(0, db.outbox().count())
+        assertTrue(ids.all { server.records["note:$it"]!!["deleted"]!!.jsonPrimitive.content == "true" })
+        assertTrue(notes.observeNotes("", NoteFilter.Trash).first().isEmpty())
+    }
+
+    @Test
+    fun blockChangedAndDeletedElsewhereUpdatesSearch() = runTest {
+        val id = notes.createNote("rower\nser")
+        engine.sync()
+        val (first, second) = notes.blocks(id)
+        server.remoteEdit("block", first.id, obj("text" to "hulajnoga"))
+        server.remoteEdit("block", second.id, obj("deleted" to true))
+        engine.sync()
+        assertEquals(listOf(id), notes.observeNotes("hulaj").first().map { it.note.id })
+        assertTrue(notes.observeNotes("rower").first().isEmpty())
+        assertTrue(notes.observeNotes("ser").first().isEmpty())
+    }
+
+    @Test
     fun unsyncedNotebookDisappearsLocally() = runTest {
         val nb = notes.createNotebook("Pomyłka")
         val n = notes.createNote("x", nb)

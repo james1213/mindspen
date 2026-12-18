@@ -27,6 +27,9 @@ class LocalStore(
     private val userId: () -> String,
 ) {
     companion object {
+        /** Ile identyfikatorów naraz w jednym zapytaniu (starsze SQLite przyjmuje najwyżej 999 parametrów). */
+        const val CHUNK = 300
+
         /** Pola dozwolone w łatkach (schematy *Patch w openapi.yaml). */
         val PATCH_FIELDS: Map<String, Set<String>> = mapOf(
             "notebook" to setOf("name", "icon", "createdAt", "deleted"),
@@ -59,28 +62,48 @@ class LocalStore(
         else -> null
     }?.let { RecordCodec.encode(entity, it) }
 
-    suspend fun put(json: JsonObject) {
-        val entity = json["entity"]!!.jsonPrimitive.content
-        when (val r = RecordCodec.decode(entity, json)) {
-            is NotebookRecord -> db.notebooks().upsert(r)
-            is NotebookMemberRecord -> db.members().upsert(r)
-            is NoteRecord -> {
-                db.notes().upsert(r)
-                // Własny tytuł też jest w wyszukiwaniu (osobny wpis indeksu dla notatki)
-                db.search().deleteBlock("title:${r.id}")
-                val title = r.title?.trim().orEmpty()
-                if (!r.deleted && title.isNotEmpty()) db.search().insert(SearchEntry("title:${r.id}", r.id, TextFold.fold(title)))
+    suspend fun put(json: JsonObject) = putMany(listOf(json))
+
+    /**
+     * Zapisuje wiele rekordów naraz (bez outboxa): zbiorczo do każdej tabeli, a indeks wyszukiwania poprawia tylko
+     * tam, gdzie zmienił się tekst. Każdy rekord może wystąpić na liście tylko raz.
+     */
+    suspend fun putMany(records: List<JsonObject>) {
+        if (records.isEmpty()) return
+        val decoded = records.map { RecordCodec.decode(it["entity"]!!.jsonPrimitive.content, it) }
+        db.withTransaction {
+            for (chunk in decoded.chunked(CHUNK)) {
+                val notes = chunk.filterIsInstance<NoteRecord>()
+                val blocks = chunk.filterIsInstance<BlockRecord>()
+                val before = mutableMapOf<String, SearchEntry>()
+                if (notes.isNotEmpty()) db.notes().getAll(notes.map { it.id }).mapNotNull(::searchEntry).forEach { before[it.blockId] = it }
+                if (blocks.isNotEmpty()) db.blocks().getAll(blocks.map { it.id }).mapNotNull(::searchEntry).forEach { before[it.blockId] = it }
+                val after = (notes.mapNotNull(::searchEntry) + blocks.mapNotNull(::searchEntry)).associateBy { it.blockId }
+
+                if (notes.isNotEmpty()) db.notes().upsertAll(notes)
+                if (blocks.isNotEmpty()) db.blocks().upsertAll(blocks)
+                chunk.filterIsInstance<NotebookRecord>().takeIf { it.isNotEmpty() }?.let { db.notebooks().upsertAll(it) }
+                chunk.filterIsInstance<NotebookMemberRecord>().takeIf { it.isNotEmpty() }?.let { db.members().upsertAll(it) }
+                chunk.filterIsInstance<TagRecord>().takeIf { it.isNotEmpty() }?.let { db.tags().upsertAll(it) }
+                chunk.filterIsInstance<NoteTagRecord>().takeIf { it.isNotEmpty() }?.let { db.noteTags().upsertAll(it) }
+                chunk.filterIsInstance<AttachmentRecord>().takeIf { it.isNotEmpty() }?.let { db.attachments().upsertAll(it) }
+
+                val stale = before.filter { (id, entry) -> after[id] != entry }.keys.toList()
+                val fresh = after.filter { (id, entry) -> before[id] != entry }.values.toList()
+                if (stale.isNotEmpty()) db.search().deleteBlocks(stale)
+                if (fresh.isNotEmpty()) db.search().insertAll(fresh)
             }
-            is BlockRecord -> {
-                db.blocks().upsert(r)
-                db.search().deleteBlock(r.id)
-                if (!r.deleted && r.text.isNotBlank()) db.search().insert(SearchEntry(r.id, r.noteId, TextFold.fold(r.text)))
-            }
-            is TagRecord -> db.tags().upsert(r)
-            is NoteTagRecord -> db.noteTags().upsert(r)
-            is AttachmentRecord -> db.attachments().upsert(r)
         }
     }
+
+    /** Wpis wyszukiwania: własny tytuł notatki (osobny wpis) albo tekst linii; null — nie ma czego szukać. */
+    private fun searchEntry(note: NoteRecord): SearchEntry? {
+        val title = note.title?.trim().orEmpty()
+        return if (note.deleted || title.isEmpty()) null else SearchEntry("title:${note.id}", note.id, TextFold.fold(title))
+    }
+
+    private fun searchEntry(block: BlockRecord): SearchEntry? =
+        if (block.deleted || block.text.isBlank()) null else SearchEntry(block.id, block.noteId, TextFold.fold(block.text))
 
     suspend fun delete(entity: String, id: String) {
         when (entity) {
@@ -88,11 +111,11 @@ class LocalStore(
             "notebookMember" -> db.members().delete(id)
             "note" -> {
                 db.notes().delete(id)
-                db.search().deleteBlock("title:$id")
+                db.search().deleteBlocks(listOf("title:$id"))
             }
             "block" -> {
                 db.blocks().delete(id)
-                db.search().deleteBlock(id)
+                db.search().deleteBlocks(listOf(id))
             }
             "tag" -> db.tags().delete(id)
             "noteTag" -> db.noteTags().delete(id)
@@ -102,15 +125,21 @@ class LocalStore(
     }
 
     /** Usuwa notatkę lokalnie razem z blokami i załącznikami (np. po utracie dostępu). */
-    suspend fun deleteNoteLocally(noteId: String) {
-        db.blocks().idsForNote(noteId).forEach { delete("block", it) }
-        db.attachments().idsForNote(noteId).forEach { delete("attachment", it) }
-        delete("note", noteId)
+    suspend fun deleteNoteLocally(noteId: String) = deleteNotesLocally(listOf(noteId))
+
+    private suspend fun deleteNotesLocally(noteIds: List<String>) = db.withTransaction {
+        for (ids in noteIds.chunked(CHUNK)) {
+            db.outbox().deleteForNotes(ids) // korzysta z tabel poniżej, więc najpierw
+            db.search().deleteNotes(ids)
+            db.blocks().deleteForNotes(ids)
+            db.attachments().deleteForNotes(ids)
+            db.notes().deleteAll(ids)
+        }
     }
 
     /** Usuwa lokalnie cały notatnik (np. po usunięciu członkostwa). */
     suspend fun deleteNotebookLocally(notebookId: String) {
-        db.notes().idsInNotebook(notebookId).forEach { deleteNoteLocally(it) }
+        deleteNotesLocally(db.notes().idsInNotebook(notebookId))
         delete("notebook", notebookId)
     }
 
@@ -161,6 +190,36 @@ class LocalStore(
         val baseVersion = current["version"]!!.jsonPrimitive.longOrNull ?: 0
         enqueue(entity, id, baseVersion, changed, separate)
         updated
+    }
+
+    /**
+     * Ta sama zmiana w wielu notatkach (zawartość notatnika, zaznaczone notatki, kosz): wynik jak [update] po kolei,
+     * ale z zapisem zbiorczym.
+     */
+    suspend fun updateNotes(ids: List<String>, patch: JsonObject) = db.withTransaction {
+        if (ids.isEmpty()) return@withTransaction
+        val outbox = db.outbox()
+        val stamp = JsonObject(mapOf("updatedAt" to JsonPrimitive(now()), "updatedBy" to JsonPrimitive(userId())))
+        var order = maxOf(outbox.maxCreatedAt() + 1, System.currentTimeMillis() * 1000)
+        for (chunk in ids.chunked(CHUNK)) {
+            val pending = outbox.pendingForMany("note", chunk).associateBy { it.recordId }
+            val updated = mutableListOf<JsonObject>()
+            val entries = mutableListOf<OutboxEntry>()
+            for (note in db.notes().getAll(chunk)) {
+                val current = RecordCodec.encode("note", note)
+                val changed = JsonObject(patch.filter { (k, v) -> current[k] != v })
+                if (changed.isEmpty()) continue
+                updated += current.applyPatch(changed).applyPatch(stamp)
+                val entry = pending[note.id]
+                entries += if (entry != null) {
+                    entry.copy(patch = AppJson.parseToJsonElement(entry.patch).jsonObject.applyPatch(changed).toString())
+                } else {
+                    OutboxEntry(Ids.v7(Instant.now(clock)), "note", note.id, note.version, changed.toString(), createdAt = order++)
+                }
+            }
+            putMany(updated)
+            outbox.upsertAll(entries)
+        }
     }
 
     /**

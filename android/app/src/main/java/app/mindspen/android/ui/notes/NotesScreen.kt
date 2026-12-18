@@ -1,6 +1,8 @@
 package app.mindspen.android.ui.notes
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -18,6 +20,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material3.RadioButton
 import androidx.compose.ui.semantics.Role as SemanticsRole
@@ -30,6 +33,7 @@ import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Group
 import androidx.compose.material.icons.outlined.MailOutline
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.ModalDrawerSheet
 import androidx.compose.material3.ModalNavigationDrawer
@@ -87,8 +91,13 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import app.mindspen.android.AppContainer
+import app.mindspen.android.core.plural
 import app.mindspen.android.data.NoteListItem
+import app.mindspen.android.data.NotesRepository
 import app.mindspen.android.sync.SyncStatus
+import app.mindspen.android.ui.BulkDialog
+import app.mindspen.android.ui.Sending
+import app.mindspen.android.ui.SendingDialog
 import app.mindspen.android.ui.friendlyDate
 
 /** Ekran główny: menu z notatnikami, wyszukiwanie, lista notatek, „+”. */
@@ -115,7 +124,22 @@ fun NotesScreen(container: AppContainer, openNote: (id: String, isNew: Boolean) 
     var dialog by remember { mutableStateOf<String?>(null) }
     val current = (filter as? NoteFilter.Notebook)?.let { f -> notebooks?.firstOrNull { it.notebook.id == f.id } }
     val trash = filter == NoteFilter.Trash
-    val canCreate = !trash && current?.canEdit != false
+    var sending by remember { mutableStateOf<Sending?>(null) }
+    /** Notatnik w oknie „Usuń notatnik” — trzymany osobno, bo po usunięciu znika z listy, zanim okno się zamknie. */
+    var deleting by remember { mutableStateOf<NotebookItem?>(null) }
+
+    // Zaznaczanie wielu notatek; null — zwykła lista. Liczą się tylko zaznaczone notatki widoczne na liście,
+    // żeby po zmianie wyszukiwania nie usunąć czegoś, czego nie widać
+    var marked by remember(filterKey) { mutableStateOf<Set<String>?>(null) }
+    val marking = marked != null
+    val readOnly = remember(notebooks) { notebooks.orEmpty().filter { !it.canEdit }.map { it.notebook.id }.toSet() }
+    val selectable = remember(marking, notes, readOnly) {
+        if (marking) notes.orEmpty().filter { it.note.notebookId !in readOnly }.map { it.note.id } else emptyList()
+    }
+    val markedIds = remember(marked, selectable) { selectable.filter { it in marked.orEmpty() } }
+    val canMark = !trash && current?.canEdit != false && !notes.isNullOrEmpty()
+    BackHandler(enabled = marking) { marked = null }
+    val canCreate = !marking && !trash && current?.canEdit != false
 
     // Notatnik usunięty albo odebrano dostęp — wracamy do wszystkich notatek
     LaunchedEffect(notebooks, filterKey) {
@@ -131,6 +155,7 @@ fun NotesScreen(container: AppContainer, openNote: (id: String, isNew: Boolean) 
 
     ModalNavigationDrawer(
         drawerState = drawer,
+        gesturesEnabled = !marking,
         drawerContent = {
             NotebookDrawer(
                 container = container, notebooks = notebooks.orEmpty(), filterKey = filterKey,
@@ -148,60 +173,78 @@ fun NotesScreen(container: AppContainer, openNote: (id: String, isNew: Boolean) 
     ) {
         Scaffold(
             topBar = {
-                Row(
-                    modifier = Modifier.fillMaxWidth().statusBarsPadding().padding(top = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    IconButton(onClick = { scope.launch { drawer.open() } }, modifier = Modifier.padding(start = 4.dp)) {
-                        Icon(Icons.Default.Menu, "Notatniki")
+                Column(Modifier.statusBarsPadding()) {
+                    if (marking) {
+                        val all = markedIds.isNotEmpty() && markedIds.size == selectable.size
+                        MarkingBar(
+                            count = markedIds.size, all = all, onClose = { marked = null },
+                            onAll = { marked = if (all) emptySet() else selectable.toSet() },
+                            onTrash = { dialog = "trashNotes" },
+                        )
                     }
-                    TextField(
-                        value = query,
-                        onValueChange = { query = it },
-                        placeholder = {
-                            Text(when {
-                                trash -> "Szukaj w koszu"
-                                current != null -> "Szukaj w: ${current.name}"
-                                else -> "Szukaj w notatkach"
-                            }, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        },
-                        leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
-                        trailingIcon = {
-                            if (query.isNotEmpty()) {
-                                IconButton(onClick = { query = "" }) { Icon(Icons.Default.Close, "Wyczyść") }
-                            }
-                        },
-                        singleLine = true,
-                        shape = MaterialTheme.shapes.extraLarge,
-                        colors = TextFieldDefaults.colors(focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent),
-                        modifier = Modifier.weight(1f),
-                    )
-                    SyncIcon(status, pending)
-                    if (trash || (current != null && !current.isInbox)) {
-                        Box {
-                            IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, "Więcej") }
-                            DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                                if (trash) {
-                                    DropdownMenuItem(text = { Text("Opróżnij kosz") }, onClick = { menu = false; dialog = "emptyTrash" })
-                                } else if (current != null) {
-                                    DropdownMenuItem(
-                                        text = { Text(if (current.role == Role.OWNER) "Udostępnij…" else "Kto ma dostęp") },
-                                        leadingIcon = { Icon(Icons.Outlined.Group, null) },
-                                        onClick = { menu = false; dialog = "share" },
-                                    )
-                                    if (current.canEdit) {
-                                        DropdownMenuItem(text = { Text("Zmień nazwę") }, onClick = { menu = false; dialog = "rename" })
-                                    }
-                                    DropdownMenuItem(
-                                        text = { Text(if (current.role == Role.OWNER) "Usuń notatnik" else "Opuść notatnik",
-                                            color = MaterialTheme.colorScheme.error) },
-                                        onClick = { menu = false; dialog = "delete" },
-                                    )
-                                }
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        if (marking) {
+                            Spacer(Modifier.width(16.dp))
+                        } else {
+                            IconButton(onClick = { scope.launch { drawer.open() } }, modifier = Modifier.padding(start = 4.dp)) {
+                                Icon(Icons.Default.Menu, "Notatniki")
                             }
                         }
-                    } else {
-                        Spacer(Modifier.width(8.dp))
+                        TextField(
+                            value = query,
+                            onValueChange = { query = it },
+                            placeholder = {
+                                Text(when {
+                                    trash -> "Szukaj w koszu"
+                                    current != null -> "Szukaj w: ${current.name}"
+                                    else -> "Szukaj w notatkach"
+                                }, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            },
+                            leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                            trailingIcon = {
+                                if (query.isNotEmpty()) {
+                                    IconButton(onClick = { query = "" }) { Icon(Icons.Default.Close, "Wyczyść") }
+                                }
+                            },
+                            singleLine = true,
+                            shape = MaterialTheme.shapes.extraLarge,
+                            colors = TextFieldDefaults.colors(focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent),
+                            modifier = Modifier.weight(1f),
+                        )
+                        SyncIcon(status, pending)
+                        if (!marking && (trash || canMark || (current != null && !current.isInbox))) {
+                            Box {
+                                IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, "Więcej") }
+                                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                                    if (trash) {
+                                        DropdownMenuItem(text = { Text("Opróżnij kosz") }, onClick = { menu = false; dialog = "emptyTrash" })
+                                    }
+                                    if (canMark) {
+                                        DropdownMenuItem(text = { Text("Zaznacz notatki") }, onClick = { menu = false; marked = emptySet() })
+                                    }
+                                    if (current != null && !current.isInbox) {
+                                        DropdownMenuItem(
+                                            text = { Text(if (current.role == Role.OWNER) "Udostępnij…" else "Kto ma dostęp") },
+                                            leadingIcon = { Icon(Icons.Outlined.Group, null) },
+                                            onClick = { menu = false; dialog = "share" },
+                                        )
+                                        if (current.canEdit) {
+                                            DropdownMenuItem(text = { Text("Zmień nazwę") }, onClick = { menu = false; dialog = "rename" })
+                                        }
+                                        DropdownMenuItem(
+                                            text = { Text(if (current.role == Role.OWNER) "Usuń notatnik" else "Opuść notatnik",
+                                                color = MaterialTheme.colorScheme.error) },
+                                            onClick = { menu = false; deleting = current },
+                                        )
+                                    }
+                                }
+                            }
+                        } else {
+                            Spacer(Modifier.width(8.dp))
+                        }
                     }
                 }
             },
@@ -231,7 +274,13 @@ fun NotesScreen(container: AppContainer, openNote: (id: String, isNew: Boolean) 
                             NoteRow(
                                 item = item,
                                 trash = trash,
-                                onOpen = { openNote(item.note.id, false) },
+                                mark = marked?.let { if (item.note.notebookId in readOnly) null else item.note.id in it },
+                                marking = marking,
+                                onOpen = {
+                                    val id = item.note.id
+                                    marked?.let { marked = if (id in it) it - id else it + id } ?: openNote(id, false)
+                                },
+                                onMark = if (canMark && item.note.notebookId !in readOnly) ({ marked = setOf(item.note.id) }) else null,
                                 onTogglePin = { scope.launch { container.notes.setPinned(item.note.id, !item.note.pinned) } },
                                 onTrash = {
                                     scope.launch {
@@ -264,20 +313,43 @@ fun NotesScreen(container: AppContainer, openNote: (id: String, isNew: Boolean) 
                 onSave = { name -> scope.launch { container.notes.renameNotebook(nb.notebook.id, name) } })
         }
         "share" -> current?.let { ShareDialog(container, it) { dialog = null } }
-        "delete" -> current?.let { DeleteNotebookDialog(container, it, onDone = { filterKey = "all" }, onDismiss = { dialog = null }) }
         "invites" -> InvitesDialog(container) { dialog = null }
         "theme" -> ThemeDialog(container.theme) { dialog = null }
-        "emptyTrash" -> AlertDialog(
-            onDismissRequest = { dialog = null },
-            title = { Text("Opróżnić kosz?") },
-            text = { Text("Wszystkie notatki z kosza zostaną usunięte na zawsze, na wszystkich urządzeniach.") },
-            confirmButton = {
-                TextButton(onClick = { dialog = null; scope.launch { container.notes.emptyTrash() } }) {
-                    Text("Usuń na zawsze", color = MaterialTheme.colorScheme.error)
-                }
-            },
-            dismissButton = { TextButton(onClick = { dialog = null }) { Text("Anuluj") } },
+        "emptyTrash" -> BulkDialog(
+            container, question = "Opróżnić kosz?", action = "Usuń na zawsze",
+            text = "Wszystkie notatki z kosza zostaną usunięte na zawsze, na wszystkich urządzeniach.",
+            sending = Sending("Opróżnianie kosza", "Kosz jest pusty. Usuwam notatki z serwera…"),
+            run = { container.notes.emptyTrash() }, onSending = { sending = it }, onDismiss = { dialog = null },
         )
+        "trashNotes" -> {
+            // Lista z chwili otwarcia okna: to, o co pytamy, jest tym, co zniknie
+            val ids = remember { markedIds }
+            BulkDialog(
+                container, question = "Przenieść do kosza ${plural(ids.size, "notatkę", "notatki", "notatek")}?",
+                action = "Przenieś do kosza", text = "Przez ${NotesRepository.TRASH_DAYS} dni można je przywrócić z kosza.",
+                sending = Sending("Przenoszenie do kosza", "Notatki są już w koszu. Zapisuję zmiany na serwerze…"),
+                run = { container.notes.moveManyToTrash(ids) }, onDone = { marked = null },
+                onSending = { sending = it }, onDismiss = { dialog = null },
+            )
+        }
+    }
+    deleting?.let {
+        DeleteNotebookDialog(container, it, onDone = { filterKey = "all" }, onSending = { s -> sending = s }, onDismiss = { deleting = null })
+    }
+    sending?.let { SendingDialog(container, it) { sending = null } }
+}
+
+/** Pasek trybu zaznaczania: ile wybrano, zaznacz / odznacz wszystkie, do kosza. */
+@Composable
+private fun MarkingBar(count: Int, all: Boolean, onClose: () -> Unit, onAll: () -> Unit, onTrash: () -> Unit) {
+    Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        IconButton(onClick = onClose) { Icon(Icons.Default.Close, "Zakończ zaznaczanie") }
+        Text("Wybrano $count", style = MaterialTheme.typography.titleMedium, maxLines = 1, modifier = Modifier.weight(1f))
+        TextButton(onClick = onAll) { Text(if (all) "Odznacz wszystkie" else "Zaznacz wszystkie") }
+        IconButton(onClick = onTrash, enabled = count > 0) {
+            Icon(Icons.Outlined.Delete, "Przenieś do kosza",
+                tint = if (count > 0) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f))
+        }
     }
 }
 
@@ -390,42 +462,58 @@ private fun SyncIcon(status: SyncStatus, pending: Int) {
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun NoteRow(
-    item: NoteListItem, trash: Boolean, onOpen: () -> Unit, onTogglePin: () -> Unit, onTrash: () -> Unit,
-    onRestore: () -> Unit, onDeleteForever: () -> Unit,
+    item: NoteListItem, trash: Boolean,
+    /** W trybie zaznaczania: czy zaznaczona; null — nie wolno jej zaznaczyć (tylko do czytania). */
+    mark: Boolean?, marking: Boolean,
+    /** Dotknięcie: otwarcie notatki, a w trybie zaznaczania — zaznaczenie albo odznaczenie. */
+    onOpen: () -> Unit,
+    /** Zaczyna zaznaczanie od tej notatki; null — niedostępne. */
+    onMark: (() -> Unit)?,
+    onTogglePin: () -> Unit, onTrash: () -> Unit, onRestore: () -> Unit, onDeleteForever: () -> Unit,
 ) {
     var menu by remember { mutableStateOf(false) }
+    val click = if (marking) {
+        Modifier.toggleable(value = mark == true, enabled = mark != null, role = SemanticsRole.Checkbox) { onOpen() }
+            .background(if (mark == true) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent)
+    } else {
+        Modifier.combinedClickable(onClick = onOpen, onLongClick = { menu = true })
+    }
     Box {
-        Column(
-            modifier = Modifier.fillMaxWidth().combinedClickable(onClick = onOpen, onLongClick = { menu = true })
-                .padding(horizontal = 20.dp, vertical = 14.dp),
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                if (item.note.pinned) {
-                    Icon(Icons.Default.PushPin, contentDescription = "Przypięta", modifier = Modifier.size(14.dp),
-                        tint = MaterialTheme.colorScheme.primary)
-                    Spacer(Modifier.width(6.dp))
+        Row(Modifier.fillMaxWidth().then(click), verticalAlignment = Alignment.CenterVertically) {
+            if (marking) {
+                Checkbox(checked = mark == true, onCheckedChange = null, enabled = mark != null, modifier = Modifier.padding(start = 20.dp))
+            }
+            Column(
+                modifier = Modifier.weight(1f).padding(horizontal = 20.dp, vertical = 14.dp),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (item.note.pinned) {
+                        Icon(Icons.Default.PushPin, contentDescription = "Przypięta", modifier = Modifier.size(14.dp),
+                            tint = MaterialTheme.colorScheme.primary)
+                        Spacer(Modifier.width(6.dp))
+                    }
+                    Text(
+                        item.heading?.takeIf { it.isNotBlank() } ?: when {
+                            item.images == 1 -> "Zdjęcie"
+                            item.images > 1 -> "Zdjęcia (${item.images})"
+                            item.files == 1 -> "Plik"
+                            item.files > 1 -> "Pliki (${item.files})"
+                            else -> "Nowa notatka"
+                        },
+                        style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
+                    )
+                    Text(friendlyDate(if (trash) item.note.trashedAt ?: item.note.editedAt else item.note.editedAt),
+                        style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                Text(
-                    item.heading?.takeIf { it.isNotBlank() } ?: when {
-                        item.images == 1 -> "Zdjęcie"
-                        item.images > 1 -> "Zdjęcia (${item.images})"
-                        item.files == 1 -> "Plik"
-                        item.files > 1 -> "Pliki (${item.files})"
-                        else -> "Nowa notatka"
-                    },
-                    style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
-                )
-                Text(friendlyDate(if (trash) item.note.trashedAt ?: item.note.editedAt else item.note.editedAt),
-                    style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            item.notebookName?.let {
-                Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-            item.snippet?.let {
-                Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 2, overflow = TextOverflow.Ellipsis)
+                item.notebookName?.let {
+                    Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                item.snippet?.let {
+                    Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2, overflow = TextOverflow.Ellipsis)
+                }
             }
         }
         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
@@ -436,6 +524,7 @@ private fun NoteRow(
             } else {
                 DropdownMenuItem(text = { Text(if (item.note.pinned) "Odepnij" else "Przypnij") },
                     onClick = { menu = false; onTogglePin() })
+                onMark?.let { DropdownMenuItem(text = { Text("Zaznacz") }, onClick = { menu = false; it() }) }
                 DropdownMenuItem(text = { Text("Przenieś do kosza") }, onClick = { menu = false; onTrash() })
             }
         }
