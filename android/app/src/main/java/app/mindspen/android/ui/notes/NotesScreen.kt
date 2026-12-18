@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
@@ -101,6 +102,7 @@ import app.mindspen.android.sync.SyncStatus
 import java.text.NumberFormat
 import java.util.Locale
 import app.mindspen.android.ui.BulkDialog
+import app.mindspen.android.ui.ScrollbarBox
 import app.mindspen.android.ui.Sending
 import app.mindspen.android.ui.SendingDialog
 import app.mindspen.android.ui.friendlyDate
@@ -276,30 +278,35 @@ fun NotesScreen(container: AppContainer, openNote: (id: String, isNew: Boolean) 
                 when {
                     list == null -> Unit
                     list.isEmpty() -> EmptyState(searching = query.isNotBlank(), trash = trash)
-                    else -> LazyColumn(contentPadding = PaddingValues(bottom = 96.dp), modifier = Modifier.fillMaxSize()) {
-                        items(list, key = { it.note.id }) { item ->
-                            NoteRow(
-                                item = item,
-                                trash = trash,
-                                mark = marked?.let { if (item.note.notebookId in readOnly) null else item.note.id in it },
-                                marking = marking,
-                                onOpen = {
-                                    val id = item.note.id
-                                    marked?.let { marked = if (id in it) it - id else it + id } ?: openNote(id, false)
-                                },
-                                onMark = if (canMark && item.note.notebookId !in readOnly) ({ marked = setOf(item.note.id) }) else null,
-                                onTogglePin = { scope.launch { container.notes.setPinned(item.note.id, !item.note.pinned) } },
-                                onTrash = {
-                                    scope.launch {
-                                        container.notes.moveToTrash(item.note.id)
-                                        val r = snackbar.showSnackbar("Przeniesiono do kosza", actionLabel = "Cofnij")
-                                        if (r == SnackbarResult.ActionPerformed) container.notes.restoreFromTrash(item.note.id)
-                                    }
-                                },
-                                onRestore = { scope.launch { container.notes.restoreFromTrash(item.note.id) } },
-                                onDeleteForever = { scope.launch { container.notes.deleteForever(item.note.id) } },
-                            )
-                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+                    else -> {
+                        val listState = rememberLazyListState()
+                        ScrollbarBox(listState, Modifier.fillMaxSize()) {
+                            LazyColumn(state = listState, contentPadding = PaddingValues(bottom = 96.dp), modifier = Modifier.fillMaxSize()) {
+                                items(list, key = { it.note.id }) { item ->
+                                    NoteRow(
+                                        item = item,
+                                        trash = trash,
+                                        mark = marked?.let { if (item.note.notebookId in readOnly) null else item.note.id in it },
+                                        marking = marking,
+                                        onOpen = {
+                                            val id = item.note.id
+                                            marked?.let { marked = if (id in it) it - id else it + id } ?: openNote(id, false)
+                                        },
+                                        onMark = if (canMark && item.note.notebookId !in readOnly) ({ marked = setOf(item.note.id) }) else null,
+                                        onTogglePin = { scope.launch { container.notes.setPinned(item.note.id, !item.note.pinned) } },
+                                        onTrash = {
+                                            scope.launch {
+                                                container.notes.moveToTrash(item.note.id)
+                                                val r = snackbar.showSnackbar("Przeniesiono do kosza", actionLabel = "Cofnij")
+                                                if (r == SnackbarResult.ActionPerformed) container.notes.restoreFromTrash(item.note.id)
+                                            }
+                                        },
+                                        onRestore = { scope.launch { container.notes.restoreFromTrash(item.note.id) } },
+                                        onDeleteForever = { scope.launch { container.notes.deleteForever(item.note.id) } },
+                                    )
+                                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+                                }
+                            }
                         }
                     }
                 }

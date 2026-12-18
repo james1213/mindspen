@@ -30,6 +30,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.launch
 import app.mindspen.android.ui.MoveNoteDialog
+import app.mindspen.android.ui.ScrollbarBox
 import app.mindspen.android.ui.notebookIcon
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.TextFieldLineLimits
@@ -226,87 +227,89 @@ fun EditorScreen(container: AppContainer, noteId: String, isNew: Boolean, onBack
                 }
             }
             val numbers = listNumbers(vm.blocks)
-            LazyColumn(state = listState, modifier = Modifier.weight(1f).fillMaxWidth(),
-                contentPadding = PaddingValues(start = 4.dp, end = 20.dp)) {
-                item(key = "title") { Box(Modifier.padding(start = 20.dp)) { TitleField(vm) } }
-                if (!vm.linesMode) {
-                    // Ciągły tekst: pola z wieloma liniami; przeciągać można bloki (ramki) oraz zdjęcia i pliki
-                    itemsIndexed(vm.items, key = { _, it -> it.key }) { _, item ->
-                        ReorderableItem(reorder, key = item.key) { dragging ->
-                            val block = (item as? BlockItem)?.block
-                            val movable = !vm.readOnly && when (item) {
-                                is RunItem -> vm.block(item.run.ids.firstOrNull())?.groupId != null
-                                is BlockItem -> item.block.type in NotesRepository.NON_TEXT
+            ScrollbarBox(listState, Modifier.weight(1f).fillMaxWidth(), weight = { approximateLines(vm, it) }) {
+                LazyColumn(state = listState, modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(start = 4.dp, end = 20.dp)) {
+                    item(key = "title") { Box(Modifier.padding(start = 20.dp)) { TitleField(vm) } }
+                    if (!vm.linesMode) {
+                        // Ciągły tekst: pola z wieloma liniami; przeciągać można bloki (ramki) oraz zdjęcia i pliki
+                        itemsIndexed(vm.items, key = { _, it -> it.key }) { _, item ->
+                            ReorderableItem(reorder, key = item.key) { dragging ->
+                                val block = (item as? BlockItem)?.block
+                                val movable = !vm.readOnly && when (item) {
+                                    is RunItem -> vm.block(item.run.ids.firstOrNull())?.groupId != null
+                                    is BlockItem -> item.block.type in NotesRepository.NON_TEXT
+                                }
+                                Row(
+                                    verticalAlignment = Alignment.Top,
+                                    modifier = Modifier.then(if (dragging) Modifier.background(MaterialTheme.colorScheme.surfaceContainerHigh) else Modifier),
+                                ) {
+                                    if (movable) {
+                                        Icon(
+                                            Icons.Default.DragIndicator, "Przeciągnij, aby przenieść",
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
+                                            modifier = Modifier.padding(top = 12.dp).size(20.dp).draggableHandle(
+                                                onDragStarted = { vm.beginDrag(); vm.beginItemDrag() },
+                                                onDragStopped = { vm.endItemDrag(item.key) },
+                                            ),
+                                        )
+                                    } else {
+                                        Spacer(Modifier.width(20.dp))
+                                    }
+                                    Box(Modifier.weight(1f)) {
+                                        when {
+                                            item is RunItem -> RunField(vm, item.run, numbers)
+                                            block != null && (block.type == "image" || block.type == "file") ->
+                                                AttachmentBlockView(container, vm, block, readOnly = vm.readOnly)
+                                            block != null -> BlockRow(vm, block, number = numbers[block.id] ?: 1)
+                                        }
+                                    }
+                                }
                             }
+                        }
+                    } else itemsIndexed(vm.blocks, key = { _, b -> b.id }) { index, block ->
+                        ReorderableItem(reorder, key = block.id) { dragging ->
                             Row(
                                 verticalAlignment = Alignment.Top,
                                 modifier = Modifier.then(if (dragging) Modifier.background(MaterialTheme.colorScheme.surfaceContainerHigh) else Modifier),
                             ) {
-                                if (movable) {
+                                if (vm.readOnly) {
+                                    Spacer(Modifier.width(20.dp))
+                                } else {
                                     Icon(
                                         Icons.Default.DragIndicator, "Przeciągnij, aby przenieść",
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
-                                        modifier = Modifier.padding(top = 12.dp).size(20.dp).draggableHandle(
-                                            onDragStarted = { vm.beginDrag(); vm.beginItemDrag() },
-                                            onDragStopped = { vm.endItemDrag(item.key) },
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f),
+                                        modifier = Modifier.padding(top = 8.dp).size(20.dp).draggableHandle(
+                                            onDragStarted = { vm.beginDrag() },
+                                            onDragStopped = { vm.endDrag(block.id) },
                                         ),
                                     )
-                                } else {
-                                    Spacer(Modifier.width(20.dp))
                                 }
                                 Box(Modifier.weight(1f)) {
-                                    when {
-                                        item is RunItem -> RunField(vm, item.run, numbers)
-                                        block != null && (block.type == "image" || block.type == "file") ->
-                                            AttachmentBlockView(container, vm, block, readOnly = vm.readOnly)
-                                        block != null -> BlockRow(vm, block, number = numbers[block.id] ?: 1)
-                                    }
-                                }
-                            }
-                        }
-                    }
-                } else itemsIndexed(vm.blocks, key = { _, b -> b.id }) { index, block ->
-                    ReorderableItem(reorder, key = block.id) { dragging ->
-                        Row(
-                            verticalAlignment = Alignment.Top,
-                            modifier = Modifier.then(if (dragging) Modifier.background(MaterialTheme.colorScheme.surfaceContainerHigh) else Modifier),
-                        ) {
-                            if (vm.readOnly) {
-                                Spacer(Modifier.width(20.dp))
-                            } else {
-                                Icon(
-                                    Icons.Default.DragIndicator, "Przeciągnij, aby przenieść",
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f),
-                                    modifier = Modifier.padding(top = 8.dp).size(20.dp).draggableHandle(
-                                        onDragStarted = { vm.beginDrag() },
-                                        onDragStopped = { vm.endDrag(block.id) },
-                                    ),
-                                )
-                            }
-                            Box(Modifier.weight(1f)) {
-                                if (block.type == "image" || block.type == "file") {
-                                    AttachmentBlockView(container, vm, block, readOnly = vm.readOnly)
-                                } else {
-                                    // Linia w bloku: kreska po lewej
-                                    Row {
-                                        if (block.groupId != null) {
-                                            Box(Modifier.padding(vertical = 4.dp).width(3.dp).height(28.dp)
-                                                .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)))
-                                            Spacer(Modifier.width(6.dp))
+                                    if (block.type == "image" || block.type == "file") {
+                                        AttachmentBlockView(container, vm, block, readOnly = vm.readOnly)
+                                    } else {
+                                        // Linia w bloku: kreska po lewej
+                                        Row {
+                                            if (block.groupId != null) {
+                                                Box(Modifier.padding(vertical = 4.dp).width(3.dp).height(28.dp)
+                                                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)))
+                                                Spacer(Modifier.width(6.dp))
+                                            }
+                                            BlockRow(vm, block, number = numbers[block.id] ?: listNumber(vm.blocks, index))
                                         }
-                                        BlockRow(vm, block, number = numbers[block.id] ?: listNumber(vm.blocks, index))
                                     }
                                 }
                             }
                         }
                     }
-                }
-                item {
-                    // Dotknięcie pod tekstem = pisz dalej
-                    Spacer(
-                        Modifier.fillMaxWidth().height(240.dp)
-                            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { vm.focusEnd() },
-                    )
+                    item {
+                        // Dotknięcie pod tekstem = pisz dalej
+                        Spacer(
+                            Modifier.fillMaxWidth().height(240.dp)
+                                .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { vm.focusEnd() },
+                        )
+                    }
                 }
             }
             if (!vm.readOnly) Toolbar(vm)
@@ -315,6 +318,19 @@ fun EditorScreen(container: AppContainer, noteId: String, isNew: Boolean, onBack
     if (moving) {
         MoveNoteDialog(notebooks, note?.notebookId, onMove = { id -> scope.launch { container.notes.moveNote(noteId, id) } },
             onDismiss = { moving = false })
+    }
+}
+
+/** Ile mniej więcej linii zajmuje pozycja edytora (tytuł, pola tekstu, bloki, puste miejsce na dole) — do paska przewijania. */
+private fun approximateLines(vm: EditorViewModel, index: Int): Float {
+    fun lines(count: Int, characters: Int) = count + characters / 45f
+    fun block(b: EditorBlock) = if (b.type == "image") 10f else lines(1, b.text.length)
+    if (index == 0) return 2f
+    if (vm.linesMode) return vm.blocks.getOrNull(index - 1)?.let(::block) ?: 10f
+    return when (val item = vm.items.getOrNull(index - 1)) {
+        is RunItem -> lines(item.run.ids.size, item.run.state.text.length)
+        is BlockItem -> block(item.block)
+        null -> 10f
     }
 }
 
@@ -531,9 +547,14 @@ private fun BlockRow(vm: EditorViewModel, block: EditorBlock, number: Int) {
     LaunchedEffect(vm.focus) {
         val f = vm.focus
         if (f != null && f.blockId == block.id) {
-            requester.requestFocus()
+            if (block.type != "divider") requester.requestFocus()
             vm.consumeFocus(f)
         }
+    }
+    if (block.type == "divider") {
+        // Kreska oddzielająca — bez pola tekstowego, nie ma w niej czego pisać
+        HorizontalDivider(Modifier.padding(vertical = 18.dp), color = MaterialTheme.colorScheme.outline)
+        return
     }
     val dark = MaterialTheme.colorScheme.background.luminance() < 0.5f
     val colors = MaterialTheme.colorScheme
