@@ -87,7 +87,8 @@ Kolejność na listach:
 - notatniki: Skrzynka pierwsza, potem alfabetycznie.
 
 **Kosz:** `note.trashedAt != null` oznacza notatkę w koszu; przywrócenie = `trashedAt: null`.
-Trwałe usunięcie (`deleted: true`) jest dozwolone tylko dla notatek w koszu.
+Trwałe usunięcie (`deleted: true`) jest dozwolone tylko dla notatek w koszu. Łatka może zrobić obie rzeczy naraz
+(`trashedAt` i `deleted: true`, np. zmiany scalone w kolejce przed wysłaniem), o ile nie jest nieaktualna.
 Klient usuwa z kosza notatki starsze niż 30 dni.
 
 **Usuwanie kaskadowe:** trwałe usunięcie notatki usuwa też jej bloki, załączniki i powiązania z tagami;
@@ -235,7 +236,8 @@ Użytkownik łączy teksty i usuwa kopię albo czyści `conflictOf`.
 ### 6.2 Pobieranie zmian — `GET /sync/changes?cursor=N`
 
 - Zwraca rekordy widoczne dla użytkownika, zmienione po kursorze `N` (`seq > N`), posortowane po `seq`,
-  w paczkach (`limit` domyślnie 500, maks. 1000), oraz nowy `cursor` i `hasMore`.
+  w paczkach (`limit` domyślnie 500, maks. 1000), oraz nowy `cursor` i `hasMore`. Z `countRemaining=true`
+  także `remaining` — ile zmian zostało po tej paczce (do paska postępu).
 - Rekordy są w **pełnym, aktualnym stanie** — klient robi po prostu *upsert*.
 - Lista `revoked` zawiera rekordy, do których użytkownik **stracił dostęp** — klient usuwa je lokalnie
   (bez wysyłania czegokolwiek na serwer). `cursor` obejmuje zarówno `records`, jak i `revoked`.

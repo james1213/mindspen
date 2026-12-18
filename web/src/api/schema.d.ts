@@ -817,6 +817,11 @@ export interface components {
             cursor: number;
             /** @description Czy są kolejne paczki — wtedy wywołaj ponownie z nowym kursorem */
             hasMore: boolean;
+            /**
+             * Format: int64
+             * @description Ile zmian zostało po tej paczce (tylko gdy `countRemaining=true`)
+             */
+            remaining?: number;
         };
         NotebookPatch: {
             name?: string;
@@ -1530,6 +1535,8 @@ export interface operations {
                 limit?: number;
                 /** @description Tylko rekordy jednego notatnika — do pobrania zaległych danych po otrzymaniu nowego członkostwa. */
                 notebookId?: components["schemas"]["Uuid"];
+                /** @description Policz też zmiany, które zostały po tej paczce (pole `remaining`) — do paska postępu; wystarczy w pierwszym żądaniu. */
+                countRemaining?: boolean;
             };
             header?: never;
             path?: never;

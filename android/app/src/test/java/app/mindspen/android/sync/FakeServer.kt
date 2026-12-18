@@ -94,12 +94,21 @@ class FakeServer(private val userId: String) : SyncApi {
         revoked += JsonObject(mapOf("entity" to JsonPrimitive(entity), "id" to JsonPrimitive(id), "seq" to JsonPrimitive(++seq)))
     }
 
-    override suspend fun changes(cursor: Long, notebookId: String?): JsonObject {
-        val recs = records.values.filter { it["seq"]!!.jsonPrimitive.long > cursor }.sortedBy { it["seq"]!!.jsonPrimitive.long }
-        val revs = revoked.filter { it["seq"]!!.jsonPrimitive.long > cursor }
+    /** Ile rekordów w jednej paczce pull. */
+    var pageSize = Int.MAX_VALUE
+    /** Starszy serwer nie zna `countRemaining`. */
+    var oldServer = false
+
+    override suspend fun changes(cursor: Long, notebookId: String?, countRemaining: Boolean): JsonObject {
+        val all = records.values.filter { it["seq"]!!.jsonPrimitive.long > cursor }.sortedBy { it["seq"]!!.jsonPrimitive.long }
+        val recs = all.take(pageSize)
+        val hasMore = recs.size < all.size
+        val next = if (hasMore) recs.last()["seq"]!!.jsonPrimitive.long else seq
+        val revs = revoked.filter { it["seq"]!!.jsonPrimitive.long in cursor + 1..next }
         return JsonObject(
-            mapOf("records" to JsonArray(recs), "revoked" to JsonArray(revs), "cursor" to JsonPrimitive(seq),
-                "hasMore" to JsonPrimitive(false)),
+            mapOf("records" to JsonArray(recs), "revoked" to JsonArray(revs), "cursor" to JsonPrimitive(next),
+                "hasMore" to JsonPrimitive(hasMore)) +
+                (if (countRemaining && !oldServer) mapOf("remaining" to JsonPrimitive(all.size - recs.size)) else emptyMap()),
         )
     }
 }

@@ -9,6 +9,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.boolean
+import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -25,13 +26,19 @@ import app.mindspen.android.data.applyPatch
 /** Dostęp do serwera potrzebny synchronizacji (w testach — atrapa). */
 interface SyncApi {
     suspend fun push(changes: List<JsonObject>): List<JsonObject>
-    suspend fun changes(cursor: Long, notebookId: String?): JsonObject
+    /** [countRemaining] — policz też zmiany pozostałe po tej paczce (starszy serwer pomija `remaining`). */
+    suspend fun changes(cursor: Long, notebookId: String?, countRemaining: Boolean = false): JsonObject
     /** Czy serwer ma plik i czy wolno nam go czytać (HEAD /blobs/{sha256}). */
     suspend fun hasBlob(sha256: String): Boolean
     suspend fun putBlob(sha256: String, file: java.io.File)
 }
 
 enum class SyncStatus { IDLE, SYNCING, OFFLINE }
+
+enum class SyncPhase { FILES, PUSH, PULL }
+
+/** Postęp synchronizacji: wysyłanie plików, wysyłanie zmian, pobieranie. [total] = null — nieznany (starszy serwer). */
+data class SyncProgress(val phase: SyncPhase, val done: Int, val total: Int?)
 
 /**
  * Synchronizacja po stronie klienta — api/README.md, rozdziały 6.1–6.3:
@@ -51,6 +58,9 @@ class SyncEngine(
     private val rescueNotes = mutableSetOf<String>()
     private val _status = MutableStateFlow(SyncStatus.IDLE)
     val status: StateFlow<SyncStatus> = _status
+    private val _progress = MutableStateFlow<SyncProgress?>(null)
+    /** Postęp trwającej synchronizacji; null — nic nie trwa albo jeszcze nie wiadomo, ile tego jest. */
+    val progress: StateFlow<SyncProgress?> = _progress
 
     suspend fun sync() = mutex.withLock {
         _status.value = SyncStatus.SYNCING
@@ -62,6 +72,8 @@ class SyncEngine(
         } catch (e: Exception) {
             _status.value = SyncStatus.OFFLINE
             throw e
+        } finally {
+            _progress.value = null
         }
     }
 
@@ -69,6 +81,7 @@ class SyncEngine(
 
     private suspend fun push() {
         rescueNotes.clear()
+        var sent = 0
         while (true) {
             // Pliki przed rekordami: załącznik nie może trafić na serwer przed swoimi bajtami
             uploadPending()
@@ -78,6 +91,8 @@ class SyncEngine(
                 db.outbox().nextBatch(500).also { b -> db.outbox().markInFlight(b.map { it.opId }) }
             }
             if (batch.isEmpty()) return
+            // Suma liczona od nowa przy każdej paczce — w trakcie wysyłki mogą dojść kolejne zmiany
+            _progress.value = SyncProgress(SyncPhase.PUSH, sent, sent + db.outbox().count())
             val results = try {
                 api.push(batch.map(::toChange))
             } catch (e: Exception) {
@@ -89,12 +104,15 @@ class SyncEngine(
                 applyAccepted(batch.zip(results)).forEach { (entry, result) -> applyResult(entry, result, rescued) }
                 if (rescued.isNotEmpty()) createRescueNote(rescued)
             }
+            sent += batch.size
         }
     }
 
     /** Wysyła pliki dodane na tym telefonie (api/README.md, rozdział 7: HEAD, a gdy brak — PUT). */
     suspend fun uploadPending() {
-        for (u in db.uploads().all()) {
+        val uploads = db.uploads().all()
+        for ((i, u) in uploads.withIndex()) {
+            _progress.value = SyncProgress(SyncPhase.FILES, i, uploads.size)
             val file = localFile(u.sha256)?.takeIf { it.isFile }
             if (file == null) {
                 Log.w("Sync", "Brak lokalnej kopii pliku ${u.sha256} — nie da się go wysłać")
@@ -215,9 +233,10 @@ class SyncEngine(
         var cursor = db.meta().get(CURSOR)?.toLong() ?: 0L
         val initial = cursor == 0L
         val newMemberships = mutableSetOf<String>()
+        val counter = PullCounter()
         while (true) {
             val page = try {
-                api.changes(cursor, null)
+                api.changes(cursor, null, counter.first)
             } catch (e: ApiException) {
                 if (e.status != 410) throw e
                 resetLocal() // kursor zbyt stary — synchronizacja od zera
@@ -251,19 +270,39 @@ class SyncEngine(
                 cursor = page["cursor"]!!.jsonPrimitive.long
                 db.meta().put(SyncMeta(CURSOR, cursor.toString()))
             }
+            counter.page(page)
             if (!page["hasMore"]!!.jsonPrimitive.boolean) break
         }
         newMemberships.forEach { backfill(it) }
     }
 
+    /** Licznik pobierania: w pierwszym żądaniu prosi serwer o liczbę pozostałych zmian, dalej dodaje kolejne paczki. */
+    private inner class PullCounter {
+        var first = true
+            private set
+        private var done = 0
+        private var total: Int? = null
+
+        fun page(page: JsonObject) {
+            val hasMore = page["hasMore"]!!.jsonPrimitive.boolean
+            done += page["records"]!!.jsonArray.size + (page["revoked"]?.jsonArray?.size ?: 0)
+            if (first) total = page["remaining"]?.jsonPrimitive?.int?.let { done + it }
+            first = false
+            total = total?.let { maxOf(it, done + if (hasMore) 1 else 0) } // doszły zmiany w trakcie pobierania
+            if (hasMore) _progress.value = SyncProgress(SyncPhase.PULL, done, total)
+        }
+    }
+
     /** Nowe członkostwo: pobieramy dotychczasową zawartość udostępnionego notatnika. */
     private suspend fun backfill(notebookId: String) {
         var cursor = 0L
+        val counter = PullCounter()
         while (true) {
-            val page = api.changes(cursor, notebookId)
+            val page = api.changes(cursor, notebookId, counter.first)
             db.withTransaction {
                 applyPulled(page["records"]!!.jsonArray.map { it.jsonObject })
             }
+            counter.page(page)
             cursor = page["cursor"]!!.jsonPrimitive.long
             if (!page["hasMore"]!!.jsonPrimitive.boolean) break
         }

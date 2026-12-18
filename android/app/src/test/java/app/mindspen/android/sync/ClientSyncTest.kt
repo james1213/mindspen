@@ -1,7 +1,10 @@
 package app.mindspen.android.sync
 
 import androidx.test.core.app.ApplicationProvider
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -25,6 +28,7 @@ import app.mindspen.android.data.ImportedFile
 import app.mindspen.android.data.Mark
 import app.mindspen.android.data.NoteFilter
 import app.mindspen.android.data.Role
+import app.mindspen.android.data.SyncMeta
 import app.mindspen.android.data.PendingUpload
 import app.mindspen.android.data.NotesRepository
 import app.mindspen.android.data.NotesRepository.Companion.obj
@@ -370,6 +374,30 @@ class ClientSyncTest {
         assertEquals(listOf(id), notes.observeNotes("hulaj").first().map { it.note.id })
         assertTrue(notes.observeNotes("rower").first().isEmpty())
         assertTrue(notes.observeNotes("ser").first().isEmpty())
+    }
+
+    @Test
+    fun progressCountsPushAndPull() = runTest {
+        val seen = mutableListOf<SyncProgress>()
+        val job = launch(UnconfinedTestDispatcher(testScheduler)) { engine.progress.filterNotNull().collect { seen += it } }
+        notes.createNote((0 until 1100).joinToString("\n") { "linia $it" }) // notatka + 1100 linii
+        engine.sync()
+        assertEquals(listOf(0, 500, 1000).map { SyncProgress(SyncPhase.PUSH, it, 1101) }, seen.filter { it.phase == SyncPhase.PUSH })
+        assertNull(engine.progress.value) // po zakończeniu znika
+
+        // Drugie urządzenie pobiera wszystko od zera, w paczkach po 500
+        seen.clear()
+        server.pageSize = 500
+        db.meta().put(SyncMeta(SyncEngine.CURSOR, "0"))
+        engine.sync()
+        assertEquals(listOf(500, 1000).map { SyncProgress(SyncPhase.PULL, it, 1101) }, seen.toList())
+
+        seen.clear()
+        server.oldServer = true
+        db.meta().put(SyncMeta(SyncEngine.CURSOR, "0"))
+        engine.sync()
+        assertEquals(listOf(500, 1000).map { SyncProgress(SyncPhase.PULL, it, null) }, seen.toList())
+        job.cancel()
     }
 
     @Test

@@ -64,6 +64,7 @@ import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
@@ -94,7 +95,11 @@ import app.mindspen.android.AppContainer
 import app.mindspen.android.core.plural
 import app.mindspen.android.data.NoteListItem
 import app.mindspen.android.data.NotesRepository
+import app.mindspen.android.sync.SyncPhase
+import app.mindspen.android.sync.SyncProgress
 import app.mindspen.android.sync.SyncStatus
+import java.text.NumberFormat
+import java.util.Locale
 import app.mindspen.android.ui.BulkDialog
 import app.mindspen.android.ui.Sending
 import app.mindspen.android.ui.SendingDialog
@@ -116,6 +121,7 @@ fun NotesScreen(container: AppContainer, openNote: (id: String, isNew: Boolean) 
         .collectAsStateWithLifecycle(initialValue = null)
     val pending by container.db.outbox().observeCount().collectAsStateWithLifecycle(initialValue = 0)
     val status by container.sync.status.collectAsStateWithLifecycle()
+    val progress by container.sync.progress.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     val snackbar = remember { SnackbarHostState() }
     val drawer = rememberDrawerState(DrawerValue.Closed)
@@ -246,6 +252,7 @@ fun NotesScreen(container: AppContainer, openNote: (id: String, isNew: Boolean) 
                             Spacer(Modifier.width(8.dp))
                         }
                     }
+                    if (status == SyncStatus.SYNCING) SyncProgressRow(progress)
                 }
             },
             floatingActionButton = {
@@ -457,6 +464,29 @@ private fun SyncIcon(status: SyncStatus, pending: Int) {
     }
     Icon(icon, contentDescription = label, tint = MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = Modifier.padding(horizontal = 8.dp).size(20.dp))
+}
+
+/** Mniej zmian niż tyle synchronizuje się w mgnieniu oka — licznik tylko by migał. */
+private const val WORTH_COUNTING = 100
+
+/** Postęp dużej synchronizacji: „Pobieram 12 500/30 600” i cienki pasek. */
+@Composable
+private fun SyncProgressRow(progress: SyncProgress?) {
+    val p = progress ?: return
+    if (if (p.phase == SyncPhase.FILES) (p.total ?: 0) < 2 else (p.total ?: p.done) < WORTH_COUNTING) return
+    val format = remember { NumberFormat.getIntegerInstance(Locale.forLanguageTag("pl-PL")) }
+    val verb = when (p.phase) {
+        SyncPhase.PULL -> "Pobieram"
+        SyncPhase.PUSH -> "Wysyłam"
+        SyncPhase.FILES -> "Wysyłam pliki"
+    }
+    val total = p.total
+    Column(Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 4.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(if (total == null) "$verb ${format.format(p.done)}…" else "$verb ${format.format(p.done)}/${format.format(total)}",
+            style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (total == null) LinearProgressIndicator(Modifier.fillMaxWidth())
+        else LinearProgressIndicator(progress = { p.done.toFloat() / total }, modifier = Modifier.fillMaxWidth())
+    }
 }
 
 @OptIn(ExperimentalFoundationApi::class)

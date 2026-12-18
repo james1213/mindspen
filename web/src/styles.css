@@ -152,9 +152,11 @@ a { color: var(--accent); }
 .empty-list { color: var(--muted); padding: 24px 12px; text-align: center; }
 .sidebar-footer {
   display: flex; align-items: center; justify-content: space-between; gap: 8px;
-  padding: 8px 14px; border-top: 1px solid var(--line); font-size: .8125rem; color: var(--muted);
+  padding: 8px 14px; border-top: 1px solid var(--line); font-size: .8125rem; color: var(--muted); position: relative;
 }
-.sync-status { display: inline-flex; align-items: center; gap: 6px; }
+.sync-bar { position: absolute; left: 0; right: 0; top: -1px; height: 2px; }
+.sync-bar > span { display: block; height: 100%; background: var(--accent); transition: width .3s; }
+.sync-status { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .sync-status.offline { color: var(--danger); }
 .user { display: inline-flex; align-items: center; gap: 4px; }
 .fab {

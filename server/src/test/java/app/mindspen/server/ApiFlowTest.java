@@ -129,6 +129,12 @@ class ApiFlowTest extends IntegrationTest {
         Response page = call(get("/api/v1/sync/changes?cursor=0&limit=3"), bartek, null);
         assertThat(page.body().get("records").size()).isEqualTo(3);
         assertThat(page.body().get("hasMore").booleanValue()).isTrue();
+        assertThat(page.body().has("remaining")).isFalse();
+        // Licznik do paska postępu: dokładnie tyle, ile przyjdzie w kolejnych paczkach
+        Response counted = call(get("/api/v1/sync/changes?cursor=0&limit=3&countRemaining=true"), bartek, null);
+        assertThat(counted.body().get("remaining").longValue()).isEqualTo(1);
+        assertThat(call(get("/api/v1/sync/changes?cursor=0&countRemaining=true"), bartek, null)
+                .body().get("remaining").longValue()).isZero();
 
         // Backfill notatnika, do którego nie należy — 403
         assertThat(call(get("/api/v1/sync/changes?notebookId=" + adminInbox), bartek, null).status()).isEqualTo(403);

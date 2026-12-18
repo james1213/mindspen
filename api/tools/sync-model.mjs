@@ -285,7 +285,9 @@ export class SyncServer {
     if (patch.deleted === true) {
       if (rec.deleted) return ok(rec);
       if (stale && contentChangedSinceBase) return reject('modified_since_base', rec);
-      if (entity === 'note' && rec.trashedAt === null) {
+      // Klient scala niewysłane zmiany: „do kosza” i „usuń na zawsze” mogą przyjść w jednej łatce
+      const trashedHere = (patch.trashedAt ?? null) !== null && !stale;
+      if (entity === 'note' && rec.trashedAt === null && !trashedHere) {
         return reject(stale ? 'modified_since_base' : 'validation_failed', rec);
       }
       if (entity === 'notebook' && this.hasLiveNotes(rec.id)) return reject('validation_failed', rec);

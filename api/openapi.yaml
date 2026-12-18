@@ -449,6 +449,13 @@ paths:
           required: false
           schema:
             $ref: '#/components/schemas/Uuid'
+        - name: countRemaining
+          in: query
+          description: Policz też zmiany, które zostały po tej paczce (pole `remaining`) — do paska postępu; wystarczy w pierwszym żądaniu.
+          required: false
+          schema:
+            type: boolean
+            default: false
       responses:
         '200':
           description: Paczka zmian
@@ -1536,6 +1543,11 @@ components:
         hasMore:
           description: Czy są kolejne paczki — wtedy wywołaj ponownie z nowym kursorem
           type: boolean
+        remaining:
+          description: Ile zmian zostało po tej paczce (tylko gdy `countRemaining=true`)
+          type: integer
+          format: int64
+          minimum: 0
 
     # ------------------------------------------------------------ łatki (push)
     NotebookPatch:

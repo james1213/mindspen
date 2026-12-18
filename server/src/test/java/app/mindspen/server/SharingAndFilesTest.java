@@ -103,6 +103,10 @@ class SharingAndFilesTest extends IntegrationTest {
         long beforeMove = call(get("/api/v1/sync/changes"), bartek, null).body().get("cursor").longValue();
         pushOne(annaToken, "note", note, 1, "{\"notebookId\":\"" + annaInbox + "\"}");
         JsonNode afterMove = call(get("/api/v1/sync/changes?cursor=" + beforeMove), bartek, null).body();
+        // Licznik pozostałych zmian obejmuje też wpisy utraty dostępu
+        JsonNode firstOnly = call(get("/api/v1/sync/changes?limit=1&countRemaining=true&cursor=" + beforeMove), bartek, null).body();
+        assertThat(firstOnly.get("remaining").longValue())
+                .isEqualTo(afterMove.get("records").size() + afterMove.get("revoked").size() - 1);
         assertThat(afterMove.get("records").size()).isZero();
         assertThat(afterMove.get("revoked").size()).isEqualTo(3); // notatka + 2 bloki
         assertThat(afterMove.get("revoked").get(0).get("id").asString()).isEqualTo(note);

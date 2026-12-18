@@ -6,6 +6,7 @@ import { APP_VERSION } from '../version';
 import { plural } from '../core/plural';
 import { TRASH_DAYS, type NoteFilter, type NoteListItem, type NotebookItem } from '../data/notesRepo';
 import { importState } from '../import/importState';
+import type { SyncProgress } from '../sync/syncEngine';
 import { DeleteNotebookDialog, InvitesDialog, NameDialog, ShareDialog } from './FamilyDialogs';
 import {
   CheckIcon, ChevronDownIcon, CloseIcon, CloudOffIcon, ImportIcon, InboxIcon, LogoutIcon, MailIcon, MoreIcon, NotebookIcon, PaletteIcon, PinIcon, PlusIcon, SearchIcon,
@@ -368,8 +369,24 @@ function NotebookActions({ item, onDialog, onMark }: {
   );
 }
 
+/** Mniej zmian niż tyle synchronizuje się w mgnieniu oka — licznik tylko by migał. */
+const WORTH_COUNTING = 100;
+const count = new Intl.NumberFormat('pl-PL', { useGrouping: 'always' });
+
+/** Napis i część całości dla trwającej synchronizacji; undefined — zwykłe „Synchronizuję…”. */
+function syncLabel(p: SyncProgress | null): { text: string; hint: string; part?: number } | undefined {
+  if (!p || (p.phase === 'files' ? (p.total ?? 0) < 2 : (p.total ?? p.done) < WORTH_COUNTING)) return undefined;
+  const verb = p.phase === 'pull' ? 'Pobieram' : p.phase === 'push' ? 'Wysyłam' : 'Wysyłam pliki';
+  return {
+    text: p.total === null ? `${verb} ${count.format(p.done)}…` : `${verb} ${count.format(p.done)}/${count.format(p.total)}`,
+    hint: p.phase === 'files' ? 'Zdjęcia i załączniki' : 'Liczba zmian: notatki, ich linie i załączniki',
+    part: p.total ? p.done / p.total : undefined,
+  };
+}
+
 function Footer({ onInvites, onTheme, onImport }: { onInvites: () => void; onTheme: () => void; onImport: () => void }) {
   const status = useSyncExternalStore(scheduler.subscribe, scheduler.getSnapshot);
+  const progress = syncLabel(useSyncExternalStore(scheduler.subscribe, scheduler.getProgress));
   const unsent = useLiveQuery(() => db.outbox.count(), []) ?? 0;
   const user = session.user;
   const [menu, setMenu] = useState(false);
@@ -391,8 +408,14 @@ function Footer({ onInvites, onTheme, onImport }: { onInvites: () => void; onThe
 
   return (
     <footer className="sidebar-footer">
+      {status === 'syncing' && progress?.part !== undefined && (
+        <span className="sync-bar" role="progressbar" aria-label={progress.text} aria-valuemin={0} aria-valuemax={100}
+          aria-valuenow={Math.round(progress.part * 100)}>
+          <span style={{ width: `${progress.part * 100}%` }} />
+        </span>
+      )}
       <span className={`sync-status ${status}`}>
-        {status === 'syncing' && <><SyncIcon size={14} /> Synchronizuję…</>}
+        {status === 'syncing' && <><SyncIcon size={14} /> <span title={progress?.hint}>{progress?.text ?? 'Synchronizuję…'}</span></>}
         {status === 'offline' && <><CloudOffIcon size={14} /> Offline{unsent > 0 ? ' — zmiany wyślą się później' : ''}</>}
         {status === 'idle' && (unsent > 0 ? 'Zapisuję…' : 'Zapisane')}
         <span className="app-version" title={`Mind's Pen ${APP_VERSION}${server ? ` · serwer ${server}` : ''}`}>

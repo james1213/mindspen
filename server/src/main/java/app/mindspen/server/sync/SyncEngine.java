@@ -114,7 +114,9 @@ public final class SyncEngine {
         if (Json.isTrue(patch, "deleted")) {
             if (rec.deleted) return out.ok(rec);
             if (stale && contentChangedSinceBase) return out.reject("modified_since_base", rec);
-            if (entity == NOTE && rec.isNull("trashedAt")) {
+            // Klient scala niewysłane zmiany: „do kosza” i „usuń na zawsze” mogą przyjść w jednej łatce
+            boolean trashedHere = !stale && !field(patch, "trashedAt").isNull();
+            if (entity == NOTE && rec.isNull("trashedAt") && !trashedHere) {
                 return out.reject(stale ? "modified_since_base" : "validation_failed", rec);
             }
             if (entity == NOTEBOOK && store.hasLiveNotes(rec.id)) return out.reject("validation_failed", rec);

@@ -365,6 +365,19 @@ const SCENARIOS = [
       push(ANNA, change(3, 'block', B_BREAD, 2, { groupId: null })),
     ],
   },
+  {
+    name: '30-trash-and-delete-in-one-patch',
+    description: 'Anna przenosi notatkę do kosza i od razu ją usuwa; klient scalił obie zmiany w jedną łatkę (razem z przeniesieniem do innego notatnika).',
+    when: [push(ANNA, change(1, 'note', SHOPPING, 1, { notebookId: INBOX_ANNA, trashedAt: '2026-12-08T11:00:00Z', deleted: true }))],
+  },
+  {
+    name: '31-stale-trash-and-delete-in-one-patch',
+    description: 'Jak wyżej, ale Bartek zmienił w tym czasie notatkę — usunięcie jest odrzucane, żeby nie skasować zmian, których Anna nie widziała.',
+    when: [
+      push(BARTEK, change(1, 'note', SHOPPING, 1, { title: 'Zakupy na święta' })),
+      push(ANNA, change(2, 'note', SHOPPING, 1, { trashedAt: '2026-12-08T11:00:00Z', deleted: true })),
+    ],
+  },
 ];
 
 function buildScenario({ name, description, when }) {

@@ -19,6 +19,17 @@ import static app.mindspen.server.sync.Json.F;
 @Service
 public class SyncService {
 
+    /** Rekordy widoczne dla użytkownika, zmienione po kursorze. Parametry: kursor, użytkownik (3 razy). */
+    private static final String VISIBLE_AFTER = """
+             from records r
+            where r.seq > ? and (
+                r.scope_notebook_id in (
+                    select m.scope_notebook_id from records m
+                    where m.entity = 'notebookMember' and m.member_user_id = ? and not m.deleted)
+                or r.owner_id = ?
+                or (r.entity = 'notebookMember' and r.member_user_id = ?))
+            """;
+
     private final SyncEngine engine;
     private final JdbcRecordStore store;
     private final JdbcClient jdbc;
@@ -37,9 +48,10 @@ public class SyncService {
     /**
      * Rekordy i wpisy utraty dostępu po kursorze. Jedna migawka (REPEATABLE READ), żeby oba zapytania
      * widziały ten sam stan — inaczej kursor mógłby przeskoczyć niezatwierdzone jeszcze zmiany.
+     * `countRemaining` — policz też, ile zmian zostało po tej paczce (do paska postępu; wystarczy w pierwszym żądaniu).
      */
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
-    public ObjectNode changes(UUID userId, long cursor, int limit, UUID notebookId) {
+    public ObjectNode changes(UUID userId, long cursor, int limit, UUID notebookId, boolean countRemaining) {
         long purged = jdbc.sql("select purged_seq from sync_state where id = 1").query(Long.class).single();
         if (cursor > 0 && cursor < purged) {
             throw new ApiException(HttpStatus.GONE, "cursor_expired",
@@ -55,13 +67,7 @@ public class SyncService {
                     .list();
         } else {
             records = jdbc.sql("""
-                            select r.* from records r
-                            where r.seq > ? and (
-                                r.scope_notebook_id in (
-                                    select m.scope_notebook_id from records m
-                                    where m.entity = 'notebookMember' and m.member_user_id = ? and not m.deleted)
-                                or r.owner_id = ?
-                                or (r.entity = 'notebookMember' and r.member_user_id = ?))
+                            select r.*""" + VISIBLE_AFTER + """
                             order by r.seq
                             limit ?
                             """)
@@ -105,7 +111,20 @@ public class SyncService {
         response.set("records", outRecords);
         response.set("revoked", outRevoked);
         response.put("cursor", last);
-        response.put("hasMore", i < records.size() || j < revoked.size());
+        boolean hasMore = i < records.size() || j < revoked.size();
+        response.put("hasMore", hasMore);
+        if (countRemaining) response.put("remaining", hasMore ? countAfter(userId, last, notebookId) : 0);
         return response;
+    }
+
+    /** Ile rekordów i wpisów utraty dostępu jest po kursorze (te same warunki co w {@link #changes}). */
+    private long countAfter(UUID userId, long cursor, UUID notebookId) {
+        if (notebookId != null) {
+            return jdbc.sql("select count(*) from records where scope_notebook_id = ? and seq > ?")
+                    .params(notebookId, cursor).query(Long.class).single();
+        }
+        return jdbc.sql("select count(*)" + VISIBLE_AFTER).params(cursor, userId, userId, userId).query(Long.class).single()
+                + jdbc.sql("select count(*) from revocations where user_id = ? and seq > ?")
+                .params(userId, cursor).query(Long.class).single();
     }
 }

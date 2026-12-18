@@ -22,7 +22,17 @@ export interface SyncApi {
   /** Czy serwer ma plik i czy wolno nam go czytać (HEAD /blobs/{sha256}). */
   hasBlob(sha256: string): Promise<boolean>;
   putBlob(sha256: string, data: Blob): Promise<void>;
-  changes(cursor: number, notebookId?: string): Promise<{ records: Json[]; revoked?: Json[]; cursor: number; hasMore: boolean }>;
+  /** `countRemaining` — policz też zmiany pozostałe po tej paczce (starszy serwer pomija `remaining`). */
+  changes(cursor: number, notebookId?: string, countRemaining?: boolean): Promise<{
+    records: Json[]; revoked?: Json[]; cursor: number; hasMore: boolean; remaining?: number;
+  }>;
+}
+
+/** Postęp synchronizacji: wysyłanie plików, wysyłanie zmian, pobieranie. `total` = null — nieznany (starszy serwer). */
+export interface SyncProgress {
+  phase: 'files' | 'push' | 'pull';
+  done: number;
+  total: number | null;
 }
 
 export const CURSOR = 'cursor';
@@ -36,6 +46,9 @@ const RESCUABLE = new Set(['forbidden', 'parent_not_found', 'parent_deleted']);
 export class SyncEngine {
   /** Notatki „Odzyskane” utworzone w bieżącej wysyłce. */
   private readonly rescueNotes = new Set<string>();
+
+  /** Powiadomienia o postępie (ustawia SyncScheduler). */
+  onProgress: (progress: SyncProgress) => void = () => {};
 
   constructor(
     private readonly store: LocalStore,
@@ -62,6 +75,7 @@ export class SyncEngine {
     this.rescueNotes.clear();
     // Wpisy, które zostały „w locie” po zamknięciu karty, wysyłamy ponownie (ten sam opId — serwer nie powtórzy zmiany)
     await this.db.outbox.where('order').above(0).modify({ inFlight: 0 });
+    let sent = 0;
     for (;;) {
       // Pliki przed rekordami: załącznik nie może trafić na serwer przed swoimi bajtami
       await this.uploadPending();
@@ -73,6 +87,8 @@ export class SyncEngine {
         return entries;
       });
       if (batch.length === 0) return;
+      // Suma liczona od nowa przy każdej paczce — w trakcie wysyłki mogą dojść kolejne zmiany
+      this.onProgress({ phase: 'push', done: sent, total: sent + (await this.db.outbox.count()) });
       let results: Json[];
       try {
         results = await this.api.push(batch.map(toChange));
@@ -86,12 +102,15 @@ export class SyncEngine {
         for (const i of rest) await this.applyResult(batch[i], results[i], rescued);
         if (rescued.length > 0) await this.createRescueNote(rescued);
       });
+      sent += batch.length;
     }
   }
 
   /** Wysyła pliki dodane na tym urządzeniu (api/README.md, rozdział 7: HEAD, a gdy brak — PUT). */
   async uploadPending(): Promise<void> {
-    for (const u of await this.db.uploads.toArray()) {
+    const uploads = await this.db.uploads.toArray();
+    for (const [i, u] of uploads.entries()) {
+      this.onProgress({ phase: 'files', done: i, total: uploads.length });
       const data = await this.readFile(u.sha256);
       if (!data) {
         console.warn(`Brak lokalnej kopii pliku ${u.sha256} — nie da się go wysłać`);
@@ -195,10 +214,11 @@ export class SyncEngine {
     let cursor = Number((await this.db.meta.get(CURSOR))?.value ?? 0);
     const initial = cursor === 0;
     const newMemberships = new Set<string>();
+    const progress = this.pullProgress();
     for (;;) {
       let page;
       try {
-        page = await this.api.changes(cursor);
+        page = await this.api.changes(cursor, undefined, progress.first);
       } catch (e) {
         if (!(e instanceof ApiError) || e.status !== 410) throw e;
         await this.resetLocal(); // kursor zbyt stary — synchronizacja od zera
@@ -227,19 +247,39 @@ export class SyncEngine {
         cursor = page.cursor;
         await this.db.meta.put({ key: CURSOR, value: String(cursor) });
       });
+      progress.page(page);
       if (!page.hasMore) break;
     }
     for (const notebookId of newMemberships) await this.backfill(notebookId);
   }
 
+  /** Licznik pobierania: w pierwszym żądaniu prosi serwer o liczbę pozostałych zmian, dalej dodaje kolejne paczki. */
+  private pullProgress() {
+    let done = 0;
+    let total: number | null = null;
+    const counter = {
+      first: true as true | undefined,
+      page: (p: { records: Json[]; revoked?: Json[]; hasMore: boolean; remaining?: number }) => {
+        done += p.records.length + (p.revoked?.length ?? 0);
+        if (counter.first && p.remaining !== undefined) total = done + p.remaining;
+        counter.first = undefined;
+        if (total !== null) total = Math.max(total, done + (p.hasMore ? 1 : 0)); // doszły zmiany w trakcie pobierania
+        if (p.hasMore) this.onProgress({ phase: 'pull', done, total });
+      },
+    };
+    return counter;
+  }
+
   /** Nowe członkostwo: pobieramy dotychczasową zawartość udostępnionego notatnika. */
   private async backfill(notebookId: string) {
     let cursor = 0;
+    const progress = this.pullProgress();
     for (;;) {
-      const page = await this.api.changes(cursor, notebookId);
+      const page = await this.api.changes(cursor, notebookId, progress.first);
       await this.store.tx(async () => {
         await this.applyPulled(page.records);
       });
+      progress.page(page);
       cursor = page.cursor;
       if (!page.hasMore) break;
     }

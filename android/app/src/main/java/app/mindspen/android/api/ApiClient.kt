@@ -130,8 +130,8 @@ class ApiClient(private val http: OkHttpClient, private val session: SessionStor
         return response["results"]!!.jsonArray.map { it.jsonObject }
     }
 
-    override suspend fun changes(cursor: Long, notebookId: String?): JsonObject {
-        val query = "?cursor=$cursor" + (notebookId?.let { "&notebookId=$it" } ?: "")
+    override suspend fun changes(cursor: Long, notebookId: String?, countRemaining: Boolean): JsonObject {
+        val query = "?cursor=$cursor" + (notebookId?.let { "&notebookId=$it" } ?: "") + (if (countRemaining) "&countRemaining=true" else "")
         return authed("GET", "/sync/changes$query", null)
     }
 

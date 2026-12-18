@@ -64,17 +64,25 @@ class FakeServer implements SyncApi {
     });
   }
 
-  async changes(cursor: number) {
+  /** Ile wpisów w jednej paczce pull. */
+  pageSize = Infinity;
+  /** Starszy serwer nie zna `countRemaining`. */
+  oldServer = false;
+
+  async changes(cursor: number, _notebookId?: string, countRemaining?: boolean) {
     if (this.gone) {
       this.gone = false;
       throw new ApiError(410, 'cursor_expired', 'Gone');
     }
-    const page = this.log.filter((e) => e.seq > cursor);
+    const all = this.log.filter((e) => e.seq > cursor);
+    const page = all.slice(0, this.pageSize);
+    const hasMore = page.length < all.length;
     return {
       records: page.filter((e) => e.record).map((e) => e.record!),
       revoked: page.filter((e) => e.revoked).map((e) => e.revoked!),
-      cursor: this.seq,
-      hasMore: false,
+      cursor: hasMore ? page.at(-1)!.seq : this.seq,
+      hasMore,
+      ...(countRemaining && !this.oldServer ? { remaining: all.length - page.length } : {}),
     };
   }
 }
@@ -136,6 +144,47 @@ describe('tytuł notatki', () => {
     expect((await db.notes.get(id))?.title).toBeNull();
     expect((await repo.list('')).find((i) => i.note.id === id)?.title).toBe('Mleko');
     expect(await repo.list('sobot')).toEqual([]);
+  });
+});
+
+describe('postęp synchronizacji', () => {
+  const run = async (action: () => Promise<void>) => {
+    const seen: string[] = [];
+    engine.onProgress = (p) => seen.push(`${p.phase} ${p.done}/${p.total}`);
+    await action();
+    return seen;
+  };
+  const remote = (count: number) => {
+    for (let i = 0; i < count; i++) {
+      server.serverWrite(meta(`r${server.seq}`, 'note', { notebookId: INBOX, pinned: false, trashedAt: null, editedAt: '2026-12-01T00:00:00.000Z' }));
+    }
+  };
+
+  it('wysyłanie: paczki po 500, suma ze wszystkich czekających zmian', async () => {
+    const lines = Array.from({ length: 1100 }, (_, i) => `linia ${i}`).join('\n');
+    await repo.createNote(lines);
+    expect(await run(() => engine.push())).toEqual(['push 0/1101', 'push 500/1101', 'push 1000/1101']);
+  });
+
+  it('pobieranie: suma z pierwszej odpowiedzi; jedna paczka — bez licznika', async () => {
+    server.pageSize = 10;
+    remote(25);
+    expect(await run(() => engine.pull())).toEqual(['pull 10/25', 'pull 20/25']);
+    remote(3);
+    expect(await run(() => engine.pull())).toEqual([]);
+  });
+
+  it('starszy serwer bez liczby pozostałych zmian: suma nieznana', async () => {
+    server.pageSize = 10;
+    server.oldServer = true;
+    remote(25);
+    expect(await run(() => engine.pull())).toEqual(['pull 10/null', 'pull 20/null']);
+  });
+
+  it('pliki liczone osobno', async () => {
+    const note = await repo.createNote('zdjęcia');
+    await repo.addAttachment(note, null, await importFake(SHA_A, SHA_T));
+    expect((await run(() => engine.push())).slice(0, 2)).toEqual(['files 0/2', 'files 1/2']);
   });
 });
 

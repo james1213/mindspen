@@ -1,5 +1,5 @@
 import { withLock } from '../api/client';
-import { ApiError, type SyncEngine } from './syncEngine';
+import { ApiError, type SyncEngine, type SyncProgress } from './syncEngine';
 
 export type SyncStatus = 'idle' | 'syncing' | 'offline';
 
@@ -14,6 +14,7 @@ export class SyncScheduler {
   private again = false;
   private retryDelay = 5_000;
   private statusValue: SyncStatus = 'idle';
+  private progressValue: SyncProgress | null = null;
   private listeners = new Set<() => void>();
   private stopFns: (() => void)[] = [];
 
@@ -22,7 +23,12 @@ export class SyncScheduler {
     private readonly canSync: () => boolean,
     /** Po udanej synchronizacji (np. czyszczenie starego kosza). */
     private readonly afterSync: () => void = () => {},
-  ) {}
+  ) {
+    engine.onProgress = (p) => {
+      this.progressValue = p;
+      this.notify();
+    };
+  }
 
   get status() {
     return this.statusValue;
@@ -34,6 +40,9 @@ export class SyncScheduler {
   };
 
   getSnapshot = () => this.statusValue;
+
+  /** Postęp trwającej synchronizacji; null — nic nie trwa albo jeszcze nie wiadomo, ile tego jest. */
+  getProgress = () => this.progressValue;
 
   start() {
     this.stop();
@@ -103,6 +112,11 @@ export class SyncScheduler {
   private setStatus(s: SyncStatus) {
     if (s === this.statusValue) return;
     this.statusValue = s;
+    this.progressValue = null;
+    this.notify();
+  }
+
+  private notify() {
     this.listeners.forEach((l) => l());
   }
 }
