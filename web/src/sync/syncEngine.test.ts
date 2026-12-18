@@ -266,6 +266,23 @@ describe('notatniki i kosz (0.3)', () => {
     expect(server.records.get(b)?.deleted).toBe(true);
   });
 
+  it('wiele notatek naraz do kosza: tylko wskazane i tylko te, które wolno mi zmieniać', async () => {
+    const nbId = '01900000-0000-7000-8000-0000000000e1';
+    const foreign = '01900000-0000-7000-8000-0000000000e2';
+    server.serverWrite(meta(nbId, 'notebook', { kind: 'regular', name: 'Babcia', icon: null, ownerId: 'inny' }));
+    server.serverWrite(meta('m5', 'notebookMember', { notebookId: nbId, userId: ME, role: 'viewer', displayName: 'Ja' }));
+    server.serverWrite(meta(foreign, 'note', { notebookId: nbId, pinned: false, trashedAt: null, editedAt: '2026-12-01T00:00:00.000Z' }));
+    await engine.sync();
+    const a = await repo.createNote('a');
+    const b = await repo.createNote('b');
+    const stays = await repo.createNote('zostaje');
+    expect(await repo.moveManyToTrash([a, b, foreign])).toBe(2);
+    expect((await repo.list('')).map((i) => i.note.id).sort()).toEqual([stays, foreign].sort());
+    await engine.sync();
+    expect([a, b].every((id) => server.records.get(id)?.trashedAt)).toBe(true);
+    expect(server.records.get(foreign)?.trashedAt).toBeNull();
+  });
+
   it('w cudzym notatniku z rolą „viewer” notatka jest tylko do czytania i kosz jej nie usuwa', async () => {
     const nbId = '01900000-0000-7000-8000-0000000000f1';
     const noteId = '01900000-0000-7000-8000-0000000000f2';

@@ -1,18 +1,12 @@
 import { useLiveQuery } from 'dexie-react-hooks';
 import { useRef, useState } from 'react';
 import { db, repo } from '../container';
+import { plural } from '../core/plural';
 import { importState } from '../import/importState';
 import { importEnexFiles, type ImportProgress, type ImportResult } from '../import/evernoteImport';
 import { Modal } from './Modal';
 
 const PER_FILE = 'perFile';
-
-function plural(n: number, one: string, few: string, many: string): string {
-  const mod10 = n % 10;
-  const mod100 = n % 100;
-  const w = n === 1 ? one : mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14) ? few : many;
-  return `${n} ${w}`;
-}
 
 /** Import notatek z Evernote (pliki .enex). */
 export function ImportDialog({ onClose, onDone }: { onClose: () => void; onDone: (notebookId: string | null) => void }) {

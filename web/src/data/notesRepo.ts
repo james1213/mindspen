@@ -370,6 +370,24 @@ export class NotesRepo {
     this.onChange();
   }
 
+  /** Wiele notatek naraz do kosza; pomija te, których nie wolno mi zmieniać (cudzy notatnik tylko do czytania). */
+  async moveManyToTrash(noteIds: string[]): Promise<number> {
+    const editable = await this.editableNotebooks();
+    const notes = (await this.db.notes.bulkGet(noteIds))
+      .filter((n): n is NoteRecord => !!n && !n.deleted && n.trashedAt === null && editable.has(n.notebookId));
+    if (notes.length === 0) return 0;
+    await this.store.updateNotes(notes.map((n) => n.id), { trashedAt: this.store.now() });
+    this.onChange();
+    return notes.length;
+  }
+
+  private async editableNotebooks(): Promise<Set<string>> {
+    const editable = new Set((await this.notebooks()).filter((n) => n.role !== 'viewer').map((n) => n.notebook.id));
+    const inbox = this.inboxNotebookId();
+    if (inbox) editable.add(inbox); // Skrzynka jest zawsze moja — także zanim jej rekord dotrze z serwera
+    return editable;
+  }
+
   async restoreFromTrash(noteId: string): Promise<void> {
     await this.store.update('note', noteId, { trashedAt: null });
     this.onChange();
@@ -386,9 +404,7 @@ export class NotesRepo {
   /** Opróżnia kosz (notatki, które wolno mi zmieniać); `olderThanDays` — tylko starsze niż tyle dni. */
   async emptyTrash(olderThanDays?: number): Promise<number> {
     const limit = olderThanDays === undefined ? null : new Date(Date.now() - olderThanDays * 86_400_000).toISOString();
-    const editable = new Set((await this.notebooks()).filter((n) => n.role !== 'viewer').map((n) => n.notebook.id));
-    const inbox = this.inboxNotebookId();
-    if (inbox) editable.add(inbox); // Skrzynka jest zawsze moja — także zanim jej rekord dotrze z serwera
+    const editable = await this.editableNotebooks();
     const old = await this.db.notes
       .filter((n) => !n.deleted && n.trashedAt !== null && editable.has(n.notebookId) && (limit === null || n.trashedAt < limit))
       .toArray();
