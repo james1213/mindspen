@@ -155,6 +155,13 @@ a { color: var(--accent); }
 .note-meta { display: flex; gap: 8px; color: var(--muted); font-size: .875rem; min-width: 0; }
 .note-date { flex: none; }
 .note-preview { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.scroll-top-place { position: relative; z-index: 4; height: 0; }
+.scroll-top {
+  position: absolute; left: 50%; bottom: 12px; transform: translateX(-50%); display: inline-flex; align-items: center; gap: 6px;
+  padding: 8px 16px 8px 12px; border: 1px solid var(--line); border-radius: 999px; background: var(--panel); color: var(--accent);
+  font-weight: 600; white-space: nowrap; box-shadow: 0 2px 10px rgb(0 0 0 / 25%);
+}
+.scroll-top:hover { background: var(--accent-soft); }
 .empty-list { color: var(--muted); padding: 24px 12px; text-align: center; }
 .sidebar-footer {
   display: flex; align-items: center; justify-content: space-between; gap: 8px;

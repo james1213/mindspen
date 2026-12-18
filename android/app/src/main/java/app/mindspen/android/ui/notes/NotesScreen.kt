@@ -16,7 +16,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
@@ -29,12 +33,15 @@ import app.mindspen.android.ui.ThemeMode
 import app.mindspen.android.ui.ThemeStore
 import androidx.compose.material.icons.automirrored.outlined.Logout
 import androidx.compose.material.icons.automirrored.outlined.Notes
+import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Group
 import androidx.compose.material.icons.outlined.MailOutline
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.ModalDrawerSheet
 import androidx.compose.material3.ModalNavigationDrawer
@@ -77,7 +84,9 @@ import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -126,6 +135,7 @@ fun NotesScreen(container: AppContainer, openNote: (id: String, isNew: Boolean) 
     val progress by container.sync.progress.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     val snackbar = remember { SnackbarHostState() }
+    val listState = rememberLazyListState()
     val drawer = rememberDrawerState(DrawerValue.Closed)
     var refreshing by remember { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
@@ -152,6 +162,15 @@ fun NotesScreen(container: AppContainer, openNote: (id: String, isNew: Boolean) 
     // Notatnik usunięty albo odebrano dostęp — wracamy do wszystkich notatek
     LaunchedEffect(notebooks, filterKey) {
         if (filter is NoteFilter.Notebook && notebooks != null && current == null && filterKey !in justCreated) filterKey = "all"
+    }
+    // Inny notatnik albo wyszukiwanie — nowa lista zaczyna się od góry (ale nie po powrocie z notatki)
+    val listKey = "$filterKey|$query"
+    var listShownFor by rememberSaveable { mutableStateOf(listKey) }
+    LaunchedEffect(listKey) {
+        if (listKey != listShownFor) {
+            listShownFor = listKey
+            listState.scrollToItem(0)
+        }
     }
     LaunchedEffect(refreshing) {
         if (refreshing) {
@@ -279,7 +298,16 @@ fun NotesScreen(container: AppContainer, openNote: (id: String, isNew: Boolean) 
                     list == null -> Unit
                     list.isEmpty() -> EmptyState(searching = query.isNotBlank(), trash = trash)
                     else -> {
-                        val listState = rememberLazyListState()
+                        // Lista stoi na początku, a u góry przybyła notatka (np. z synchronizacji) — ma być widoczna.
+                        // LazyColumn sam trzymałby dotychczasową pierwszą notatkę i nowa schowałaby się nad ekranem
+                        remember(list) {
+                            Snapshot.withoutReadObservation {
+                                // Nie canScrollBackward: przed pierwszym rysowaniem (powrót z notatki) zawsze mówi „nie”
+                                if (listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset == 0) {
+                                    listState.requestScrollToItem(0)
+                                }
+                            }
+                        }
                         ScrollbarBox(listState, Modifier.fillMaxSize()) {
                             LazyColumn(state = listState, contentPadding = PaddingValues(bottom = 96.dp), modifier = Modifier.fillMaxSize()) {
                                 items(list, key = { it.note.id }) { item ->
@@ -307,6 +335,7 @@ fun NotesScreen(container: AppContainer, openNote: (id: String, isNew: Boolean) 
                                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
                                 }
                             }
+                            ScrollTopButton(listState, Modifier.align(Alignment.BottomCenter).padding(bottom = 16.dp))
                         }
                     }
                 }
@@ -351,6 +380,29 @@ fun NotesScreen(container: AppContainer, openNote: (id: String, isNew: Boolean) 
         DeleteNotebookDialog(container, it, onDone = { filterKey = "all" }, onSending = { s -> sending = s }, onDismiss = { deleting = null })
     }
     sending?.let { SendingDialog(container, it) { sending = null } }
+}
+
+/** „Na górę” — pojawia się, gdy początek listy jest daleko (kilka notatek wcześniej łatwiej po prostu przewinąć). */
+@Composable
+private fun ScrollTopButton(state: LazyListState, modifier: Modifier = Modifier) {
+    val scope = rememberCoroutineScope()
+    val visible by remember(state) { derivedStateOf { state.firstVisibleItemIndex > 4 } }
+    AnimatedVisibility(visible, modifier, enter = fadeIn(), exit = fadeOut()) {
+        FilledTonalButton(
+            onClick = {
+                scope.launch {
+                    // Z daleka najpierw skok w pobliże początku — płynne przewijanie tysięcy notatek trwałoby za długo
+                    if (state.firstVisibleItemIndex > 30) state.scrollToItem(30)
+                    state.animateScrollToItem(0)
+                }
+            },
+            contentPadding = ButtonDefaults.ButtonWithIconContentPadding,
+        ) {
+            Icon(Icons.Default.ArrowUpward, null, Modifier.size(18.dp))
+            Spacer(Modifier.width(8.dp))
+            Text("Na górę")
+        }
+    }
 }
 
 /** Pasek trybu zaznaczania: ile wybrano, zaznacz / odznacz wszystkie, do kosza. */

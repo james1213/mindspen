@@ -17,6 +17,7 @@ import { isDesktop } from '../platform';
 import { setOnClose, useOnClose } from './DesktopShell';
 import { ImportDialog } from './ImportDialog';
 import { SendProgress, worthShowingProgress } from './SendProgress';
+import { ScrollTopButton } from './ScrollTopButton';
 import { ThemeDialog } from './ThemeDialog';
 import { navigate } from './router';
 
@@ -71,6 +72,12 @@ export function NotesList({ filter, onFilter, selectedId, onOpen, onNew }: Props
   }, [filter, notebooks, onFilter]);
 
   const close = useCallback(() => setDialog(null), []);
+
+  // Inny notatnik albo wyszukiwanie — nowa lista zaczyna się od góry
+  const listRef = useRef<HTMLUListElement>(null);
+  useEffect(() => {
+    listRef.current?.scrollTo({ top: 0 });
+  }, [filter, query]);
 
   // Zaznaczanie wielu notatek; null — zwykła lista. Liczą się tylko zaznaczone notatki widoczne na liście,
   // żeby po zmianie wyszukiwania nie usunąć czegoś, czego nie widać
@@ -161,7 +168,7 @@ export function NotesList({ filter, onFilter, selectedId, onOpen, onNew }: Props
           </button>
         )}
       </div>
-      <ul className="note-list">
+      <ul className="note-list" ref={listRef}>
         {items?.map((item) => (
           <NoteRow key={item.note.id} item={item} selected={item.note.id === selectedId} trash={trash} onOpen={onOpen}
             mark={!marked ? 'none' : readOnly.has(item.note.notebookId) ? 'locked' : marked.has(item.note.id) ? 'on' : 'off'}
@@ -169,6 +176,7 @@ export function NotesList({ filter, onFilter, selectedId, onOpen, onNew }: Props
         ))}
         {items && items.length === 0 && <li className="empty-list">{emptyText}</li>}
       </ul>
+      <div className="scroll-top-place"><ScrollTopButton target={listRef} /></div>
       <Footer onInvites={() => setDialog({ kind: 'invites' })} onTheme={() => setDialog({ kind: 'theme' })}
         onImport={() => setDialog({ kind: 'import' })} />
       {!marking && !trash && current?.role !== 'viewer' && (
