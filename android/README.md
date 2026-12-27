@@ -112,6 +112,7 @@ Decyzje:
 - **Odczyt paczki outboxa i oznaczenie jej „w drodze” w jednej transakcji** (od 0.1.2) — wcześniej zmiana zapisana
   dokładnie w chwili rozpoczęcia wysyłki mogła dokleić się do wpisu już wysyłanego i zginąć (wykryte w wersji webowej).
 - **Własny indeks wyszukiwania** (`search`, FTS4) z tekstem po ujednoliceniu — SQLite nie zamienia „ł” na „l”.
+  Wpis to jedna linia, więc każde szukane słowo ma osobny warunek (słowa mogą być w różnych liniach notatki).
 
 ## Na później
 

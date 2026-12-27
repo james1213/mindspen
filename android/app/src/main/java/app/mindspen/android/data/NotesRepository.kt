@@ -52,12 +52,14 @@ class NotesRepository(
     private val db = store.db
 
     fun observeNotes(query: String, filter: NoteFilter = NoteFilter.All): Flow<List<NoteListItem>> {
-        val fts = ftsQuery(query)
+        val words = searchWords(query)
         return when (filter) {
-            NoteFilter.Trash -> db.notes().observeTrash(fts)
+            NoteFilter.Trash ->
+                if (words.isEmpty()) db.notes().observeTrash() else db.notes().observeSearch(noteSearchQuery(words, trash = true))
             else -> {
                 val notebookId = (filter as? NoteFilter.Notebook)?.id
-                val list = if (fts == null) db.notes().observeList(notebookId) else db.notes().observeSearch(fts, notebookId)
+                val list = if (words.isEmpty()) db.notes().observeList(notebookId)
+                else db.notes().observeSearch(noteSearchQuery(words, notebookId))
                 // W jednym notatniku jego nazwa przy każdej notatce nic nie mówi
                 if (notebookId == null) list else list.map { items -> items.map { it.copy(notebookName = null) } }
             }
@@ -342,11 +344,12 @@ class NotesRepository(
         /** Bloki bez tekstu do edycji: kreska, zdjęcie, plik. */
         val NON_TEXT = setOf("divider", "image", "file")
 
-        /** Zapytanie FTS: każde słowo jako prefiks („zak mle” → „zak* mle*”). */
-        fun ftsQuery(query: String): String? {
-            val words = TextFold.fold(query).split(Regex("[^\\p{L}\\p{N}]+")).filter { it.isNotBlank() }
-            return if (words.isEmpty()) null else words.joinToString(" ") { "$it*" }
-        }
+        /** Więcej słów w wyszukiwaniu nie zawęża już sensownie wyników (np. wklejony cały akapit). */
+        private const val MAX_SEARCH_WORDS = 50
+
+        /** Słowa z pola wyszukiwania, ujednolicone jak w indeksie („Żółty ser” → „zolty”, „ser”). */
+        fun searchWords(query: String): List<String> =
+            TextFold.fold(query).split(Regex("[^\\p{L}\\p{N}]+")).filter { it.isNotBlank() }.distinct().take(MAX_SEARCH_WORDS)
 
         fun obj(vararg pairs: Pair<String, Any?>): JsonObject = JsonObject(pairs.associate { (k, v) -> k to json(v) })
 

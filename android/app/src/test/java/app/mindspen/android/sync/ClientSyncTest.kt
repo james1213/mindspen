@@ -166,6 +166,36 @@ class ClientSyncTest {
     }
 
     @Test
+    fun searchFindsWordsFromDifferentLinesAndTitle() = runTest {
+        val nb = notes.createNotebook("Dom")
+        val shopping = notes.createNote("Mleko\nŻółty ser\nChleb", nb)
+        val milkOnly = notes.createNote("Mleko dla kota")
+        notes.setTitle(shopping, "Zakupy na sobotę")
+        suspend fun found(query: String, filter: NoteFilter = NoteFilter.All) = notes.observeNotes(query, filter).first().map { it.note.id }
+
+        assertEquals(listOf(shopping), found("chleb mle")) // różne linie, dowolna kolejność
+        assertEquals(listOf(shopping), found("sobot zolty")) // tytuł i treść
+        assertEquals(setOf(shopping, milkOnly), found("mleko").toSet())
+        assertTrue(found("mleko rower").isEmpty()) // muszą być wszystkie słowa
+        assertTrue(found("chleb kota").isEmpty()) // i to w jednej notatce
+        assertEquals(listOf(shopping), found("mleko mleko chleb", NoteFilter.Notebook(nb)))
+        assertEquals(listOf(milkOnly), found("mleko", NoteFilter.Notebook(inbox)))
+
+        assertTrue(found("mleko chleb", NoteFilter.Trash).isEmpty())
+        notes.moveToTrash(shopping)
+        assertTrue(found("mleko chleb").isEmpty())
+        assertEquals(listOf(shopping), found("mleko chleb", NoteFilter.Trash))
+    }
+
+    @Test
+    fun searchAcceptsAnyPastedText() = runTest {
+        val id = notes.createNote("Nie or and near \"cudzysłów\" (nawias) *")
+        assertEquals(listOf(id), notes.observeNotes("nie OR (nawias) \"cudzysłów\" * -").first().map { it.note.id })
+        notes.observeNotes((1..2_000).joinToString(" ") { "slowo$it" }).first() // bez przekroczenia limitów SQLite
+        assertEquals(1, notes.observeNotes(" ,.- ").first().size) // bez słów: zwykła lista
+    }
+
+    @Test
     fun rejectedNoteIsMovedToInboxInsteadOfLost() = runTest {
         val foreign = "0190a000-0000-7000-8001-0000000000ff"
         server.readOnlyNotebooks += foreign

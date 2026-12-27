@@ -9,11 +9,14 @@ import androidx.room.Entity
 import androidx.room.Fts4
 import androidx.room.Insert
 import androidx.room.Query
+import androidx.room.RawQuery
 import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.TypeConverter
 import androidx.room.TypeConverters
 import androidx.room.Upsert
+import androidx.sqlite.db.SimpleSQLiteQuery
+import androidx.sqlite.db.SupportSQLiteQuery
 import kotlinx.coroutines.flow.Flow
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.builtins.ListSerializer
@@ -66,6 +69,29 @@ private const val NOTE_LIST_COLUMNS = """
         (SELECT CASE WHEN nb.kind = 'inbox' THEN NULL ELSE nb.name END FROM notebooks nb WHERE nb.id = n.notebookId) AS notebookName
     FROM notes n
 """
+
+/**
+ * Notatki, w których jest każde z [words] (początki słów, po ujednoliceniu) — także gdy są w różnych liniach albo
+ * w tytule. Wpis indeksu to jedna linia, a FTS szuka wszystkich słów w jednym wpisie, więc każde słowo ma osobny
+ * warunek. Kolejność jak na zwykłej liście i w koszu.
+ */
+fun noteSearchQuery(words: List<String>, notebookId: String? = null, trash: Boolean = false): SupportSQLiteQuery {
+    val args = mutableListOf<Any>()
+    val sql = buildString {
+        append(NOTE_LIST_COLUMNS)
+        append(" WHERE n.deleted = 0 AND n.trashedAt IS ${if (trash) "NOT NULL" else "NULL"}")
+        if (notebookId != null) {
+            append(" AND n.notebookId = ?")
+            args += notebookId
+        }
+        for (word in words) {
+            append(" AND n.id IN (SELECT noteId FROM search WHERE search MATCH ?)")
+            args += "$word*"
+        }
+        append(if (trash) " ORDER BY n.trashedAt DESC" else " ORDER BY n.pinned DESC, n.editedAt DESC")
+    }
+    return SimpleSQLiteQuery(sql, args.toTypedArray())
+}
 
 @Dao
 interface NotebookDao {
@@ -138,24 +164,18 @@ interface NoteDao {
     )
     fun observeList(notebookId: String? = null): Flow<List<NoteListItem>>
 
-    @Query(
-        NOTE_LIST_COLUMNS + """
-        WHERE n.deleted = 0 AND n.trashedAt IS NULL AND (:notebookId IS NULL OR n.notebookId = :notebookId)
-            AND n.id IN (SELECT noteId FROM search WHERE search MATCH :query)
-        ORDER BY n.pinned DESC, n.editedAt DESC
-        """
-    )
-    fun observeSearch(query: String, notebookId: String? = null): Flow<List<NoteListItem>>
+    /** Wyszukiwanie: zapytanie z [noteSearchQuery]. Indeks `search` zmienia się zawsze razem z notatkami i liniami. */
+    @RawQuery(observedEntities = [NoteRecord::class, BlockRecord::class, NotebookRecord::class])
+    fun observeSearch(query: SupportSQLiteQuery): Flow<List<NoteListItem>>
 
-    /** Kosz: od ostatnio usuniętych; [query] = null — bez wyszukiwania. */
+    /** Kosz: od ostatnio usuniętych. */
     @Query(
         NOTE_LIST_COLUMNS + """
         WHERE n.deleted = 0 AND n.trashedAt IS NOT NULL
-            AND (:query IS NULL OR n.id IN (SELECT noteId FROM search WHERE search MATCH :query))
         ORDER BY n.trashedAt DESC
         """
     )
-    fun observeTrash(query: String?): Flow<List<NoteListItem>>
+    fun observeTrash(): Flow<List<NoteListItem>>
 
     @Query("SELECT * FROM notes WHERE deleted = 0 AND trashedAt IS NOT NULL")
     suspend fun trashed(): List<NoteRecord>
