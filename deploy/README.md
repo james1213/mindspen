@@ -30,7 +30,7 @@ dostać z pominięciem nginx. Inne strony na Twoim nginx nie są ruszane.
   Rekordów MX i TXT nie ruszaj. Swój adres IPv4 sprawdzisz na VPS poleceniem `curl -4 ifconfig.me`.
   Sprawdzenie DNS na komputerze (PowerShell): `Resolve-DnsName mindspen.com` i `Resolve-DnsName www.mindspen.com`
   — oba mają pokazać adres VPS (zwykle po kilku minutach, czasem do kilku godzin).
-- **Miejsce na kopie zapasowe poza VPS**, np. Hetzner Storage Box (SFTP) albo Backblaze B2.
+- **Miejsce na kopie zapasowe poza VPS**, np. Dysk Google, Hetzner Storage Box (SFTP) albo Backblaze B2.
 
 ## 2. Przygotowanie VPS (jednorazowo)
 
@@ -69,7 +69,7 @@ sudo usermod -aG docker $USER     # wyloguj się i zaloguj ponownie, żeby zadzi
 Narzędzia do kopii zapasowych i skryptów:
 
 ```bash
-sudo apt-get install -y restic rsync git jq curl dnsutils
+sudo apt-get install -y restic rclone rsync cron git jq curl dnsutils
 ```
 
 Porty 80 i 443 masz już otwarte dla nginx — nic więcej nie trzeba otwierać.
@@ -293,7 +293,69 @@ Wyślij link; w aplikacji „Mam zaproszenie” → wklej link → imię, e-mail
 
 Kopia = zrzut bazy (`pg_dump`) + katalog plików, szyfrowane przez restic, przechowywane poza VPS.
 
-**Hetzner Storage Box (SFTP)** — klucz SSH dla kopii:
+Najpierw wybierz miejsce na kopie (8.1 **albo** 8.2), potem wykonaj 8.3.
+
+### 8.1. Dysk Google
+
+restic łączy się z Dyskiem przez [rclone](https://rclone.org/drive/). Polecenia wykonuj na VPS jako ten sam
+użytkownik, z którego crona będą uruchamiane kopie (konfiguracja rclone leży w jego `~/.config/rclone/`).
+
+**1. Własny identyfikator Google** (wspólny identyfikator rclone jest wycofywany w 2026 roku). Na
+[console.cloud.google.com](https://console.cloud.google.com/projectcreate):
+
+1. Utwórz osobny projekt, np. `mindspen-backup`, i wybierz go na górze strony.
+2. Włącz [Google Drive API](https://console.cloud.google.com/apis/library/drive.googleapis.com).
+3. **Ekran zgody OAuth → Rozpocznij**: nazwa, Twój e-mail, odbiorcy **Zewnętrzni** (External).
+4. **Klienty → Utwórz klienta → Aplikacja komputerowa** (Desktop app). Zapisz identyfikator (kończy się na
+   `.apps.googleusercontent.com`) i tajny klucz.
+5. **Odbiorcy → Opublikuj aplikację** — stan ma być „W wersji produkcyjnej”. W trybie „Testowanie” dostęp wygasa po
+   7 dniach i kopie przestają się robić. Gdy przycisk jest nieaktywny, uzupełnij stronę główną i politykę
+   prywatności w **Elementy marki** (Branding). Weryfikacji aplikacji nie trzeba zgłaszać.
+
+**2. Tunel SSH na czas logowania.** Google odsyła przeglądarkę pod adres `127.0.0.1:53682`, a tam na Twoim komputerze
+nic nie słucha — rclone działa na VPS. Połącz się więc z VPS **ze swojego komputera** jednym z poleceń:
+
+```powershell
+ssh -L localhost:53682:localhost:53682 root@ADRES_VPS
+```
+```powershell
+& "C:\Program Files\PuTTY\putty.exe" -i "C:\sciezka\klucz.ppk" -L 53682:localhost:53682 root@ADRES_VPS
+```
+
+Drugie jest dla kluczy `.ppk` (PuTTY), których `ssh` nie obsługuje. W otwartym już PuTTY tunel dodasz w
+**Change Settings → Connection → SSH → Tunnels** (Source port `53682`, Destination `localhost:53682`, **Add**, **Apply**).
+
+**3. Połączenie z Dyskiem** — w oknie z tunelem. `> /dev/null` ukrywa token, który rclone wypisałby na ekran:
+
+```bash
+rclone config create gdrive drive client_id=IDENTYFIKATOR client_secret=TAJNY_KLUCZ scope=drive.file use_trash=false > /dev/null
+```
+
+Wyświetlony link `http://127.0.0.1:53682/auth?state=…` otwórz na swoim komputerze i zezwól na dostęp (przy ostrzeżeniu
+o niezweryfikowanej aplikacji: **Zaawansowane → Otwórz**). Potem sprawdź:
+
+```bash
+rclone mkdir gdrive:mindspen-backup && rclone lsd gdrive:
+```
+
+`drive.file` daje dostęp tylko do plików utworzonych przez rclone, a nie do całego Dysku. Nie usuwaj później tej
+aplikacji ani jej dostępu w ustawieniach konta Google — rclone straciłby dostęp do kopii.
+
+**Zapisz poza VPS także identyfikator i tajny klucz klienta.** Na nowym serwerze trzeba powtórzyć punkty 2 i 3 z tymi
+samymi danymi — z innym identyfikatorem rclone nie zobaczy starych plików. Bez nich zostaje pobranie folderu
+`mindspen-backup` przez stronę Dysku i ustawienie `RESTIC_REPOSITORY` na ścieżkę do niego.
+
+| Problem | Rozwiązanie |
+|---|---|
+| `Błąd 401: invalid_client` | zły identyfikator: `rclone config show gdrive \| grep client_id`, potem `rclone config delete gdrive` i od nowa |
+| `UNPROTECTED PRIVATE KEY FILE` | klucz mogą czytać inni użytkownicy: `icacls "sciezka\klucz" /inheritance:r /grant:r "${env:USERNAME}:F"` (PowerShell) |
+| strona `127.0.0.1:53682` się nie otwiera | nie działa tunel z punktu 2 albo rclone został przerwany |
+
+W `.env`: `RESTIC_REPOSITORY=rclone:gdrive:mindspen-backup`.
+
+### 8.2. Hetzner Storage Box (SFTP)
+
+Klucz SSH dla kopii:
 
 ```bash
 ssh-keygen -t ed25519 -f ~/.ssh/storagebox -N ""
@@ -301,26 +363,64 @@ cat ~/.ssh/storagebox.pub | ssh -p23 uXXXXXX@uXXXXXX.your-storagebox.de install-
 printf 'Host uXXXXXX.your-storagebox.de\n  Port 23\n  IdentityFile ~/.ssh/storagebox\n' >> ~/.ssh/config
 ```
 
-W `.env`: `RESTIC_REPOSITORY=sftp:uXXXXXX@uXXXXXX.your-storagebox.de:mindspen`. Potem:
+W `.env`: `RESTIC_REPOSITORY=sftp:uXXXXXX@uXXXXXX.your-storagebox.de:mindspen`.
+
+### 8.3. Hasło, pierwsza kopia i cron
+
+Hasło szyfrowania — wygeneruj, jeśli `RESTIC_PASSWORD` w `.env` jest puste, i **zapisz poza VPS** (np. w menedżerze
+haseł). Bez niego kopii nie da się odczytać, a razem z serwerem zniknie też `.env`:
 
 ```bash
 cd ~/mindspen/deploy
+grep -q '^RESTIC_PASSWORD=.' .env || sed -i "s|^RESTIC_PASSWORD=.*|RESTIC_PASSWORD=$(openssl rand -hex 32)|" .env
+grep '^RESTIC_' .env
+```
+
+Pierwsza kopia:
+
+```bash
 set -a; source <(grep -E '^RESTIC_' .env); set +a
 restic init                       # jednorazowo
 ./backup.sh                       # pierwsza kopia — sprawdź, że kończy się „kopia zapasowa OK”
 restic snapshots
 ```
 
-Codziennie o 2:30 (przed nocnym sprzątaniem serwera o 3:30):
+Sprawdzenie, czy kopię da się odczytać (nie rusza działającej bazy) — powinna pojawić się lista zawartości:
+
+```bash
+restic restore latest --target /tmp/test-kopii
+docker compose exec -T db pg_restore --list < "$(find /tmp/test-kopii -name mindspen.dump)" | head
+rm -r /tmp/test-kopii
+```
+
+Codziennie o 2:30 czasu VPS (przed nocnym sprzątaniem serwera o 3:30):
 
 ```bash
 (crontab -l 2>/dev/null; echo "30 2 * * * $HOME/mindspen/deploy/backup.sh >> $HOME/backup.log 2>&1") | crontab -
+crontab -l                                                                # jedna linia z backup.sh
+env -i HOME="$HOME" PATH=/usr/bin:/bin "$HOME/mindspen/deploy/backup.sh"  # próba w warunkach podobnych do crona
 ```
 
-Przechowywane są kopie z 7 dni, 5 tygodni i 12 miesięcy. Opcjonalnie ustaw `BACKUP_PING_URL`
-(np. darmowe [healthchecks.io](https://healthchecks.io)) — dostaniesz e-mail, gdy kopia się nie wykona.
+Następnego dnia: `tail -n 5 ~/backup.log`. Gdy brakuje polecenia `crontab`:
+`sudo apt-get install -y cron && sudo systemctl enable --now cron`.
 
-**Przywracanie** (sprawdź raz na jakiś czas, że działa!):
+Przechowywane są kopie z 7 dni, 5 tygodni i 12 miesięcy; wysyłane są tylko nowe dane. Opcjonalnie ustaw
+`BACKUP_PING_URL` (np. darmowe [healthchecks.io](https://healthchecks.io)) — dostaniesz e-mail, gdy kopia się nie wykona.
+Pliki w miejscu kopii są zaszyfrowane i mają niezrozumiałe nazwy — nie usuwaj ich ani nie przenoś ręcznie.
+
+**Zmiana hasła kopii** (istniejące kopie zostają):
+
+```bash
+cd ~/mindspen/deploy
+set -a; source <(grep -E '^RESTIC_' .env); set +a       # obecne hasło
+(umask 077; openssl rand -hex 32 > ~/restic-nowe.txt)
+restic key passwd --new-password-file ~/restic-nowe.txt && sed -i "s|^RESTIC_PASSWORD=.*|RESTIC_PASSWORD=$(cat ~/restic-nowe.txt)|" .env
+cat ~/restic-nowe.txt             # zapisz poza VPS, potem:  rm ~/restic-nowe.txt
+```
+
+### 8.4. Przywracanie
+
+**Zastępuje obecną bazę i pliki** danymi z kopii. Sprawdź raz na jakiś czas, że działa (najlepiej na innym serwerze):
 
 ```bash
 cd ~/mindspen/deploy && ./restore.sh            # najnowsza kopia; ./restore.sh <id> — wybrana
