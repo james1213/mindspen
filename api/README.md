@@ -245,7 +245,8 @@ Użytkownik łączy teksty i usuwa kopię albo czyści `conflictOf`.
   nowe członkostwo — klient pobiera zaległe dane notatnika: `GET /sync/changes?cursor=0&notebookId=X`.
   Gdy członkostwo zniknie (`deleted: true`) — klient kasuje lokalnie cały notatnik.
 - Serwer trzyma *tombstones* przez 90 dni. Kursor starszy niż najstarszy zachowany wpis → **`410 Gone`**:
-  klient czyści lokalną bazę (zachowując niewysłane zmiany) i synchronizuje od `cursor=0`.
+  klient czyści lokalną bazę (zachowując niewysłane zmiany) i synchronizuje od `cursor=0`. Tak samo dzieje się po
+  przywróceniu serwera z kopii zapasowej (`deploy/after-restore.sql`).
 
 ### 6.3 Reguły po stronie klienta
 

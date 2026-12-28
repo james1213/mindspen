@@ -94,12 +94,24 @@ class FakeServer(private val userId: String) : SyncApi {
         revoked += JsonObject(mapOf("entity" to JsonPrimitive(entity), "id" to JsonPrimitive(id), "seq" to JsonPrimitive(++seq)))
     }
 
+    /** Granica jak na prawdziwym serwerze: starszy kursor (poza 0) dostaje 410. */
+    var purgedSeq = 0L
+
+    /** Przywrócenie z kopii: stare rekordy z przesuniętymi numerami zmian (deploy/after-restore.sql). */
+    fun restore(backup: Map<String, JsonObject>) {
+        records.clear()
+        purgedSeq = seq + 1_000_000_000
+        seq = purgedSeq
+        for ((key, r) in backup) records[key] = r.applyPatch(JsonObject(mapOf("seq" to JsonPrimitive(++seq))))
+    }
+
     /** Ile rekordów w jednej paczce pull. */
     var pageSize = Int.MAX_VALUE
     /** Starszy serwer nie zna `countRemaining`. */
     var oldServer = false
 
     override suspend fun changes(cursor: Long, notebookId: String?, countRemaining: Boolean): JsonObject {
+        if (cursor in 1 until purgedSeq) throw app.mindspen.android.api.ApiException(410, "cursor_expired", "Gone")
         val all = records.values.filter { it["seq"]!!.jsonPrimitive.long > cursor }.sortedBy { it["seq"]!!.jsonPrimitive.long }
         val recs = all.take(pageSize)
         val hasMore = recs.size < all.size

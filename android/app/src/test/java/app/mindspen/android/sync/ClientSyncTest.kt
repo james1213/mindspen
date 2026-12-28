@@ -166,6 +166,34 @@ class ClientSyncTest {
     }
 
     @Test
+    fun serverRestoredFromBackupReloadsEverything() = runTest {
+        val kept = notes.createNote("Stara treść")
+        engine.sync()
+        val backup = server.records.toMap()
+
+        val block = notes.blocks(kept).single()
+        notes.updateText(kept, block.id, "Nowsza treść", emptyList())
+        val lost = notes.createNote("Po kopii")
+        engine.sync()
+
+        server.restore(backup)
+        val offline = notes.createNote("Jeszcze niewysłana") // tej kopia nie może zgubić
+        engine.sync()
+
+        assertEquals("Stara treść", db.blocks().get(block.id)!!.text)
+        assertNull(db.notes().get(lost))
+        assertEquals(setOf(kept, offline), notes.observeNotes("").first().map { it.note.id }.toSet())
+        assertTrue(notes.observeNotes("nowsza").first().isEmpty())
+        assertEquals(1, notes.observeNotes("stara").first().size)
+
+        // Dalsza praca bez przeszkód: nowy kursor nie powoduje kolejnego pobierania od zera
+        notes.updateText(kept, block.id, "Dopisane później", emptyList())
+        engine.sync()
+        assertEquals("Dopisane później", server.records.getValue("block:${block.id}")["text"]!!.jsonPrimitive.content)
+        assertEquals(0, db.outbox().count())
+    }
+
+    @Test
     fun searchFindsWordsFromDifferentLinesAndTitle() = runTest {
         val nb = notes.createNotebook("Dom")
         val shopping = notes.createNote("Mleko\nŻółty ser\nChleb", nb)

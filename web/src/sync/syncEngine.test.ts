@@ -554,6 +554,35 @@ describe('synchronizacja klienta (api/README.md, 6.3)', () => {
     expect(await db.outbox.count()).toBeGreaterThan(0);
   });
 
+  it('serwer przywrócony z kopii: urządzenie wraca do starszych wersji, a nowsze notatki znikają', async () => {
+    const kept = await repo.createNote('Stara treść');
+    await engine.sync();
+    const backup = [...server.records.values()];
+
+    const block = (await repo.blocks(kept))[0];
+    await repo.updateText(kept, block.id, 'Nowsza treść', []);
+    const lost = await repo.createNote('Po kopii');
+    await engine.sync();
+
+    // Kopia: te same rekordy ze starszymi wersjami i przesuniętymi numerami zmian (deploy/after-restore.sql)
+    server.records.clear();
+    server.log = [];
+    server.seq += 1_000_000_000;
+    backup.forEach((r) => server.serverWrite(r));
+    server.gone = true;
+    await engine.sync();
+
+    expect(await blockTexts(kept)).toEqual(['Stara treść']);
+    expect(await db.notes.get(lost)).toBeUndefined();
+    expect((await repo.list('')).map((i) => i.title)).toEqual(['Stara treść']);
+    expect(await repo.list('nowsza')).toEqual([]);
+
+    // Dalsza praca bez przeszkód
+    await repo.updateText(kept, block.id, 'Dopisane później', []);
+    await engine.sync();
+    expect(server.records.get(block.id)?.text).toBe('Dopisane później');
+  });
+
   it('wyszukiwanie po początkach słów, bez polskich znaków', async () => {
     const a = await repo.createNote('Żółty rower');
     await repo.createNote('Zakupy');

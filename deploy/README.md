@@ -423,8 +423,28 @@ cat ~/restic-nowe.txt             # zapisz poza VPS, potem:  rm ~/restic-nowe.tx
 **Zastępuje obecną bazę i pliki** danymi z kopii. Sprawdź raz na jakiś czas, że działa (najlepiej na innym serwerze):
 
 ```bash
-cd ~/mindspen/deploy && ./restore.sh            # najnowsza kopia; ./restore.sh <id> — wybrana
+cd ~/mindspen/deploy
+./backup.sh                 # obecny stan, na wypadek powrotu (pomiń, jeśli baza jest uszkodzona)
+./restore.sh <id>           # wybrana kopia z listy `restic snapshots`; bez <id> — najnowsza
 ```
+
+Urządzenia same pobiorą potem przywrócony stan od początku (niektóre mogą poprosić o zalogowanie). **Zmiany nowsze niż
+kopia znikną także z nich** — jeśli są potrzebne, skopiuj je wcześniej poza aplikację na urządzeniu bez internetu.
+
+**Pojedyncza notatka** (gdy nie ma jej w Koszu) — kopia wczytana do osobnej bazy, bez ruszania działającej:
+
+```bash
+set -a; source <(grep -E '^RESTIC_' .env); set +a
+restic restore latest --target /tmp/kopia
+docker compose exec db createdb -U mindspen mindspen_kopia
+docker compose exec -T db pg_restore -U mindspen -d mindspen_kopia --no-owner < "$(find /tmp/kopia -name mindspen.dump)"
+docker compose exec db psql -U mindspen -d mindspen_kopia -c \
+  "SELECT note_id, data->>'text' FROM records WHERE entity = 'block' AND NOT deleted AND data->>'text' ILIKE '%szukane słowo%'"
+docker compose exec db dropdb -U mindspen mindspen_kopia && rm -r /tmp/kopia      # na koniec
+```
+
+**Nowy serwer:** zainstaluj aplikację (rozdziały 2–6) z zapisanym poza VPS plikiem `.env`, połącz rclone z tym samym
+identyfikatorem Google (8.1), zrób `./restore.sh`.
 
 ## 9. Aktualizacje
 
