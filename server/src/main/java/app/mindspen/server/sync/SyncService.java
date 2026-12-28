@@ -7,11 +7,14 @@ import java.util.UUID;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Isolation;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 import tools.jackson.databind.node.ArrayNode;
 import tools.jackson.databind.node.ObjectNode;
 import app.mindspen.server.error.ApiException;
+import app.mindspen.server.security.Caller;
 
 import static app.mindspen.server.sync.Json.F;
 
@@ -33,11 +36,16 @@ public class SyncService {
     private final SyncEngine engine;
     private final JdbcRecordStore store;
     private final JdbcClient jdbc;
+    /** Jedna migawka dla wszystkich zapytań: inaczej kursor mógłby przeskoczyć niezatwierdzone jeszcze zmiany. */
+    private final TransactionTemplate snapshot;
 
-    public SyncService(SyncEngine engine, JdbcRecordStore store, JdbcClient jdbc) {
+    public SyncService(SyncEngine engine, JdbcRecordStore store, JdbcClient jdbc, PlatformTransactionManager transactions) {
         this.engine = engine;
         this.jdbc = jdbc;
         this.store = store;
+        this.snapshot = new TransactionTemplate(transactions);
+        this.snapshot.setIsolationLevel(TransactionDefinition.ISOLATION_REPEATABLE_READ);
+        this.snapshot.setReadOnly(true);
     }
 
     @Transactional
@@ -45,15 +53,41 @@ public class SyncService {
         return engine.push(userId, changes);
     }
 
+    /** Paczka zmian i `purged_seq` z tej samej migawki. */
+    private record Page(ObjectNode response, long purged) {
+    }
+
     /**
-     * Rekordy i wpisy utraty dostępu po kursorze. Jedna migawka (REPEATABLE READ), żeby oba zapytania
-     * widziały ten sam stan — inaczej kursor mógłby przeskoczyć niezatwierdzone jeszcze zmiany.
+     * Rekordy i wpisy utraty dostępu po kursorze.
      * `countRemaining` — policz też, ile zmian zostało po tej paczce (do paska postępu; wystarczy w pierwszym żądaniu).
      */
-    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
-    public ObjectNode changes(UUID userId, long cursor, int limit, UUID notebookId, boolean countRemaining) {
+    public ObjectNode changes(Caller caller, long cursor, int limit, UUID notebookId, boolean countRemaining) {
+        Page page = snapshot.execute(tx -> readChanges(caller, cursor, limit, notebookId, countRemaining));
+        // Początek pobierania od zera: kolejne kursory tej sesji mogą być niższe niż purged_seq i nie są przeterminowane.
+        // Zapis po migawce, a przed odpowiedzią — klient nie zna kursora kolejnej paczki, dopóki się nie uda.
+        if (cursor == 0 && notebookId == null && page.response().get("hasMore").booleanValue()
+                && page.response().get("cursor").longValue() < page.purged()) {
+            jdbc.sql("update sessions set full_sync_purged_seq = ? where id = ?")
+                    .params(page.purged(), caller.sessionId()).update();
+        }
+        return page.response();
+    }
+
+    /**
+     * Czy klient mógł nie dostać usuniętych już tombstones. Nie dotyczy pobierania jednego notatnika: ono zawsze
+     * zaczyna się od zera, a usunięcia w jego trakcie klient dostaje w zwykłym pobieraniu.
+     * Nie dotyczy też pobierania od zera, które ta sesja zaczęła po ostatnim sprzątaniu.
+     */
+    private boolean isExpired(UUID sessionId, long cursor, UUID notebookId, long purged) {
+        if (notebookId != null || cursor == 0 || cursor >= purged) return false;
+        return jdbc.sql("select count(*) from sessions where id = ? and full_sync_purged_seq = ?")
+                .params(sessionId, purged).query(Long.class).single() == 0;
+    }
+
+    private Page readChanges(Caller caller, long cursor, int limit, UUID notebookId, boolean countRemaining) {
+        UUID userId = caller.userId();
         long purged = jdbc.sql("select purged_seq from sync_state where id = 1").query(Long.class).single();
-        if (cursor > 0 && cursor < purged) {
+        if (isExpired(caller.sessionId(), cursor, notebookId, purged)) {
             throw new ApiException(HttpStatus.GONE, "cursor_expired",
                     "Kursor jest zbyt stary — zsynchronizuj od początku (cursor=0)");
         }
@@ -107,17 +141,20 @@ public class SyncService {
             }
             taken++;
         }
+        boolean hasMore = i < records.size() || j < revoked.size();
+        // Klient ma już wszystko z tej migawki, a przyszłe zmiany dostaną seq > purged. Bez podniesienia kursora ktoś,
+        // kto dawno nic nie zmieniał, przy każdej synchronizacji dostawałby 410 i pobierał wszystko od nowa.
+        if (notebookId == null && !hasMore) last = Math.max(last, purged);
         ObjectNode response = F.objectNode();
         response.set("records", outRecords);
         response.set("revoked", outRevoked);
         response.put("cursor", last);
-        boolean hasMore = i < records.size() || j < revoked.size();
         response.put("hasMore", hasMore);
         if (countRemaining) response.put("remaining", hasMore ? countAfter(userId, last, notebookId) : 0);
-        return response;
+        return new Page(response, purged);
     }
 
-    /** Ile rekordów i wpisów utraty dostępu jest po kursorze (te same warunki co w {@link #changes}). */
+    /** Ile rekordów i wpisów utraty dostępu jest po kursorze (te same warunki co w {@link #readChanges}). */
     private long countAfter(UUID userId, long cursor, UUID notebookId) {
         if (notebookId != null) {
             return jdbc.sql("select count(*) from records where scope_notebook_id = ? and seq > ?")
