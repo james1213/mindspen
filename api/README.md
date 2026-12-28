@@ -246,6 +246,16 @@ Użytkownik łączy teksty i usuwa kopię albo czyści `conflictOf`.
   Gdy członkostwo zniknie (`deleted: true`) — klient kasuje lokalnie cały notatnik.
 - Serwer trzyma *tombstones* przez 90 dni. Kursor starszy niż najstarszy zachowany wpis → **`410 Gone`**:
   klient czyści lokalną bazę (zachowując niewysłane zmiany) i synchronizuje od `cursor=0`.
+  Granicą jest `purged_seq` — najwyższy `seq` usuniętych już wpisów **wszystkich** użytkowników — dlatego:
+  - Ostatnia paczka (`hasMore: false`) zwraca `cursor` nie niższy niż `purged_seq`, nawet jeśli ostatni rekord widoczny
+    dla użytkownika ma niższy `seq`. Klient ma już wtedy wszystko, a przyszłe zmiany dostaną wyższy `seq`.
+    `cursor` nie musi więc odpowiadać żadnemu rekordowi — klient tylko go zapamiętuje i odsyła.
+  - W trakcie pobierania od `cursor=0` w paczkach kursory pośrednie mogą być niższe niż `purged_seq`. Serwer pamięta
+    w sesji urządzenia, przy jakim `purged_seq` pobieranie się zaczęło, i przyjmuje je, dopóki ta wartość się nie zmieni.
+    Jeśli w międzyczasie serwer usunie kolejne wpisy (albo urządzenie zaloguje się ponownie), klient dostaje `410`
+    i zaczyna od nowa.
+  - Pobieranie jednego notatnika (`notebookId`) nigdy nie zwraca `410`: zawsze zaczyna się od zera, a usunięcia
+    w jego trakcie klient dostaje w zwykłym pobieraniu.
 
 ### 6.3 Reguły po stronie klienta
 

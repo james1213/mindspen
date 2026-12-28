@@ -41,7 +41,7 @@ public class SyncController {
         if (cursor < 0 || limit < 1 || limit > 1000) {
             throw ApiException.badRequest("validation_failed", "cursor >= 0, limit 1–1000");
         }
-        return sync.changes(Caller.from(jwt).userId(), cursor, limit, notebookId, countRemaining);
+        return sync.changes(Caller.from(jwt), cursor, limit, notebookId, countRemaining);
     }
 
     @PostMapping("/push")
