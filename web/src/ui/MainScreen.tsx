@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { repo } from '../container';
 import type { NoteFilter } from '../data/notesRepo';
+import { NEW_NOTE_SHORTCUT } from '../platform';
 import { Editor } from './editor/Editor';
 import { NotesList } from './NotesList';
 import { navigate } from './router';
@@ -116,7 +117,7 @@ export function MainScreen({ url }: { url: URL }) {
         <section className="editor empty-editor only-wide">
           <p>Wybierz notatkę z listy albo</p>
           <button type="button" className="primary" onClick={() => void newNote()}>Zacznij nową notatkę</button>
-          <p className="hint">Skrót: Ctrl+Alt+N</p>
+          <p className="hint">Skrót: {NEW_NOTE_SHORTCUT}</p>
         </section>
       )}
       {toast && (

@@ -13,7 +13,7 @@ import {
   SyncIcon, TrashIcon, UsersIcon,
 } from './icons';
 import { Menu, Modal } from './Modal';
-import { isDesktop } from '../platform';
+import { isDesktop, NEW_NOTE_SHORTCUT } from '../platform';
 import { DataFolderDialog } from './DataFolderDialog';
 import { setOnClose, useOnClose } from './DesktopShell';
 import { ImportDialog } from './ImportDialog';
@@ -165,7 +165,7 @@ export function NotesList({ filter, onFilter, selectedId, onOpen, onNew }: Props
           </button>
         )}
         {!marking && !trash && current?.role !== 'viewer' && (
-          <button type="button" className="primary new-note only-wide" onClick={onNew} title="Nowa notatka (Ctrl+Alt+N)">
+          <button type="button" className="primary new-note only-wide" onClick={onNew} title={`Nowa notatka (${NEW_NOTE_SHORTCUT})`}>
             <PlusIcon size={18} /> Nowa notatka
           </button>
         )}
