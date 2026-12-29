@@ -6,3 +6,6 @@
 *.jpg binary
 *.webp binary
 *.ico binary
+*.mindspen binary
+# Wspólne przypadki testowe: bajt w bajt
+*.enex -text

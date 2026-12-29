@@ -180,6 +180,10 @@ interface NoteDao {
     @Query("SELECT * FROM notes WHERE deleted = 0 AND trashedAt IS NOT NULL")
     suspend fun trashed(): List<NoteRecord>
 
+    /** Wszystkie notatki poza koszem. */
+    @Query("SELECT * FROM notes WHERE deleted = 0 AND trashedAt IS NULL")
+    suspend fun live(): List<NoteRecord>
+
     @Query("SELECT * FROM notes WHERE notebookId = :notebookId AND deleted = 0")
     suspend fun inNotebook(notebookId: String): List<NoteRecord>
 
@@ -239,6 +243,9 @@ interface TagDao {
     @Upsert
     suspend fun upsertAll(records: List<TagRecord>)
 
+    @Query("SELECT * FROM tags WHERE deleted = 0")
+    suspend fun all(): List<TagRecord>
+
     @Query("DELETE FROM tags WHERE id = :id")
     suspend fun delete(id: String)
 }
@@ -253,6 +260,9 @@ interface NoteTagDao {
 
     @Upsert
     suspend fun upsertAll(records: List<NoteTagRecord>)
+
+    @Query("SELECT * FROM note_tags WHERE noteId = :noteId AND deleted = 0")
+    suspend fun forNote(noteId: String): List<NoteTagRecord>
 
     @Query("DELETE FROM note_tags WHERE id = :id")
     suspend fun delete(id: String)
@@ -271,6 +281,9 @@ interface AttachmentDao {
 
     @Upsert
     suspend fun upsertAll(records: List<AttachmentRecord>)
+
+    @Query("SELECT * FROM attachments WHERE noteId = :noteId AND deleted = 0")
+    suspend fun forNote(noteId: String): List<AttachmentRecord>
 
     @Query("DELETE FROM attachments WHERE id = :id")
     suspend fun delete(id: String)

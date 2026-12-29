@@ -147,8 +147,32 @@ class LocalStore(
 
     /** Tworzy rekord lokalnie i dodaje go do outboxa (baseVersion = 0). */
     suspend fun create(entity: String, fields: JsonObject): JsonObject = db.withTransaction {
+        val record = newRecord(entity, fields, now(), userId())
+        put(record)
+        enqueue(entity, record["id"]!!.jsonPrimitive.content, 0, createPatch(entity, record))
+        record
+    }
+
+    /**
+     * Wiele nowych rekordów naraz (import): zapis zbiorczy do tabel, indeksu wyszukiwania i outboxa w jednej transakcji.
+     * Rekordy muszą być nowe (bez wpisów w outboxie), a nadrzędne — przed podrzędnymi.
+     */
+    suspend fun createMany(items: List<Pair<String, JsonObject>>) = db.withTransaction {
         val now = now()
         val me = userId()
+        var order = maxOf(db.outbox().maxCreatedAt() + 1, System.currentTimeMillis() * 1000)
+        for (chunk in items.chunked(CHUNK)) {
+            val records = chunk.map { (entity, fields) -> newRecord(entity, fields, now, me) }
+            putMany(records)
+            db.outbox().upsertAll(records.map { r ->
+                val entity = r["entity"]!!.jsonPrimitive.content
+                OutboxEntry(Ids.v7(Instant.now(clock)), entity, r["id"]!!.jsonPrimitive.content, 0, createPatch(entity, r).toString(),
+                    createdAt = order++)
+            })
+        }
+    }
+
+    private fun newRecord(entity: String, fields: JsonObject, now: String, me: String): JsonObject {
         val record = JsonObject(
             mapOf(
                 "entity" to JsonPrimitive(entity),
@@ -162,15 +186,16 @@ class LocalStore(
             ) + fields,
         )
         // Uzupełnienie wartości domyślnych przez model (np. marks = [])
-        val normalized = RecordCodec.encode(entity, RecordCodec.decode(entity, record))
-        put(normalized)
-        val allowed = PATCH_FIELDS.getValue(entity) - "deleted"
-        enqueue(entity, normalized["id"]!!.jsonPrimitive.content, 0, JsonObject(normalized.filterKeys { it in allowed }))
-        normalized
+        return RecordCodec.encode(entity, RecordCodec.decode(entity, record))
     }
 
-    /** Zmienia rekord lokalnie i scala zmianę z niewysłanym wpisem outboxa tego rekordu. */
+    private fun createPatch(entity: String, record: JsonObject): JsonObject {
+        val allowed = PATCH_FIELDS.getValue(entity) - "deleted"
+        return JsonObject(record.filterKeys { it in allowed })
+    }
+
     /**
+     * Zmienia rekord lokalnie i scala zmianę z niewysłanym wpisem outboxa tego rekordu.
      * [separate] — osobny wpis na końcu kolejki (gdy kolejność względem innych zmian ma znaczenie,
      * np. usunięcie notatnika dopiero po przeniesieniu jego notatek).
      */

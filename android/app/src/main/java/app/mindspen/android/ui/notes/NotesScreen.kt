@@ -39,6 +39,14 @@ import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Group
 import androidx.compose.material.icons.outlined.MailOutline
 import androidx.compose.material3.AlertDialog
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.material.icons.outlined.FileDownload
+import androidx.compose.material.icons.outlined.FileUpload
+import app.mindspen.android.ui.ExportDialog
+import app.mindspen.android.ui.ImportDialog
+import app.mindspen.android.ui.TransferStatusDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.FilledTonalButton
@@ -143,6 +151,10 @@ fun NotesScreen(container: AppContainer, openNote: (id: String, isNew: Boolean) 
     val current = (filter as? NoteFilter.Notebook)?.let { f -> notebooks?.firstOrNull { it.notebook.id == f.id } }
     val trash = filter == NoteFilter.Trash
     var sending by remember { mutableStateOf<Sending?>(null) }
+    /** Pliki wybrane do importu — czekają na potwierdzenie w oknie. */
+    var importing by rememberSaveable { mutableStateOf(emptyList<String>()) }
+    // Własnych rozszerzeń nie da się wskazać w wyborze plików, więc widać wszystkie; zły plik import opisze
+    val pickImport = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris -> importing = uris.map { it.toString() } }
     /** Notatnik w oknie „Usuń notatnik” — trzymany osobno, bo po usunięciu znika z listy, zanim okno się zamknie. */
     var deleting by remember { mutableStateOf<NotebookItem?>(null) }
 
@@ -194,6 +206,8 @@ fun NotesScreen(container: AppContainer, openNote: (id: String, isNew: Boolean) 
                 onCreate = { scope.launch { drawer.close() }; dialog = "create" },
                 onInvites = { scope.launch { drawer.close() }; dialog = "invites" },
                 onTheme = { scope.launch { drawer.close() }; dialog = "theme" },
+                onExport = { scope.launch { drawer.close() }; dialog = "export" },
+                onImport = { scope.launch { drawer.close() }; pickImport.launch(arrayOf("*/*")) },
                 onSignOut = { scope.launch { container.signOut() } },
             )
         },
@@ -358,6 +372,7 @@ fun NotesScreen(container: AppContainer, openNote: (id: String, isNew: Boolean) 
         "share" -> current?.let { ShareDialog(container, it) { dialog = null } }
         "invites" -> InvitesDialog(container) { dialog = null }
         "theme" -> ThemeDialog(container.theme) { dialog = null }
+        "export" -> ExportDialog(container, notebooks.orEmpty(), current?.notebook?.id) { dialog = null }
         "emptyTrash" -> BulkDialog(
             container, question = "Opróżnić kosz?", action = "Usuń na zawsze",
             text = "Wszystkie notatki z kosza zostaną usunięte na zawsze, na wszystkich urządzeniach.",
@@ -379,6 +394,8 @@ fun NotesScreen(container: AppContainer, openNote: (id: String, isNew: Boolean) 
     deleting?.let {
         DeleteNotebookDialog(container, it, onDone = { filterKey = "all" }, onSending = { s -> sending = s }, onDismiss = { deleting = null })
     }
+    if (importing.isNotEmpty()) ImportDialog(container, importing.map(Uri::parse), notebooks.orEmpty()) { importing = emptyList() }
+    TransferStatusDialog(container)
     sending?.let { SendingDialog(container, it) { sending = null } }
 }
 
@@ -460,6 +477,8 @@ private fun NotebookDrawer(
     onCreate: () -> Unit,
     onInvites: () -> Unit,
     onTheme: () -> Unit,
+    onExport: () -> Unit,
+    onImport: () -> Unit,
     onSignOut: () -> Unit,
 ) {
     val session by container.session.session.collectAsStateWithLifecycle()
@@ -504,6 +523,10 @@ private fun NotebookDrawer(
                 }
                 NavigationDrawerItem(label = { Text("Motyw") }, selected = false,
                     icon = { Icon(Icons.Outlined.Palette, null) }, onClick = onTheme)
+                NavigationDrawerItem(label = { Text("Eksport notatek") }, selected = false,
+                    icon = { Icon(Icons.Outlined.FileUpload, null) }, onClick = onExport)
+                NavigationDrawerItem(label = { Text("Import notatek") }, selected = false,
+                    icon = { Icon(Icons.Outlined.FileDownload, null) }, onClick = onImport)
                 NavigationDrawerItem(
                     label = { Text("Wyloguj (${session?.email ?: ""})", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     selected = false, icon = { Icon(Icons.AutoMirrored.Outlined.Logout, null) }, onClick = onSignOut,

@@ -1,0 +1,322 @@
+[
+ {
+  "blocks": [
+   {
+    "type": "heading",
+    "text": "Duży",
+    "marks": [],
+    "level": 1,
+    "indent": 0,
+    "checked": false,
+    "attachmentId": null
+   },
+   {
+    "type": "heading",
+    "text": "Mały",
+    "marks": [],
+    "level": 3,
+    "indent": 0,
+    "checked": false,
+    "attachmentId": null
+   },
+   {
+    "type": "paragraph",
+    "text": "Zażółć & <b> \"gęślą\" ]]> 🎄\u0001",
+    "marks": [],
+    "level": null,
+    "indent": 0,
+    "checked": false,
+    "attachmentId": null
+   },
+   {
+    "type": "paragraph",
+    "text": "",
+    "marks": [],
+    "level": null,
+    "indent": 0,
+    "checked": false,
+    "attachmentId": null
+   },
+   {
+    "type": "paragraph",
+    "text": "  wcięte  i\tpodwójne ",
+    "marks": [],
+    "level": null,
+    "indent": 0,
+    "checked": false,
+    "attachmentId": null
+   },
+   {
+    "type": "paragraph",
+    "text": "dwie\nlinie",
+    "marks": [],
+    "level": null,
+    "indent": 0,
+    "checked": false,
+    "attachmentId": null
+   }
+  ],
+  "enml": "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"no\"?><!DOCTYPE en-note SYSTEM \"http://xml.evernote.com/pub/enml2.dtd\"><en-note><h1>Duży</h1><h3>Mały</h3><div>Zażółć &amp; &lt;b&gt; &quot;gęślą&quot; ]]&gt; 🎄</div><div><br/></div><div>  wcięte  i    podwójne </div><div>dwie<br/>linie</div></en-note>"
+ },
+ {
+  "blocks": [
+   {
+    "type": "bullet",
+    "text": "a",
+    "marks": [],
+    "level": null,
+    "indent": 0,
+    "checked": false,
+    "attachmentId": null
+   },
+   {
+    "type": "bullet",
+    "text": "a1",
+    "marks": [],
+    "level": null,
+    "indent": 1,
+    "checked": false,
+    "attachmentId": null
+   },
+   {
+    "type": "numbered",
+    "text": "a1x",
+    "marks": [],
+    "level": null,
+    "indent": 2,
+    "checked": false,
+    "attachmentId": null
+   },
+   {
+    "type": "bullet",
+    "text": "b",
+    "marks": [],
+    "level": null,
+    "indent": 0,
+    "checked": false,
+    "attachmentId": null
+   },
+   {
+    "type": "numbered",
+    "text": "raz",
+    "marks": [],
+    "level": null,
+    "indent": 0,
+    "checked": false,
+    "attachmentId": null
+   },
+   {
+    "type": "numbered",
+    "text": "",
+    "marks": [],
+    "level": null,
+    "indent": 0,
+    "checked": false,
+    "attachmentId": null
+   },
+   {
+    "type": "checkbox",
+    "text": "tak",
+    "marks": [],
+    "level": null,
+    "indent": 0,
+    "checked": true,
+    "attachmentId": null
+   },
+   {
+    "type": "checkbox",
+    "text": "pod",
+    "marks": [],
+    "level": null,
+    "indent": 1,
+    "checked": false,
+    "attachmentId": null
+   },
+   {
+    "type": "checkbox",
+    "text": "głęboko",
+    "marks": [],
+    "level": null,
+    "indent": 4,
+    "checked": false,
+    "attachmentId": null
+   },
+   {
+    "type": "paragraph",
+    "text": "koniec",
+    "marks": [],
+    "level": null,
+    "indent": 0,
+    "checked": false,
+    "attachmentId": null
+   }
+  ],
+  "enml": "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"no\"?><!DOCTYPE en-note SYSTEM \"http://xml.evernote.com/pub/enml2.dtd\"><en-note><ul><li><div>a</div><ul><li><div>a1</div><ol><li><div>a1x</div></li></ol></li></ul></li><li><div>b</div></li></ul><ol><li><div>raz</div></li><li><div><br/></div></li></ol><ul style=\"--en-todo:true;\"><li style=\"--en-checked:true;\"><div>tak</div><ul style=\"--en-todo:true;\"><li style=\"--en-checked:false;\"><div>pod</div><ul><li style=\"list-style:none;\"><ul><li style=\"list-style:none;\"><ul style=\"--en-todo:true;\"><li style=\"--en-checked:false;\"><div>głęboko</div></li></ul></li></ul></li></ul></li></ul></li></ul><div>koniec</div></en-note>"
+ },
+ {
+  "blocks": [
+   {
+    "type": "quote",
+    "text": "cytat 1",
+    "marks": [],
+    "level": null,
+    "indent": 0,
+    "checked": false,
+    "attachmentId": null
+   },
+   {
+    "type": "quote",
+    "text": "",
+    "marks": [],
+    "level": null,
+    "indent": 0,
+    "checked": false,
+    "attachmentId": null
+   },
+   {
+    "type": "divider",
+    "text": "",
+    "marks": [],
+    "level": null,
+    "indent": 0,
+    "checked": false,
+    "attachmentId": null
+   },
+   {
+    "type": "code",
+    "text": "if (x) {",
+    "marks": [
+     {
+      "type": "bold",
+      "start": 0,
+      "end": 2
+     }
+    ],
+    "level": null,
+    "indent": 0,
+    "checked": false,
+    "attachmentId": null
+   },
+   {
+    "type": "code",
+    "text": "    go();",
+    "marks": [],
+    "level": null,
+    "indent": 0,
+    "checked": false,
+    "attachmentId": null
+   },
+   {
+    "type": "code",
+    "text": "",
+    "marks": [],
+    "level": null,
+    "indent": 0,
+    "checked": false,
+    "attachmentId": null
+   },
+   {
+    "type": "quote",
+    "text": "inny",
+    "marks": [],
+    "level": null,
+    "indent": 0,
+    "checked": false,
+    "attachmentId": null
+   }
+  ],
+  "enml": "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"no\"?><!DOCTYPE en-note SYSTEM \"http://xml.evernote.com/pub/enml2.dtd\"><en-note><blockquote><div>cytat 1</div><div><br/></div></blockquote><hr/><div style=\"--en-codeblock:true;box-sizing:border-box;padding:8px;font-family:Monaco,Menlo,Consolas,monospace;\"><div>if (x) {</div><div>    go();</div><div><br/></div></div><blockquote><div>inny</div></blockquote></en-note>"
+ },
+ {
+  "blocks": [
+   {
+    "type": "paragraph",
+    "text": "pogrubiony i kursywa z linkiem oraz kolory",
+    "marks": [
+     {
+      "type": "bold",
+      "start": 0,
+      "end": 20
+     },
+     {
+      "type": "italic",
+      "start": 11,
+      "end": 30
+     },
+     {
+      "type": "underline",
+      "start": 2,
+      "end": 4
+     },
+     {
+      "type": "strike",
+      "start": 3,
+      "end": 6
+     },
+     {
+      "type": "highlight",
+      "start": 12,
+      "end": 15
+     },
+     {
+      "type": "code",
+      "start": 40,
+      "end": 42
+     },
+     {
+      "type": "link",
+      "start": 13,
+      "end": 30,
+      "href": "https://example.com/?a=1&b=\"2\""
+     },
+     {
+      "type": "color",
+      "start": 5,
+      "end": 9,
+      "value": "red"
+     },
+     {
+      "type": "font",
+      "start": 5,
+      "end": 14,
+      "value": "hand"
+     },
+     {
+      "type": "size",
+      "start": 7,
+      "end": 9,
+      "value": "huge"
+     }
+    ],
+    "level": null,
+    "indent": 0,
+    "checked": false,
+    "attachmentId": null
+   }
+  ],
+  "enml": "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"no\"?><!DOCTYPE en-note SYSTEM \"http://xml.evernote.com/pub/enml2.dtd\"><en-note><div><b>po</b><b><u>g</u></b><b><u><s>r</s></u></b><b><s>u</s></b><span style=\"color:#c62828;font-family:Comic Sans MS, cursive;\"><b><s>b</s></b></span><span style=\"color:#c62828;font-family:Comic Sans MS, cursive;\"><b>i</b></span><span style=\"color:#c62828;font-family:Comic Sans MS, cursive;font-size:28px;\"><b>on</b></span><span style=\"font-family:Comic Sans MS, cursive;\"><b>y </b></span><span style=\"font-family:Comic Sans MS, cursive;\"><b><i>i</i></b></span><span style=\"font-family:Comic Sans MS, cursive;--en-highlight:yellow;background-color:#ffef9e;\"><b><i> </i></b></span><a href=\"https://example.com/?a=1&amp;b=&quot;2&quot;\"><span style=\"font-family:Comic Sans MS, cursive;--en-highlight:yellow;background-color:#ffef9e;\"><b><i>k</i></b></span><span style=\"--en-highlight:yellow;background-color:#ffef9e;\"><b><i>u</i></b></span><b><i>rsywa</i></b><i> z linkiem</i></a> oraz kolo<code>ry</code></div></en-note>"
+ },
+ {
+  "blocks": [
+   {
+    "type": "image",
+    "text": "podpis",
+    "marks": [],
+    "level": null,
+    "indent": 0,
+    "checked": false,
+    "attachmentId": "img"
+   },
+   {
+    "type": "file",
+    "text": "",
+    "marks": [],
+    "level": null,
+    "indent": 0,
+    "checked": false,
+    "attachmentId": "brak"
+   }
+  ],
+  "enml": "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"no\"?><!DOCTYPE en-note SYSTEM \"http://xml.evernote.com/pub/enml2.dtd\"><en-note><div><en-media type=\"image/png\" hash=\"00000000000000000000000000000000\"/></div><div>podpis</div><div><i>[Brak pliku: umowa &lt;1&gt;.pdf]</i></div></en-note>"
+ }
+]

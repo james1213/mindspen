@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Pliki udostępniane innym aplikacjom przez FileProvider: zdjęcie z aparatu i plik otwierany „w innej aplikacji”. -->
+<!-- Pliki udostępniane innym aplikacjom przez FileProvider: zdjęcie z aparatu, plik otwierany „w innej aplikacji” i eksport notatek (Android 8–9). -->
 <paths>
     <cache-path name="camera" path="camera/" />
     <cache-path name="open" path="open/" />
+    <cache-path name="export" path="export/" />
 </paths>

@@ -37,6 +37,10 @@ AGP 9.5, `minSdk` 26 (Android 8), `compileSdk` 37.1, Compose BOM 2026.12. Implem
   **Cofnij / Ponów** na pasku; **przeciąganie bloków** za uchwyt ⋮⋮ po lewej (biblioteka `reorderable`).
 - **Tytuł notatki** (0.4): osobne pole nad treścią (puste = pierwsza linijka jako podpowiedź; własny tytuł na liście
   i w wyszukiwaniu). Baza telefonu w wersji 3 (kolumna `notes.title`, automatyczna migracja).
+- **Eksport i import notatek** (0.9.8): ☰ → Eksport notatek / Import notatek, w tych samych formatach co w wersji webowej:
+  `.mindspen` (pełny zapis, opis: [`web/FORMAT.md`](../web/FORMAT.md)) i `.enex` (Evernote). Gotowe pliki trafiają do
+  folderu Pobrane (na Androidzie 8–9 przez „Udostępnij”). Oryginały, których nie ma w telefonie, pobiera z serwera tylko
+  na czas eksportu. Kod: `transfer/`; pliki czytane i pisane strumieniem.
 - **Motywy**: ☰ → Motyw — zgodny z systemem (domyślnie, z kolorami z tapety na Androidzie 12+), jasny, ciemny,
   sepia, czarny (OLED); zapamiętany na telefonie, działa też w szybkim zapisie.
 - **Nic nie ginie**: jeśli serwer odrzuci nową notatkę (np. brak uprawnień do notatnika), wraca ona
@@ -72,6 +76,7 @@ Wersja debug ma identyfikator `app.mindspen.android.debug` i pozwala na HTTP; we
 | `RecordsSerializationTest` | każdy rekord ze scenariuszy serwera odczytuje się i zapisuje bez utraty pól |
 | `ClientSyncTest` (Robolectric) | scalanie zmian w outboxie, `text` i `marks` zawsze razem, nowa wersja bazowa po wysyłce, niewysłane zmiany na wierzchu po pobraniu, utrata dostępu, usunięcie członkostwa, ratowanie odrzuconych notatek i bloków (bez zapętlenia, gdy serwer odrzuca wszystko), wyszukiwanie bez polskich znaków; notatniki (rola, filtr, przeniesienie, usunięcie jako ostatni wpis kolejki, niewysłany znika lokalnie), kosz i opróżnianie po 30 dniach, rola „viewer”; pliki wysyłane przed rekordem załącznika, bez ponownej wysyłki, plik za duży nie blokuje synchronizacji, usuwanie zdjęcia z załącznikiem |
 | `MarkOpsTest` | formatowanie zaznaczenia (włączanie, zdejmowanie, scalanie), linki |
+| `TransferTest` (Robolectric) | eksport i import: wspólne przypadki z `api/fixtures/transfer` (telefon i web czytają nawzajem swoje pliki, taki sam odczyt i zapis treści Evernote), pomijanie notatek, które już są, brakujące i uszkodzone pliki, przerwanie. Nowe przykłady dla testu web: `-Pfixtures.update=true` |
 | `AttachmentNamesTest` | nazwy plików załączników, adresowanie plików skrótem SHA-256 |
 | `TextEditsTest` | przesuwanie formatowania przy pisaniu, podział bloku, skróty Markdown, link zaproszenia |
 

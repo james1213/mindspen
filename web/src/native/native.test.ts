@@ -121,6 +121,17 @@ describe('format .mindspen', () => {
     expect(copy).toMatchObject({ notes: 2, skipped: 0, notebookIds: [b.inbox] });
   });
 
+  it('rozpoznaje notatkę także po tym, jak serwer zapisał datę bez milisekund', async () => {
+    const a = await account('a');
+    const id = await a.repo.createNote('Z Evernote');
+    await a.db.notes.update(id, { createdAt: '2023-01-05T08:15:00.000Z' });
+    const out = await exportToNative([a.inbox], a.deps);
+    const b = await account('b');
+    await importNoteFiles([asFile(out)], { kind: 'perFile' }, b);
+    await b.db.notes.toCollection().modify({ createdAt: '2023-01-05T08:15:00Z' }); // jak po synchronizacji
+    expect(await importNoteFiles([asFile(out)], { kind: 'perFile' }, b)).toMatchObject({ notes: 0, skipped: 1 });
+  });
+
   it('brakujący plik: zgłoszony przy eksporcie i imporcie, a w notatce zostaje informacja', async () => {
     const a = await account('a');
     const id = await a.repo.createNote('Umowa');

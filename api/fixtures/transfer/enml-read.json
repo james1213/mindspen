@@ -1,0 +1,730 @@
+[
+ {
+  "enml": "<div>Pierwsza   linia</div><div><br/></div><div>\n  Druga&nbsp;linia </div>",
+  "blocks": [
+   {
+    "type": "paragraph",
+    "text": "Pierwsza linia",
+    "marks": [],
+    "level": null,
+    "indent": 0,
+    "checked": false
+   },
+   {
+    "type": "paragraph",
+    "text": "",
+    "marks": [],
+    "level": null,
+    "indent": 0,
+    "checked": false
+   },
+   {
+    "type": "paragraph",
+    "text": "Druga linia",
+    "marks": [],
+    "level": null,
+    "indent": 0,
+    "checked": false
+   }
+  ],
+  "stats": {
+   "tables": 0,
+   "encrypted": 0
+  }
+ },
+ {
+  "enml": "Tekst<br/>po br<div>a<br/></div><div>b</div>",
+  "blocks": [
+   {
+    "type": "paragraph",
+    "text": "Tekst",
+    "marks": [],
+    "level": null,
+    "indent": 0,
+    "checked": false
+   },
+   {
+    "type": "paragraph",
+    "text": "po br",
+    "marks": [],
+    "level": null,
+    "indent": 0,
+    "checked": false
+   },
+   {
+    "type": "paragraph",
+    "text": "a",
+    "marks": [],
+    "level": null,
+    "indent": 0,
+    "checked": false
+   },
+   {
+    "type": "paragraph",
+    "text": "b",
+    "marks": [],
+    "level": null,
+    "indent": 0,
+    "checked": false
+   }
+  ],
+  "stats": {
+   "tables": 0,
+   "encrypted": 0
+  }
+ },
+ {
+  "enml": "<div><br/></div><div>x</div><div><br/></div>",
+  "blocks": [
+   {
+    "type": "paragraph",
+    "text": "x",
+    "marks": [],
+    "level": null,
+    "indent": 0,
+    "checked": false
+   }
+  ],
+  "stats": {
+   "tables": 0,
+   "encrypted": 0
+  }
+ },
+ {
+  "enml": "<p>Za&#380;&oacute;&#x142;&#263; &amp; &quot;g&#281;&#347;l&#261;&quot; &mdash; &nieznana; 🎄</p>",
+  "blocks": [
+   {
+    "type": "paragraph",
+    "text": "Zażółć & \"gęślą\" — &nieznana; 🎄",
+    "marks": [],
+    "level": null,
+    "indent": 0,
+    "checked": false
+   }
+  ],
+  "stats": {
+   "tables": 0,
+   "encrypted": 0
+  }
+ },
+ {
+  "enml": "<div>a <b>bold</b> <i>it</i> <u>u</u> <s>s</s> <a href=\"https://x.pl?a=1&amp;b=2\">link</a> <a href=\"evernote:///view/1\">wew</a></div>",
+  "blocks": [
+   {
+    "type": "paragraph",
+    "text": "a bold it u s link wew",
+    "marks": [
+     {
+      "type": "bold",
+      "start": 2,
+      "end": 6
+     },
+     {
+      "type": "italic",
+      "start": 7,
+      "end": 9
+     },
+     {
+      "type": "underline",
+      "start": 10,
+      "end": 11
+     },
+     {
+      "type": "strike",
+      "start": 12,
+      "end": 13
+     },
+     {
+      "type": "link",
+      "start": 14,
+      "end": 18,
+      "href": "https://x.pl?a=1&b=2"
+     }
+    ],
+    "level": null,
+    "indent": 0,
+    "checked": false
+   }
+  ],
+  "stats": {
+   "tables": 0,
+   "encrypted": 0
+  }
+ },
+ {
+  "enml": "<div><span style=\"color: rgb(227, 0, 0);\">red</span> <span style=\"background-color: rgb(255, 250, 165);\">hl</span> <span style=\"font-family: 'Courier New';\">mono</span> <span style=\"font-size: 24pt;\">big</span> <span style=\"font-weight: bold; color:#000000\">b</span> <font color=\"#0000ff\" size=\"1\">blue</font></div>",
+  "blocks": [
+   {
+    "type": "paragraph",
+    "text": "red hl mono big b blue",
+    "marks": [
+     {
+      "type": "color",
+      "start": 0,
+      "end": 3,
+      "value": "red"
+     },
+     {
+      "type": "highlight",
+      "start": 4,
+      "end": 6
+     },
+     {
+      "type": "font",
+      "start": 7,
+      "end": 11,
+      "value": "mono"
+     },
+     {
+      "type": "size",
+      "start": 12,
+      "end": 15,
+      "value": "huge"
+     },
+     {
+      "type": "bold",
+      "start": 16,
+      "end": 17
+     },
+     {
+      "type": "color",
+      "start": 18,
+      "end": 22,
+      "value": "blue"
+     },
+     {
+      "type": "size",
+      "start": 18,
+      "end": 22,
+      "value": "small"
+     }
+    ],
+    "level": null,
+    "indent": 0,
+    "checked": false
+   }
+  ],
+  "stats": {
+   "tables": 0,
+   "encrypted": 0
+  }
+ },
+ {
+  "enml": "<div><span style=\"color:#888\">s</span><span style=\"color:#ff8c00\">o</span><span style=\"color:rgba(24,168,65,0.9)\">g</span><span style=\"color:#7030a0\">p</span><span style=\"color:gold\">y</span><span style=\"font-size:x-large;font-family:Georgia\">h</span><span style=\"font-size:80%;font-family:Comic Sans MS\">m</span></div>",
+  "blocks": [
+   {
+    "type": "paragraph",
+    "text": "sogpyhm",
+    "marks": [
+     {
+      "type": "color",
+      "start": 0,
+      "end": 1,
+      "value": "gray"
+     },
+     {
+      "type": "color",
+      "start": 1,
+      "end": 2,
+      "value": "orange"
+     },
+     {
+      "type": "color",
+      "start": 2,
+      "end": 3,
+      "value": "green"
+     },
+     {
+      "type": "color",
+      "start": 3,
+      "end": 4,
+      "value": "purple"
+     },
+     {
+      "type": "color",
+      "start": 4,
+      "end": 5,
+      "value": "yellow"
+     },
+     {
+      "type": "font",
+      "start": 5,
+      "end": 6,
+      "value": "serif"
+     },
+     {
+      "type": "size",
+      "start": 5,
+      "end": 6,
+      "value": "huge"
+     },
+     {
+      "type": "font",
+      "start": 6,
+      "end": 7,
+      "value": "hand"
+     }
+    ],
+    "level": null,
+    "indent": 0,
+    "checked": false
+   }
+  ],
+  "stats": {
+   "tables": 0,
+   "encrypted": 0
+  }
+ },
+ {
+  "enml": "<div><en-todo checked=\"true\"/>Mleko</div><div><en-todo checked=\"false\"/>Chleb</div><div><en-todo/></div><div>przed<en-todo/>po</div>",
+  "blocks": [
+   {
+    "type": "checkbox",
+    "text": "Mleko",
+    "marks": [],
+    "level": null,
+    "indent": 0,
+    "checked": true
+   },
+   {
+    "type": "checkbox",
+    "text": "Chleb",
+    "marks": [],
+    "level": null,
+    "indent": 0,
+    "checked": false
+   },
+   {
+    "type": "checkbox",
+    "text": "",
+    "marks": [],
+    "level": null,
+    "indent": 0,
+    "checked": false
+   },
+   {
+    "type": "paragraph",
+    "text": "przed",
+    "marks": [],
+    "level": null,
+    "indent": 0,
+    "checked": false
+   },
+   {
+    "type": "checkbox",
+    "text": "po",
+    "marks": [],
+    "level": null,
+    "indent": 0,
+    "checked": false
+   }
+  ],
+  "stats": {
+   "tables": 0,
+   "encrypted": 0
+  }
+ },
+ {
+  "enml": "<ul style=\"--en-todo:true;\"><li style=\"--en-checked:true;\"><div>Zrobione</div></li><li style=\"--en-checked:false;\"><div>Do zrobienia</div></li></ul>",
+  "blocks": [
+   {
+    "type": "checkbox",
+    "text": "Zrobione",
+    "marks": [],
+    "level": null,
+    "indent": 0,
+    "checked": true
+   },
+   {
+    "type": "checkbox",
+    "text": "Do zrobienia",
+    "marks": [],
+    "level": null,
+    "indent": 0,
+    "checked": false
+   }
+  ],
+  "stats": {
+   "tables": 0,
+   "encrypted": 0
+  }
+ },
+ {
+  "enml": "<ul><li>Jeden</li><li><div>Dwa</div><ul><li>Dwa a</li><li>Dwa b<ol><li>głęboko</li></ol></li></ul></li></ul><ol><li>Pierwszy</li></ol><div>po liście</div>",
+  "blocks": [
+   {
+    "type": "bullet",
+    "text": "Jeden",
+    "marks": [],
+    "level": null,
+    "indent": 0,
+    "checked": false
+   },
+   {
+    "type": "bullet",
+    "text": "Dwa",
+    "marks": [],
+    "level": null,
+    "indent": 0,
+    "checked": false
+   },
+   {
+    "type": "bullet",
+    "text": "Dwa a",
+    "marks": [],
+    "level": null,
+    "indent": 1,
+    "checked": false
+   },
+   {
+    "type": "bullet",
+    "text": "Dwa b",
+    "marks": [],
+    "level": null,
+    "indent": 1,
+    "checked": false
+   },
+   {
+    "type": "numbered",
+    "text": "głęboko",
+    "marks": [],
+    "level": null,
+    "indent": 2,
+    "checked": false
+   },
+   {
+    "type": "numbered",
+    "text": "Pierwszy",
+    "marks": [],
+    "level": null,
+    "indent": 0,
+    "checked": false
+   },
+   {
+    "type": "paragraph",
+    "text": "po liście",
+    "marks": [],
+    "level": null,
+    "indent": 0,
+    "checked": false
+   }
+  ],
+  "stats": {
+   "tables": 0,
+   "encrypted": 0
+  }
+ },
+ {
+  "enml": "<h1>Tytuł</h1><h2>Pod</h2><h4>Mały</h4><blockquote><div>Cytat</div></blockquote><hr/><div>Koniec</div>",
+  "blocks": [
+   {
+    "type": "heading",
+    "text": "Tytuł",
+    "marks": [],
+    "level": 1,
+    "indent": 0,
+    "checked": false
+   },
+   {
+    "type": "heading",
+    "text": "Pod",
+    "marks": [],
+    "level": 2,
+    "indent": 0,
+    "checked": false
+   },
+   {
+    "type": "heading",
+    "text": "Mały",
+    "marks": [],
+    "level": 3,
+    "indent": 0,
+    "checked": false
+   },
+   {
+    "type": "quote",
+    "text": "Cytat",
+    "marks": [],
+    "level": null,
+    "indent": 0,
+    "checked": false
+   },
+   {
+    "type": "divider",
+    "text": "",
+    "marks": [],
+    "level": null,
+    "indent": 0,
+    "checked": false
+   },
+   {
+    "type": "paragraph",
+    "text": "Koniec",
+    "marks": [],
+    "level": null,
+    "indent": 0,
+    "checked": false
+   }
+  ],
+  "stats": {
+   "tables": 0,
+   "encrypted": 0
+  }
+ },
+ {
+  "enml": "<div style=\"box-sizing: border-box; font-family: Monaco, monospace; -en-codeblock: true;\"><div>if (x) {</div><div>&nbsp;&nbsp;go();</div><div><br/></div><div>}</div></div><pre>a\n  b\n</pre>",
+  "blocks": [
+   {
+    "type": "code",
+    "text": "if (x) {",
+    "marks": [],
+    "level": null,
+    "indent": 0,
+    "checked": false
+   },
+   {
+    "type": "code",
+    "text": "  go();",
+    "marks": [],
+    "level": null,
+    "indent": 0,
+    "checked": false
+   },
+   {
+    "type": "code",
+    "text": "",
+    "marks": [],
+    "level": null,
+    "indent": 0,
+    "checked": false
+   },
+   {
+    "type": "code",
+    "text": "}",
+    "marks": [],
+    "level": null,
+    "indent": 0,
+    "checked": false
+   },
+   {
+    "type": "code",
+    "text": "a",
+    "marks": [],
+    "level": null,
+    "indent": 0,
+    "checked": false
+   },
+   {
+    "type": "code",
+    "text": "  b",
+    "marks": [],
+    "level": null,
+    "indent": 0,
+    "checked": false
+   }
+  ],
+  "stats": {
+   "tables": 0,
+   "encrypted": 0
+  }
+ },
+ {
+  "enml": "<table><tbody><tr><th>Imię</th><th>Wiek</th></tr><tr><td><div>Ala</div><div>B</div></td><td>7<en-todo checked=\"true\"/></td></tr></tbody></table>",
+  "blocks": [
+   {
+    "type": "paragraph",
+    "text": "Imię | Wiek",
+    "marks": [
+     {
+      "type": "bold",
+      "start": 0,
+      "end": 4
+     },
+     {
+      "type": "bold",
+      "start": 7,
+      "end": 11
+     }
+    ],
+    "level": null,
+    "indent": 0,
+    "checked": false
+   },
+   {
+    "type": "paragraph",
+    "text": "Ala B | 7☑",
+    "marks": [],
+    "level": null,
+    "indent": 0,
+    "checked": false
+   }
+  ],
+  "stats": {
+   "tables": 1,
+   "encrypted": 0
+  }
+ },
+ {
+  "enml": "<div>Przed<en-media hash=\"ABC\" type=\"image/png\"/>po</div><en-media hash=\"def\" type=\"application/pdf\"/><en-crypt cipher=\"AES\">xx</en-crypt>",
+  "blocks": [
+   {
+    "type": "paragraph",
+    "text": "Przed",
+    "marks": [],
+    "level": null,
+    "indent": 0,
+    "checked": false
+   },
+   {
+    "type": "image",
+    "text": "",
+    "marks": [],
+    "level": null,
+    "indent": 0,
+    "checked": false,
+    "media": "abc"
+   },
+   {
+    "type": "paragraph",
+    "text": "po",
+    "marks": [],
+    "level": null,
+    "indent": 0,
+    "checked": false
+   },
+   {
+    "type": "file",
+    "text": "",
+    "marks": [],
+    "level": null,
+    "indent": 0,
+    "checked": false,
+    "media": "def"
+   },
+   {
+    "type": "paragraph",
+    "text": "🔒 Zaszyfrowany fragment z Evernote — nie da się go zaimportować",
+    "marks": [
+     {
+      "type": "italic",
+      "start": 0,
+      "end": 64
+     }
+    ],
+    "level": null,
+    "indent": 0,
+    "checked": false
+   }
+  ],
+  "stats": {
+   "tables": 0,
+   "encrypted": 1
+  }
+ },
+ {
+  "enml": "<div>niezamknięte <b>pogrubienie<i>x</div><!-- komentarz --><script>zły()</script><div title=\"a>b\">ok < 5</div>",
+  "blocks": [
+   {
+    "type": "paragraph",
+    "text": "niezamknięte pogrubieniex",
+    "marks": [
+     {
+      "type": "bold",
+      "start": 13,
+      "end": 25
+     },
+     {
+      "type": "italic",
+      "start": 24,
+      "end": 25
+     }
+    ],
+    "level": null,
+    "indent": 0,
+    "checked": false
+   },
+   {
+    "type": "paragraph",
+    "text": "ok < 5",
+    "marks": [],
+    "level": null,
+    "indent": 0,
+    "checked": false
+   }
+  ],
+  "stats": {
+   "tables": 0,
+   "encrypted": 0
+  }
+ },
+ {
+  "enml": "<div><strong>S</strong><em>E</em><del>D</del><ins>I</ins><code>c</code><mark>m</mark><small>s</small><big>b</big><span style=\"text-decoration: underline line-through\">ul</span></div>",
+  "blocks": [
+   {
+    "type": "paragraph",
+    "text": "SEDIcmsbul",
+    "marks": [
+     {
+      "type": "bold",
+      "start": 0,
+      "end": 1
+     },
+     {
+      "type": "italic",
+      "start": 1,
+      "end": 2
+     },
+     {
+      "type": "strike",
+      "start": 2,
+      "end": 3
+     },
+     {
+      "type": "underline",
+      "start": 3,
+      "end": 4
+     },
+     {
+      "type": "code",
+      "start": 4,
+      "end": 5
+     },
+     {
+      "type": "highlight",
+      "start": 5,
+      "end": 6
+     },
+     {
+      "type": "size",
+      "start": 6,
+      "end": 7,
+      "value": "small"
+     },
+     {
+      "type": "size",
+      "start": 7,
+      "end": 8,
+      "value": "large"
+     },
+     {
+      "type": "strike",
+      "start": 8,
+      "end": 10
+     },
+     {
+      "type": "underline",
+      "start": 8,
+      "end": 10
+     }
+    ],
+    "level": null,
+    "indent": 0,
+    "checked": false
+   }
+  ],
+  "stats": {
+   "tables": 0,
+   "encrypted": 0
+  }
+ }
+]

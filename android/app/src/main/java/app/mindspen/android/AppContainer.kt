@@ -21,6 +21,9 @@ import app.mindspen.android.data.NotesRepository
 import app.mindspen.android.sync.SyncEngine
 import app.mindspen.android.sync.SyncScheduler
 import app.mindspen.android.sync.SyncSocket
+import app.mindspen.android.transfer.NotesExporter
+import app.mindspen.android.transfer.NotesImporter
+import app.mindspen.android.transfer.TransferManager
 import java.util.concurrent.TimeUnit
 
 /** Ręczne „wstrzykiwanie zależności” — jedna instancja na aplikację. */
@@ -42,6 +45,14 @@ class AppContainer(context: Context) {
     val sync = SyncEngine(store, api, { session.current()?.userId }, { session.current()?.inboxNotebookId }, blobs::file)
     val scheduler = SyncScheduler(context, scope)
     val notes = NotesRepository(store, { session.current()?.inboxNotebookId }, { session.current()?.userId }) { scheduler.requestSoon() }
+    private val transferDir = java.io.File(context.cacheDir, "transfer")
+    /** Eksport i import notatek (.mindspen, .enex). */
+    val transfer = TransferManager(
+        context, scope,
+        NotesExporter(db, notes, blobs, transferDir, BuildConfig.VERSION_NAME, api::downloadBlob),
+        NotesImporter(db, notes, blobs, importer, transferDir),
+        transferDir,
+    )
     val socket = SyncSocket(http, session, api, scheduler, scope)
 
     private val downloads = mutableMapOf<String, Deferred<java.io.File>>()
@@ -78,6 +89,7 @@ class AppContainer(context: Context) {
 
     /** Wylogowanie usuwa z telefonu wszystkie dane konta. */
     suspend fun signOut() {
+        transfer.stop()
         socket.disconnect()
         scheduler.cancelAll()
         api.logout()

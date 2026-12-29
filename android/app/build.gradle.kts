@@ -15,8 +15,8 @@ android {
         applicationId = "app.mindspen.android"
         minSdk = 26
         targetSdk = 36
-        versionCode = 16
-        versionName = "0.9.4"
+        versionCode = 17
+        versionName = "0.9.8"
     }
 
     // Podpis wersji release (opcjonalny): ścieżka i hasła w ~/.gradle/gradle.properties, nigdy w repozytorium:
@@ -69,6 +69,8 @@ android {
                 // Wspólne przypadki testowe z kontraktu API
                 it.systemProperty("fixtures.dir", rootProject.file("../api/fixtures").absolutePath)
                 it.inputs.dir(rootProject.file("../api/fixtures"))
+                // Zapis przykładów dla testu web: -Pfixtures.update=true (TransferTest.filesForWebApp)
+                it.systemProperty("fixtures.update", providers.gradleProperty("fixtures.update").getOrElse("false"))
             }
         }
     }

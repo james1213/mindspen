@@ -6,6 +6,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import java.text.Collator
+import java.time.Instant
 import java.util.Locale
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -19,7 +20,6 @@ import app.mindspen.android.core.FractionalIndex
 import app.mindspen.android.core.Ids
 import app.mindspen.android.core.TextFold
 
-/** Operacje na notatkach dla interfejsu. Każda zmiana zapisuje się lokalnie i trafia do outboxa. */
 /** Moja rola w notatniku (api/README.md, rozdział 5). */
 enum class Role { OWNER, EDITOR, VIEWER }
 
@@ -43,6 +43,24 @@ sealed interface NoteFilter {
     data object Trash : NoteFilter
 }
 
+/** Notatka z importu (Evernote albo plik .mindspen). */
+data class ImportedNote(
+    val notebookId: String, val title: String?, val pinned: Boolean, val createdAt: Instant?, val editedAt: Instant?,
+    val tags: List<String>, val blocks: List<ImportedBlock>,
+)
+
+/** Linia notatki z importu; [file] — załącznik (plik już zapisany w telefonie i dodany do wysyłki). */
+data class ImportedBlock(
+    val type: String, val text: String = "", val marks: List<Mark> = emptyList(), val level: Int? = null, val indent: Int = 0,
+    val checked: Boolean = false, val language: String? = null,
+    /** Numer grupy w notatce: sąsiednie linie z tym samym numerem to jeden przesuwany blok. */
+    val group: Long? = null,
+    /** Kopia konfliktowa: numer linii (od 0), której dotyczy. */
+    val conflictOf: Int? = null,
+    val file: ImportedFile? = null,
+)
+
+/** Operacje na notatkach dla interfejsu. Każda zmiana zapisuje się lokalnie i trafia do outboxa. */
 class NotesRepository(
     private val store: LocalStore,
     private val inboxNotebookId: () -> String?,
@@ -92,10 +110,10 @@ class NotesRepository(
             note == null || note.trashedAt != null || notebooks.firstOrNull { it.notebook.id == note.notebookId }?.canEdit != true
         }
 
-    suspend fun createNotebook(name: String): String {
+    suspend fun createNotebook(name: String, icon: String? = null): String {
         val id = Ids.v7()
         // ownerId ustawia serwer (nie ma go w łatce) — lokalnie potrzebny od razu, żeby znać swoją rolę
-        store.create("notebook", obj("id" to id, "kind" to "regular", "name" to name.trim(), "icon" to null,
+        store.create("notebook", obj("id" to id, "kind" to "regular", "name" to name.trim(), "icon" to icon,
             "ownerId" to (userId() ?: "")))
         onChange()
         return id
@@ -331,6 +349,54 @@ class NotesRepository(
             store.deleteNoteLocally(noteId)
         }
     }
+
+    /**
+     * Paczka zaimportowanych notatek jednym zapisem zbiorczym: notatki z oryginalnymi datami, linie, załączniki i tagi
+     * (istniejące o tej samej nazwie są używane ponownie). Nie uruchamia synchronizacji — po imporcie wywołaj [changed].
+     */
+    suspend fun importNotes(notes: List<ImportedNote>) = db.withTransaction {
+        val me = userId() ?: ""
+        val now = store.now()
+        val items = mutableListOf<Pair<String, JsonObject>>()
+        val tags = db.tags().all().associate { it.name.lowercase() to it.id }.toMutableMap()
+        for (note in notes) {
+            val id = Ids.v7()
+            val createdAt = note.createdAt?.toString() ?: now
+            items += "note" to obj("id" to id, "notebookId" to note.notebookId, "title" to note.title, "pinned" to note.pinned,
+                "createdAt" to createdAt, "editedAt" to (note.editedAt?.toString() ?: createdAt))
+            val lines = note.blocks.ifEmpty { listOf(ImportedBlock("paragraph")) }
+            val lineIds = lines.map { Ids.v7() }
+            val groups = mutableMapOf<Long, String>()
+            var position: String? = null
+            lines.forEachIndexed { i, b ->
+                position = FractionalIndex.keyBetween(position, null)
+                val attachmentId = b.file?.let { Ids.v7() }
+                b.file?.let { f ->
+                    items += "attachment" to obj("id" to attachmentId, "noteId" to id, "sha256" to f.sha256, "mimeType" to f.mimeType,
+                        "fileName" to f.fileName, "size" to f.size, "width" to f.width, "height" to f.height,
+                        "thumbnailSha256" to f.thumbnailSha256, "createdAt" to createdAt)
+                }
+                items += "block" to obj(
+                    "id" to lineIds[i], "noteId" to id, "position" to position, "createdAt" to createdAt,
+                    "type" to (b.file?.let { if (it.isImage) "image" else "file" } ?: b.type), "text" to b.text,
+                    "marks" to AppJson.encodeToJsonElement(b.marks), "level" to b.level, "indent" to b.indent, "checked" to b.checked,
+                    "language" to b.language, "attachmentId" to attachmentId,
+                    "groupId" to b.group?.let { groups.getOrPut(it) { Ids.v7() } }, "conflictOf" to b.conflictOf?.let(lineIds::getOrNull),
+                )
+            }
+            for (name in note.tags.map { it.trim().take(100) }.filter { it.isNotEmpty() }.distinctBy { it.lowercase() }) {
+                val tagId = tags.getOrPut(name.lowercase()) {
+                    // ownerId ustawia serwer — lokalnie potrzebny od razu (jak przy notatniku)
+                    Ids.v7().also { items += "tag" to obj("id" to it, "ownerId" to me, "name" to name) }
+                }
+                items += "noteTag" to obj("id" to Ids.noteTag(id, tagId), "ownerId" to me, "noteId" to id, "tagId" to tagId)
+            }
+        }
+        store.createMany(items)
+    }
+
+    /** Daje znać, że dane się zmieniły (uruchamia synchronizację) — np. po zakończeniu importu. */
+    fun changed() = onChange()
 
     private suspend fun touch(noteId: String) {
         store.update("note", noteId, obj("editedAt" to store.now()))

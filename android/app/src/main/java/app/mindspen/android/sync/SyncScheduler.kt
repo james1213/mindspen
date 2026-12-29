@@ -9,11 +9,13 @@ import androidx.work.ExistingWorkPolicy
 import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.PeriodicWorkRequestBuilder
+import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import app.mindspen.android.MindsPenApp
 import app.mindspen.android.data.NotesRepository
@@ -38,12 +40,24 @@ class SyncScheduler(private val context: Context, private val scope: CoroutineSc
         }
     }
 
+    /**
+     * Synchronizuje od razu. Po nieudanych próbach WorkManager czeka coraz dłużej (do kilku godzin), a praca dopisana do
+     * kolejki czekałaby razem z nim — dlatego czekającą próbę zastępujemy, a dopisujemy się tylko do trwającej.
+     */
     fun syncNow() {
+        scope.launch {
+            val manager = WorkManager.getInstance(context)
+            val running = manager.getWorkInfosForUniqueWorkFlow(WORK).first().any { it.state == WorkInfo.State.RUNNING }
+            enqueue(manager, if (running) ExistingWorkPolicy.APPEND_OR_REPLACE else ExistingWorkPolicy.REPLACE)
+        }
+    }
+
+    private fun enqueue(manager: WorkManager, policy: ExistingWorkPolicy) {
         val request = OneTimeWorkRequestBuilder<SyncWorker>()
             .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
             .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 10, TimeUnit.SECONDS)
             .build()
-        WorkManager.getInstance(context).enqueueUniqueWork(WORK, ExistingWorkPolicy.APPEND_OR_REPLACE, request)
+        manager.enqueueUniqueWork(WORK, policy, request)
     }
 
     fun schedulePeriodic() {

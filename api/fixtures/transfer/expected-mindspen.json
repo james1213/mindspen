@@ -1,0 +1,345 @@
+{
+ "notebooks": [
+  "Skrzynka",
+  "Dom i ogród",
+  "Pusty"
+ ],
+ "notes": [
+  {
+   "notebook": "Dom i ogród",
+   "title": "Własny & tytuł",
+   "pinned": true,
+   "createdAt": 1672906500000,
+   "editedAt": 1676055601000,
+   "tags": [
+    "dom",
+    "Żółty"
+   ],
+   "blocks": [
+    {
+     "type": "bullet",
+     "text": "a",
+     "marks": [],
+     "level": null,
+     "indent": 0,
+     "checked": false,
+     "language": null,
+     "group": null,
+     "conflictOf": null,
+     "file": null
+    },
+    {
+     "type": "bullet",
+     "text": "a1",
+     "marks": [],
+     "level": null,
+     "indent": 1,
+     "checked": false,
+     "language": null,
+     "group": null,
+     "conflictOf": null,
+     "file": null
+    },
+    {
+     "type": "numbered",
+     "text": "a1x",
+     "marks": [],
+     "level": null,
+     "indent": 2,
+     "checked": false,
+     "language": null,
+     "group": null,
+     "conflictOf": null,
+     "file": null
+    },
+    {
+     "type": "bullet",
+     "text": "b",
+     "marks": [],
+     "level": null,
+     "indent": 0,
+     "checked": false,
+     "language": null,
+     "group": null,
+     "conflictOf": null,
+     "file": null
+    },
+    {
+     "type": "numbered",
+     "text": "raz",
+     "marks": [],
+     "level": null,
+     "indent": 0,
+     "checked": false,
+     "language": null,
+     "group": null,
+     "conflictOf": null,
+     "file": null
+    },
+    {
+     "type": "numbered",
+     "text": "",
+     "marks": [],
+     "level": null,
+     "indent": 0,
+     "checked": false,
+     "language": null,
+     "group": null,
+     "conflictOf": null,
+     "file": null
+    },
+    {
+     "type": "checkbox",
+     "text": "tak",
+     "marks": [],
+     "level": null,
+     "indent": 0,
+     "checked": true,
+     "language": null,
+     "group": null,
+     "conflictOf": null,
+     "file": null
+    },
+    {
+     "type": "checkbox",
+     "text": "pod",
+     "marks": [],
+     "level": null,
+     "indent": 1,
+     "checked": false,
+     "language": null,
+     "group": null,
+     "conflictOf": null,
+     "file": null
+    },
+    {
+     "type": "checkbox",
+     "text": "głęboko",
+     "marks": [],
+     "level": null,
+     "indent": 4,
+     "checked": false,
+     "language": null,
+     "group": null,
+     "conflictOf": null,
+     "file": null
+    },
+    {
+     "type": "paragraph",
+     "text": "koniec",
+     "marks": [],
+     "level": null,
+     "indent": 0,
+     "checked": false,
+     "language": null,
+     "group": null,
+     "conflictOf": null,
+     "file": null
+    },
+    {
+     "type": "paragraph",
+     "text": "pogrubiony i kursywa z linkiem oraz kolory",
+     "marks": [
+      {
+       "type": "bold",
+       "start": 0,
+       "end": 20
+      },
+      {
+       "type": "underline",
+       "start": 2,
+       "end": 4
+      },
+      {
+       "type": "strike",
+       "start": 3,
+       "end": 6
+      },
+      {
+       "type": "color",
+       "start": 5,
+       "end": 9,
+       "value": "red"
+      },
+      {
+       "type": "font",
+       "start": 5,
+       "end": 14,
+       "value": "hand"
+      },
+      {
+       "type": "size",
+       "start": 7,
+       "end": 9,
+       "value": "huge"
+      },
+      {
+       "type": "italic",
+       "start": 11,
+       "end": 30
+      },
+      {
+       "type": "highlight",
+       "start": 12,
+       "end": 15
+      },
+      {
+       "type": "link",
+       "start": 13,
+       "end": 30,
+       "href": "https://example.com/?a=1&b=\"2\""
+      },
+      {
+       "type": "code",
+       "start": 40,
+       "end": 42
+      }
+     ],
+     "level": null,
+     "indent": 0,
+     "checked": false,
+     "language": null,
+     "group": null,
+     "conflictOf": null,
+     "file": null
+    },
+    {
+     "type": "file",
+     "text": "",
+     "marks": [],
+     "level": null,
+     "indent": 0,
+     "checked": false,
+     "language": null,
+     "group": null,
+     "conflictOf": null,
+     "file": {
+      "sha256": "9c41905bb4321dc4fb6250dac49d7324c70eea8e237e9c250c4dd68cb97c406e",
+      "mimeType": "application/pdf",
+      "fileName": "umowa & aneks.pdf",
+      "size": 13,
+      "width": null,
+      "height": null,
+      "thumbnail": null
+     }
+    },
+    {
+     "type": "code",
+     "text": "  kod",
+     "marks": [],
+     "level": null,
+     "indent": 0,
+     "checked": false,
+     "language": null,
+     "group": null,
+     "conflictOf": null,
+     "file": null
+    }
+   ]
+  },
+  {
+   "notebook": "Skrzynka",
+   "title": null,
+   "pinned": false,
+   "createdAt": 1709287200123,
+   "editedAt": 1709373600456,
+   "tags": [
+    "a, b"
+   ],
+   "blocks": [
+    {
+     "type": "paragraph",
+     "text": "Zwykła 🎄 linia",
+     "marks": [],
+     "level": null,
+     "indent": 0,
+     "checked": false,
+     "language": null,
+     "group": null,
+     "conflictOf": null,
+     "file": null
+    },
+    {
+     "type": "paragraph",
+     "text": "blok 1",
+     "marks": [],
+     "level": null,
+     "indent": 0,
+     "checked": false,
+     "language": null,
+     "group": 0,
+     "conflictOf": null,
+     "file": null
+    },
+    {
+     "type": "checkbox",
+     "text": "blok 2",
+     "marks": [],
+     "level": null,
+     "indent": 0,
+     "checked": true,
+     "language": null,
+     "group": 0,
+     "conflictOf": null,
+     "file": null
+    },
+    {
+     "type": "code",
+     "text": "int x;",
+     "marks": [],
+     "level": null,
+     "indent": 0,
+     "checked": false,
+     "language": "java",
+     "group": null,
+     "conflictOf": null,
+     "file": null
+    },
+    {
+     "type": "paragraph",
+     "text": "inna wersja",
+     "marks": [],
+     "level": null,
+     "indent": 0,
+     "checked": false,
+     "language": null,
+     "group": null,
+     "conflictOf": 0,
+     "file": null
+    },
+    {
+     "type": "image",
+     "text": "podpis",
+     "marks": [],
+     "level": null,
+     "indent": 0,
+     "checked": false,
+     "language": null,
+     "group": null,
+     "conflictOf": null,
+     "file": {
+      "sha256": "bc34da44d8b873c07e3c8368e03c51fe4f7ad0dfdd9dec5083b0ad4ddb76c891",
+      "mimeType": "image/webp",
+      "fileName": "kot.webp",
+      "size": 9,
+      "width": 800,
+      "height": 600,
+      "thumbnail": "dab3b43db926d232420b035286f6e1f73cf62a799ff33413015ec9ebaea90fdc"
+     }
+    },
+    {
+     "type": "paragraph",
+     "text": "inny blok",
+     "marks": [],
+     "level": null,
+     "indent": 0,
+     "checked": false,
+     "language": null,
+     "group": 1,
+     "conflictOf": null,
+     "file": null
+    }
+   ]
+  }
+ ]
+}

@@ -62,10 +62,11 @@ export async function existingNotes(db: AppDb, repo: NotesRepo): Promise<(n: Nat
   const live = await db.notes.filter((n) => !n.deleted && n.trashedAt === null).toArray();
   const ids = new Set(live.map((n) => n.id));
   const keys = new Set<string>();
-  for (const n of live) keys.add(`${n.createdAt}|${await repo.noteTitle(n)}`);
+  // Chwila jako liczba: ta sama data bywa zapisana jako „…:05.000Z” i „…:05Z” (tak odsyła ją serwer)
+  for (const n of live) keys.add(`${Date.parse(n.createdAt)}|${await repo.noteTitle(n)}`);
   const title = (n: NativeNote) =>
     describeNote(n.title ?? null, n.blocks.map((b) => ({ type: b.type ?? 'paragraph', text: b.text ?? '' }))).title;
-  return (n) => ids.has(n.id) || keys.has(`${n.createdAt}|${title(n)}`);
+  return (n) => ids.has(n.id) || keys.has(`${Date.parse(n.createdAt)}|${title(n)}`);
 }
 
 /** Zapisuje załącznik bez żadnych zmian (importFile zmniejszyłby zdjęcie jeszcze raz) i dodaje do wysyłki. */

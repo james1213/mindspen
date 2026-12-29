@@ -12,6 +12,8 @@ import androidx.exifinterface.media.ExifInterface
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
+import java.io.File
+import java.io.InputStream
 import kotlin.math.max
 
 /** Plik gotowy do dołączenia: zapisany w telefonie i czekający na wysyłkę. */
@@ -55,23 +57,33 @@ class AttachmentImporter(private val resolver: ContentResolver, private val blob
         val (name, declaredSize) = describe(uri)
         if (declaredSize != null && declaredSize > MAX_FILE_SIZE) throw FileTooLargeException()
         val mime = resolver.getType(uri) ?: "application/octet-stream"
-        val image = if (mime.startsWith("image/")) prepareImage(uri, mime, declaredSize) else null
+        store(name, mime, declaredSize) { resolver.openInputStream(uri) }
+    }
+
+    /** Plik z importu notatek (np. załącznik z Evernote) — te same zasady co dla pliku wybranego w telefonie. */
+    suspend fun import(file: File, name: String?, mimeType: String): ImportedFile = withContext(Dispatchers.IO) {
+        if (file.length() > MAX_FILE_SIZE) throw FileTooLargeException()
+        store(name, mimeType, file.length()) { file.inputStream() }
+    }
+
+    private suspend fun store(name: String?, mime: String, declaredSize: Long?, open: () -> InputStream?): ImportedFile {
+        val image = if (mime.startsWith("image/")) prepareImage(mime, declaredSize, open) else null
         val result = if (image != null) {
-            val (sha, size) = image.data?.let { blobs.write(it) } ?: copy(uri)
+            val (sha, size) = image.data?.let { blobs.write(it) } ?: copy(open)
             val thumb = image.thumbnail?.let { blobs.write(it).first }
             ImportedFile(true, sha, image.mimeType, fileNameFor(name, image.mimeType, true), size, image.width, image.height, thumb)
         } else {
-            val (sha, size) = copy(uri)
+            val (sha, size) = copy(open)
             ImportedFile(false, sha, mime, fileNameFor(name, mime, false), size, null, null, null)
         }
         val now = System.currentTimeMillis()
         db.uploads().upsert(PendingUpload(result.sha256, now))
         result.thumbnailSha256?.let { db.uploads().upsert(PendingUpload(it, now)) }
-        result
+        return result
     }
 
-    private fun copy(uri: Uri): Pair<String, Long> =
-        resolver.openInputStream(uri)?.use { blobs.write(it, MAX_FILE_SIZE) } ?: error("Nie można odczytać pliku")
+    private fun copy(open: () -> InputStream?): Pair<String, Long> =
+        open()?.use { blobs.write(it, MAX_FILE_SIZE) } ?: error("Nie można odczytać pliku")
 
     private fun describe(uri: Uri): Pair<String?, Long?> {
         resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use { c ->
@@ -87,19 +99,19 @@ class AttachmentImporter(private val resolver: ContentResolver, private val blob
     /** `data` = null: oryginał zostaje bez zmian (kopiujemy plik). */
     private class Prepared(val data: ByteArray?, val mimeType: String, val width: Int, val height: Int, val thumbnail: ByteArray?)
 
-    private fun prepareImage(uri: Uri, mime: String, declaredSize: Long?): Prepared? {
+    private fun prepareImage(mime: String, declaredSize: Long?, open: () -> InputStream?): Prepared? {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         // W trybie inJustDecodeBounds decodeStream zawsze zwraca null — liczą się tylko wypełnione wymiary
-        resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+        open()?.use { BitmapFactory.decodeStream(it, null, bounds) }
         if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null // np. format, którego telefon nie odczyta
-        val rotation = resolver.openInputStream(uri)?.use { exifRotation(it) } ?: 0
+        val rotation = open()?.use { exifRotation(it) } ?: 0
         val (w, h) = if (rotation % 180 == 0) bounds.outWidth to bounds.outHeight else bounds.outHeight to bounds.outWidth
         val longest = max(w, h)
         val keep = mime in KEEP_AS_IS_TYPES && longest <= MAX_SIDE && (declaredSize ?: Long.MAX_VALUE) <= KEEP_AS_IS_MAX_BYTES
 
         // Dekodujemy od razu w zmniejszonej rozdzielczości (potęga 2), żeby nie zabrakło pamięci przy zdjęciach 50 Mpx
         val decode = BitmapFactory.Options().apply { inSampleSize = sampleSize(longest, MAX_SIDE) }
-        val decoded = resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, decode) } ?: return null
+        val decoded = open()?.use { BitmapFactory.decodeStream(it, null, decode) } ?: return null
         val full = scaleAndRotate(decoded, if (keep) longest else MAX_SIDE, rotation)
         try {
             val data = if (keep) null else jpeg(full, 85)
@@ -118,7 +130,7 @@ class AttachmentImporter(private val resolver: ContentResolver, private val blob
         }
     }
 
-    private fun exifRotation(input: java.io.InputStream): Int = when (
+    private fun exifRotation(input: InputStream): Int = when (
         runCatching { ExifInterface(input).getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL) }
             .getOrDefault(ExifInterface.ORIENTATION_NORMAL)
     ) {

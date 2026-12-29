@@ -68,4 +68,5 @@ Notatek z kosza, listy osób z dostępem do wspólnych notatników i ustawień u
 - Pliki są sprawdzane skrótem SHA-256; w miejscu brakującego zostaje linia „[Brak pliku: nazwa]”.
 - Wartości spoza dozwolonych zakresów są poprawiane albo pomijane, a uszkodzone notatki — zgłaszane.
 
-Kod: `src/native/` (format, eksport, import), `src/core/zip.ts`.
+Kod: web — `src/native/`, `src/core/zip.ts`; Android — `transfer/` (`NativeFormat.kt`, `NotesExporter.kt`, `NotesImporter.kt`).
+Wspólne przypadki testowe obu aplikacji: [`../api/fixtures/transfer`](../api/fixtures/transfer).
