@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
 import type { MarkType } from '../../data/records';
 import { openExternal } from '../../platform';
+import { pressedAction, pressedCombo } from '../../shortcuts';
 import { BlockView, type UnitProps } from './BlockView';
 import { DragHandle } from './DragHandle';
 import {
@@ -23,11 +24,12 @@ interface Props {
   readOnly: boolean;
   drop: DropTarget | null;
   onFileErrors: (errors: string[]) => void;
-  /** Ctrl+K — okno linku dla zaznaczenia. */
+  /** Skrót „Link” — okno linku dla zaznaczenia. */
   onLink: (r: DocSelection) => void;
 }
 
-const MARK_KEYS: Record<string, MarkType> = { b: 'bold', i: 'italic', u: 'underline' };
+/** Skróty, na które przeglądarka reaguje sama — po zmianie na inny stary nie może już nic robić. */
+const BROWSER_KEYS = new Set(['Ctrl+B', 'Ctrl+I', 'Ctrl+U', 'Ctrl+Z', 'Ctrl+Y', 'Ctrl+Shift+Z']);
 const FORMAT_INPUTS: Record<string, MarkType> = {
   formatBold: 'bold', formatItalic: 'italic', formatUnderline: 'underline', formatStrikeThrough: 'strike',
 };
@@ -164,20 +166,22 @@ export function NoteDocument({ model, mode, readOnly, drop, onFileErrors, onLink
     const r = selection();
     if (!r) return;
     const mod = e.ctrlKey || e.metaKey;
-    const key = e.key.toLowerCase();
     const cross = r.startId !== r.endId;
     const b = model.block(r.startId);
     if (!b) return;
-    if (mod && !e.altKey && (key === 'z' || key === 'y')) {
+    const action = pressedAction(e);
+    if (action && action !== 'newNote') { // nową notatkę obsługuje MainScreen
+      const indent = action === 'indent' || action === 'outdent';
+      if (indent && !LIST_TYPES.has(b.type)) return; // Tab poza listą przechodzi dalej, jak wszędzie
       e.preventDefault();
-      if (key === 'y' || e.shiftKey) model.redo();
-      else model.undo();
-    } else if (mod && !e.altKey && !e.shiftKey && key === 'k') {
+      if (indent) model.setIndent(b.id, b.indent + (action === 'indent' ? 1 : -1));
+      else if (action === 'undo') model.undo();
+      else if (action === 'redo') model.redo();
+      else if (action === 'link') onLink(r);
+      else if (action === 'moveUp' || action === 'moveDown') model.moveBy(r.startId, action === 'moveUp' ? -1 : 1);
+      else model.toggleMarkRange(r, action);
+    } else if (BROWSER_KEYS.has(pressedCombo(e) ?? '')) {
       e.preventDefault();
-      onLink(r);
-    } else if (e.altKey && e.shiftKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
-      e.preventDefault();
-      model.moveBy(r.startId, e.key === 'ArrowUp' ? -1 : 1);
     } else if (e.key === 'Enter' && !mod && !e.altKey) {
       e.preventDefault();
       if (cross) model.replaceRange(r, '\n');
@@ -192,15 +196,6 @@ export function NoteDocument({ model, mode, readOnly, drop, onFileErrors, onLink
     } else if (e.key === 'Delete' && !mod && r.start === b.text.length && r.end === r.start) {
       e.preventDefault();
       model.deleteAtEnd(b.id);
-    } else if (e.key === 'Tab' && LIST_TYPES.has(b.type)) {
-      e.preventDefault();
-      model.setIndent(b.id, b.indent + (e.shiftKey ? -1 : 1));
-    } else if (mod && !e.altKey && !e.shiftKey && MARK_KEYS[key]) {
-      e.preventDefault();
-      model.toggleMarkRange(r, MARK_KEYS[key]);
-    } else if (mod && e.shiftKey && key === 'x') {
-      e.preventDefault();
-      model.toggleMarkRange(r, 'strike');
     } else if (e.key === 'ArrowUp' && !e.shiftKey && !mod) {
       // Pierwsza linia notatki — strzałka w górę przechodzi do tytułu
       const first = model.blocks.find((x) => !NON_TEXT_TYPES.has(x.type));

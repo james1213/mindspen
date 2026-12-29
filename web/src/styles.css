@@ -368,6 +368,19 @@ a { color: var(--accent); }
 .check-row input { width: 18px; height: 18px; margin: 0; flex: none; accent-color: var(--accent); }
 .import-progress { width: 100%; height: 10px; accent-color: var(--accent); }
 .import-problems { margin: 0; padding-left: 1.2em; max-height: 160px; overflow-y: auto; font-size: .875rem; color: var(--muted); }
+.shortcut-list { list-style: none; margin: 0; padding: 0; }
+.shortcut-list h3 { margin: 8px 0 2px; font-size: .8125rem; font-weight: 600; color: var(--muted); }
+.shortcut-list li { border-bottom: 1px solid var(--line); padding: 4px 0; }
+.shortcut-row { display: flex; align-items: center; gap: 8px; min-height: 36px; }
+.shortcut-row > span:first-child { flex: 1; }
+.keys {
+  border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--text); padding: 5px 10px;
+  font-size: .875rem; min-width: 110px; text-align: center; white-space: nowrap;
+}
+button.keys:hover { border-color: var(--accent); }
+.keys.off { color: var(--muted); }
+.keys.recording { outline: 2px solid var(--accent); outline-offset: -1px; color: var(--accent); }
+.shortcut-list .error { font-size: .875rem; padding-bottom: 4px; }
 .modal-actions { display: flex; justify-content: flex-end; gap: 8px; }
 .modal-actions button:not(.primary) { border: 0; background: transparent; padding: 10px 14px; border-radius: 10px; }
 .modal-actions button:not(.primary):hover { background: var(--bg); }

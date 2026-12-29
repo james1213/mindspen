@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
 import { scheduler, session } from '../container';
 import { invoke, listen } from '../platform';
+import { applyGlobalShortcut, shortcutLabel } from '../shortcuts';
 import { Modal } from './Modal';
 import { navigate } from './router';
 
@@ -53,7 +54,7 @@ export function DesktopShell() {
       }),
       listen('quit-requested', () => void quit()),
     ];
-    void Promise.all(subscriptions).then(() => invoke('frontend_ready'));
+    void Promise.all(subscriptions).then(() => invoke('frontend_ready')).then(applyGlobalShortcut);
     return () => subscriptions.forEach((s) => void s.then((off) => off()));
   }, [close]);
 
@@ -65,12 +66,13 @@ export function DesktopShell() {
   };
 
   if (!asking) return null;
+  const newNoteKeys = shortcutLabel('newNote');
   return (
     <Modal title="Co robić po zamknięciu okna?" onClose={cancel}>
       <div className="modal-body">
         <p>
-          Aplikacja może działać dalej w tle, z ikoną obok zegara. Notatki synchronizują się wtedy na bieżąco,
-          a skrót <b>Win+Alt+N</b> od razu otwiera nową notatkę.
+          Aplikacja może działać dalej w tle, z ikoną obok zegara. Notatki synchronizują się wtedy na bieżąco
+          {newNoteKeys && <>, a skrót <b>{newNoteKeys}</b> od razu otwiera nową notatkę</>}.
         </p>
         <p className="muted">Wybór można zmienić w menu pod swoim imieniem.</p>
         <div className="modal-actions">

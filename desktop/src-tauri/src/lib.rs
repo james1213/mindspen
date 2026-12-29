@@ -14,8 +14,8 @@ use serde::Serialize;
 
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{AppHandle, Emitter, Manager, RunEvent, State, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent};
-use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
+use tauri::{AppHandle, Emitter, Manager, RunEvent, State, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent, Wry};
+use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 use tauri_plugin_window_state::StateFlags;
 
 const MAIN: &str = "main";
@@ -35,6 +35,11 @@ struct MoveReport {
     text: String,
 }
 struct LastMove(Mutex<Option<MoveReport>>);
+
+const NEW_NOTE: &str = "Nowa notatka";
+
+/** Pozycja „Nowa notatka” w menu przy zegarze — pokazuje aktualny skrót. */
+struct NewNoteItem(MenuItem<Wry>);
 
 fn show(app: &AppHandle) {
     if let Some(window) = app.get_webview_window(MAIN) {
@@ -118,6 +123,25 @@ fn clear_refresh_token(app: AppHandle) -> Result<(), String> {
         Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
         Err(e) => Err(e.to_string()),
     }
+}
+
+/// Skrót globalny nowej notatki, wybrany w interfejsie (`web/src/shortcuts.ts`); None — wyłączony. Włącza go zawsze
+/// interfejs, także przy starcie, więc ustawienie jest tylko w jednym miejscu. Błąd — skrót zajmuje inny program.
+#[tauri::command(async)]
+fn set_new_note_shortcut(
+    app: AppHandle, item: State<NewNoteItem>, shortcut: Option<String>, label: Option<String>,
+) -> Result<(), String> {
+    let shortcut = shortcut.map(|s| s.parse::<Shortcut>().map_err(|e| e.to_string())).transpose()?;
+    let hotkeys = app.global_shortcut();
+    hotkeys.unregister_all().map_err(|e| e.to_string())?;
+    let _ = item.0.set_text(NEW_NOTE);
+    if let Some(shortcut) = shortcut {
+        hotkeys.register(shortcut).map_err(|e| e.to_string())?;
+        if let Some(label) = label {
+            let _ = item.0.set_text(format!("{NEW_NOTE}\t{label}"));
+        }
+    }
+    Ok(())
 }
 
 // ------------------------------------------------------------------ folder z danymi
@@ -288,9 +312,6 @@ fn open_main(app: &AppHandle) {
 // ------------------------------------------------------------------ start
 
 pub fn run() {
-    // Win+Alt+N, a nie Ctrl+Alt+N: na polskiej klawiaturze Ctrl+Alt to AltGr, więc skrót zabrałby literę „ń”
-    let shortcut = Shortcut::new(Some(Modifiers::SUPER | Modifiers::ALT), Code::KeyN);
-
     tauri::Builder::default()
         // Drugie uruchomienie pokazuje działającą już aplikację (musi być pierwszą wtyczką)
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| show(app)))
@@ -298,8 +319,8 @@ pub fn run() {
         .plugin(tauri_plugin_window_state::Builder::default().with_state_flags(StateFlags::all() & !StateFlags::VISIBLE).build())
         .plugin(
             tauri_plugin_global_shortcut::Builder::new()
-                .with_handler(move |app, pressed, event| {
-                    if *pressed == shortcut && event.state() == ShortcutState::Pressed {
+                .with_handler(|app, _, event| {
+                    if event.state() == ShortcutState::Pressed {
                         new_note(app);
                     }
                 })
@@ -310,21 +331,20 @@ pub fn run() {
         .manage(LastMove(Mutex::new(None)))
         .invoke_handler(tauri::generate_handler![
             frontend_ready, hide_window, quit, open_url, load_refresh_token, save_refresh_token, clear_refresh_token,
-            data_dir_info, open_data_dir, choose_data_dir, change_data_dir, take_move_report
+            data_dir_info, open_data_dir, choose_data_dir, change_data_dir, take_move_report, set_new_note_shortcut
         ])
-        .setup(move |app| {
-            // Skrót może już zajmować inny program — aplikacja działa wtedy bez niego
-            let has_shortcut = app.global_shortcut().register(shortcut).is_ok();
-            let new_label = if has_shortcut { "Nowa notatka\tWin+Alt+N" } else { "Nowa notatka" };
+        .setup(|app| {
+            let new_item = MenuItem::with_id(app, "new", NEW_NOTE, true, None::<&str>)?;
             let menu = Menu::with_items(
                 app,
                 &[
                     &MenuItem::with_id(app, "open", "Otwórz", true, None::<&str>)?,
-                    &MenuItem::with_id(app, "new", new_label, true, None::<&str>)?,
+                    &new_item,
                     &PredefinedMenuItem::separator(app)?,
                     &MenuItem::with_id(app, "quit", "Zakończ", true, None::<&str>)?,
                 ],
             )?;
+            app.manage(NewNoteItem(new_item));
             TrayIconBuilder::with_id("tray")
                 .icon(app.default_window_icon().expect("ikona z tauri.conf.json").clone())
                 .tooltip("Mind's Pen")
@@ -385,7 +405,7 @@ pub fn run() {
 
 #[cfg(test)]
 mod tests {
-    use super::is_web_url;
+    use super::{is_web_url, Shortcut};
 
     #[test]
     fn only_web_links_can_be_opened() {
@@ -393,6 +413,17 @@ mod tests {
         assert!(is_web_url("HTTP://example.com"));
         for bad in ["file:///C:/Windows/System32/calc.exe", "calc.exe", "ms-settings:", "javascript:alert(1)", ""] {
             assert!(!is_web_url(bad), "{bad}");
+        }
+    }
+
+    /// Zapis skrótów z web/src/core/shortcuts.ts (comboForTauri) musi być zrozumiały dla wtyczki.
+    #[test]
+    fn shortcuts_from_the_interface_are_understood() {
+        for keys in ["Super+Alt+N", "Super+Ctrl+Alt+Shift+1", "Ctrl+Shift+F5", "Ctrl+Alt+Space", "Alt+Shift+ArrowUp"] {
+            assert!(keys.parse::<Shortcut>().is_ok(), "{keys}");
+        }
+        for key in ["-", "=", ",", ".", "/", ";", "'", "[", "]", "\\", "`"] {
+            assert!(format!("Ctrl+Shift+{key}").parse::<Shortcut>().is_ok(), "{key}");
         }
     }
 }

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { repo } from '../container';
 import type { NoteFilter } from '../data/notesRepo';
-import { NEW_NOTE_SHORTCUT } from '../platform';
+import { pressedAction, shortcutLabel, useShortcuts } from '../shortcuts';
 import { Editor } from './editor/Editor';
 import { NotesList } from './NotesList';
 import { navigate } from './router';
@@ -73,10 +73,10 @@ export function MainScreen({ url }: { url: URL }) {
     void newNote(text, true); // „Udostępnij” i skrót z ikony — zawsze do Skrzynki
   }, [url, newNote]);
 
-  // Ctrl+Alt+N — nowa notatka z dowolnego miejsca
+  // Skrót nowej notatki z dowolnego miejsca (w Windows zwykle przejmuje go wcześniej skrót globalny)
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.altKey && e.key.toLowerCase() === 'n') {
+      if (pressedAction(e) === 'newNote') {
         e.preventDefault();
         void newNote();
       }
@@ -90,6 +90,9 @@ export function MainScreen({ url }: { url: URL }) {
     const t = setTimeout(() => setToast(null), 6000);
     return () => clearTimeout(t);
   }, [toast]);
+
+  useShortcuts();
+  const newNoteKeys = shortcutLabel('newNote');
 
   const back = useCallback(() => navigate('/'), []);
   const open = useCallback((id: string) => navigate(`/n/${id}`), []);
@@ -117,7 +120,7 @@ export function MainScreen({ url }: { url: URL }) {
         <section className="editor empty-editor only-wide">
           <p>Wybierz notatkę z listy albo</p>
           <button type="button" className="primary" onClick={() => void newNote()}>Zacznij nową notatkę</button>
-          <p className="hint">Skrót: {NEW_NOTE_SHORTCUT}</p>
+          {newNoteKeys && <p className="hint">Skrót: {newNoteKeys}</p>}
         </section>
       )}
       {toast && (

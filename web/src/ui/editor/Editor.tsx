@@ -2,6 +2,7 @@ import { useLiveQuery } from 'dexie-react-hooks';
 import { useEffect, useRef, useState, useSyncExternalStore, type DragEvent, type MouseEvent, type ReactNode } from 'react';
 import { db, repo } from '../../container';
 import { openExternal } from '../../platform';
+import { useShortcuts, withShortcut } from '../../shortcuts';
 import type { NotebookItem } from '../../data/notesRepo';
 import type { NoteRecord, ValueMarkType } from '../../data/records';
 import { Menu, Modal } from '../Modal';
@@ -84,6 +85,7 @@ function EditorBody({ model, note, notebook, notebooks, trashed, onBack, onTrash
   const [link, setLink] = useState<{ id: string; start: number; end: number; href: string } | null>(null);
   const [drop, setDrop] = useState<DropTarget | null>(null);
   const [mode, setMode] = useEditorMode();
+  useShortcuts(); // zmiana skrótu od razu widoczna w podpowiedziach przycisków
   const isBlockDrag = (e: DragEvent) => [...e.dataTransfer.types].includes('application/x-mindspen-block');
 
   /** Okno linku: dla zaznaczenia albo dla linku pod kursorem. */
@@ -142,16 +144,16 @@ function EditorBody({ model, note, notebook, notebooks, trashed, onBack, onTrash
             <HeadingIcon />
           </ToolButton>
           <span className="toolbar-sep" />
-          <ToolButton label="Pogrubienie (Ctrl+B)" onClick={() => mark('bold')}>
+          <ToolButton label={withShortcut('Pogrubienie', 'bold')} onClick={() => mark('bold')}>
             <BoldIcon />
           </ToolButton>
-          <ToolButton label="Kursywa (Ctrl+I)" onClick={() => mark('italic')}>
+          <ToolButton label={withShortcut('Kursywa', 'italic')} onClick={() => mark('italic')}>
             <ItalicIcon />
           </ToolButton>
-          <ToolButton label="Podkreślenie (Ctrl+U)" onClick={() => mark('underline')}>
+          <ToolButton label={withShortcut('Podkreślenie', 'underline')} onClick={() => mark('underline')}>
             <UnderlineIcon />
           </ToolButton>
-          <ToolButton label="Przekreślenie (Ctrl+Shift+X)" onClick={() => mark('strike')}>
+          <ToolButton label={withShortcut('Przekreślenie', 'strike')} onClick={() => mark('strike')}>
             <StrikeIcon />
           </ToolButton>
           {STYLE_MENUS.map((menu) => (
@@ -161,7 +163,7 @@ function EditorBody({ model, note, notebook, notebooks, trashed, onBack, onTrash
               model.setStyleRange(s, menu.type, value);
             }} />
           ))}
-          <ToolButton label="Link (Ctrl+K)" onClick={() => {
+          <ToolButton label={withShortcut('Link', 'link')} onClick={() => {
             const s = selection();
             if (s) openLink(s);
             else onMessage('Zaznacz tekst, który ma stać się linkiem.');
@@ -170,10 +172,10 @@ function EditorBody({ model, note, notebook, notebooks, trashed, onBack, onTrash
           </ToolButton>
           {focused && LIST_TYPES.has(focused.type) && (
             <>
-              <ToolButton label="Zmniejsz wcięcie (Shift+Tab)" onClick={() => model.setIndent(focused.id, focused.indent - 1)}>
+              <ToolButton label={withShortcut('Zmniejsz wcięcie', 'outdent')} onClick={() => model.setIndent(focused.id, focused.indent - 1)}>
                 <OutdentIcon />
               </ToolButton>
-              <ToolButton label="Zwiększ wcięcie (Tab)" onClick={() => model.setIndent(focused.id, focused.indent + 1)}>
+              <ToolButton label={withShortcut('Zwiększ wcięcie', 'indent')} onClick={() => model.setIndent(focused.id, focused.indent + 1)}>
                 <IndentIcon />
               </ToolButton>
             </>
@@ -192,10 +194,10 @@ function EditorBody({ model, note, notebook, notebooks, trashed, onBack, onTrash
             <LinesIcon />
           </ToolButton>
           <span className="toolbar-sep" />
-          <ToolButton label="Cofnij (Ctrl+Z)" disabled={!model.canUndo} onClick={() => model.undo()}>
+          <ToolButton label={withShortcut('Cofnij', 'undo')} disabled={!model.canUndo} onClick={() => model.undo()}>
             <UndoIcon />
           </ToolButton>
-          <ToolButton label="Ponów (Ctrl+Y)" disabled={!model.canRedo} onClick={() => model.redo()}>
+          <ToolButton label={withShortcut('Ponów', 'redo')} disabled={!model.canRedo} onClick={() => model.redo()}>
             <RedoIcon />
           </ToolButton>
           <span className="toolbar-sep" />

@@ -46,6 +46,10 @@ Implementuje kontrakt z [`../api`](../api/README.md) tak samo jak aplikacja na A
 - **Tytuł notatki** (0.4): osobne pole nad treścią. Puste = tytułem jest pierwsza linijka (widać ją jako szarą
   podpowiedź); wpisany — własny tytuł na liście i w wyszukiwaniu, a podgląd na liście zaczyna się od pierwszej
   linijki treści. Wyczyszczenie pola przywraca tytuł z pierwszej linijki. Enter / strzałka w dół — do treści.
+- **Skróty klawiszowe** (0.9.5): menu konta → Skróty klawiszowe… — lista wszystkich i zmiana każdego (kliknięcie i naciśnięcie
+  nowych klawiszy), wyłączenie, powrót do domyślnych; zapamiętane na tym urządzeniu. Okno nie przyjmuje skrótów zajętych,
+  potrzebnych do pisania ani takich, które na danej klawiaturze są literą (AltGr+N = „ń”). Lista i zasady:
+  `src/core/shortcuts.ts`.
 - **Motywy**: menu konta → Motyw… — zgodny z systemem (domyślnie), jasny, ciemny, sepia, czarny (OLED);
   zapamiętany w tej przeglądarce. Numer wersji aplikacji (i serwera) — w stopce listy i w menu konta.
 - **Local-first i offline**: wszystko zapisuje się najpierw w przeglądarce (IndexedDB), zmiany czekają

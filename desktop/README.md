@@ -10,7 +10,8 @@ zbudowany z `--mode desktop` i spakowany do środka; część natywna w Ruście 
 - **Lokalna baza** (IndexedDB) domyślnie w `%LOCALAPPDATA%\app.mindspen.desktop`, niezależna od przeglądarek: czyszczenie
   historii w Chrome czy Edge jej nie rusza. Folder można wybrać — patrz [niżej](#folder-z-danymi). Jak na Androidzie: teksty wszystkich notatek od razu, pliki przy pierwszym otwarciu.
 - **Refresh token w Menedżerze poświadczeń Windows** (`app.mindspen.desktop`), nie w plikach aplikacji.
-- **Win+Alt+N** — nowa notatka z dowolnego programu (dopóki aplikacja działa).
+- **Win+Alt+N** — nowa notatka z dowolnego programu (dopóki aplikacja działa). Ten i pozostałe skróty można zmienić:
+  menu pod imieniem → **Skróty klawiszowe…**.
 - Zamknięcie okna: przy pierwszym razie pyta, czy działać dalej w tle (ikona obok zegara), czy kończyć całkiem;
   zmiana w menu pod imieniem. Przy kończeniu aplikacja dosyła jeszcze niewysłane zmiany (najwyżej 5 s).
 - Adres serwera i zaproszenie wpisuje się na ekranie logowania (domyślnie `mindspen.com`).

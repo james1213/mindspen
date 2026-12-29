@@ -8,12 +8,6 @@ export const isDesktop = import.meta.env.VITE_DESKTOP === 'true';
 /** Typ sesji w API: decyduje, czy serwer odda refresh token w ciasteczku, czy w odpowiedzi. */
 export const CLIENT: 'web' | 'desktop' = isDesktop ? 'desktop' : 'web';
 
-/**
- * Skrót nowej notatki do pokazania w podpowiedziach. W Windows — globalny z lib.rs; Ctrl+Alt+N to na polskiej
- * klawiaturze AltGr+N, czyli „ń”.
- */
-export const NEW_NOTE_SHORTCUT = isDesktop ? 'Win+Alt+N' : 'Ctrl+Alt+N';
-
 interface Tauri {
   core: { invoke<T>(command: string, args?: Record<string, unknown>): Promise<T> };
   event: { listen(event: string, handler: () => void): Promise<() => void> };
