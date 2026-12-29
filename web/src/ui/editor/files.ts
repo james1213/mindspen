@@ -60,7 +60,17 @@ export function useFileUrl(sha256: string | null | undefined, mimeType?: string)
 
 /** Zapisuje plik na dysku (przycisk „Pobierz”). */
 export async function saveFile(sha256: string, fileName: string, mimeType: string) {
-  const url = await fileUrl(sha256, mimeType);
+  clickDownload(await fileUrl(sha256, mimeType), fileName);
+}
+
+/** Zapisuje na dysku plik utworzony w aplikacji (np. eksport). */
+export function saveBlob(data: Blob, fileName: string) {
+  const url = URL.createObjectURL(data);
+  clickDownload(url, fileName);
+  setTimeout(() => URL.revokeObjectURL(url), 5 * 60_000); // przeglądarka może jeszcze pytać, gdzie zapisać
+}
+
+function clickDownload(url: string, fileName: string) {
   const a = document.createElement('a');
   a.href = url;
   a.download = fileName;

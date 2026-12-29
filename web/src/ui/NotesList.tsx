@@ -9,7 +9,7 @@ import { importState } from '../import/importState';
 import type { SyncProgress } from '../sync/syncEngine';
 import { DeleteNotebookDialog, InvitesDialog, NameDialog, ShareDialog } from './FamilyDialogs';
 import {
-  CheckIcon, ChevronDownIcon, CloseIcon, CloudOffIcon, FolderIcon, ImportIcon, InboxIcon, LogoutIcon, MailIcon, MoreIcon, NotebookIcon, KeyboardIcon, PaletteIcon, PinIcon, PlusIcon, SearchIcon,
+  CheckIcon, ChevronDownIcon, CloseIcon, CloudOffIcon, ExportIcon, FolderIcon, ImportIcon, InboxIcon, LogoutIcon, MailIcon, MoreIcon, NotebookIcon, KeyboardIcon, PaletteIcon, PinIcon, PlusIcon, SearchIcon,
   SyncIcon, TrashIcon, UsersIcon,
 } from './icons';
 import { Menu, Modal } from './Modal';
@@ -17,6 +17,7 @@ import { isDesktop } from '../platform';
 import { useShortcuts, withShortcut } from '../shortcuts';
 import { DataFolderDialog } from './DataFolderDialog';
 import { setOnClose, useOnClose } from './DesktopShell';
+import { ExportDialog } from './ExportDialog';
 import { ImportDialog } from './ImportDialog';
 import { SendProgress, worthShowingProgress } from './SendProgress';
 import { ScrollTopButton } from './ScrollTopButton';
@@ -46,7 +47,7 @@ function shortDate(iso: string): string {
 type Dialog =
   | { kind: 'create' } | { kind: 'rename'; item: NotebookItem } | { kind: 'share'; item: NotebookItem }
   | { kind: 'delete'; item: NotebookItem } | { kind: 'emptyTrash' } | { kind: 'trashNotes'; ids: string[] } | { kind: 'invites' } | { kind: 'theme' } | { kind: 'import' }
-  | { kind: 'dataFolder' } | { kind: 'shortcuts' };
+  | { kind: 'dataFolder' } | { kind: 'shortcuts' } | { kind: 'export' };
 
 /** Lista notatek z wyborem notatnika, wyszukiwaniem, przyciskiem „Nowa notatka” i stanem synchronizacji. */
 export function NotesList({ filter, onFilter, selectedId, onOpen, onNew }: Props) {
@@ -184,7 +185,7 @@ export function NotesList({ filter, onFilter, selectedId, onOpen, onNew }: Props
       <div className="scroll-top-place"><ScrollTopButton target={listRef} /></div>
       <Footer onInvites={() => setDialog({ kind: 'invites' })} onTheme={() => setDialog({ kind: 'theme' })}
         onImport={() => setDialog({ kind: 'import' })} onDataFolder={() => setDialog({ kind: 'dataFolder' })}
-        onShortcuts={() => setDialog({ kind: 'shortcuts' })} />
+        onShortcuts={() => setDialog({ kind: 'shortcuts' })} onExport={() => setDialog({ kind: 'export' })} />
       {!marking && !trash && current?.role !== 'viewer' && (
         <button type="button" className="fab only-narrow" onClick={onNew} aria-label="Nowa notatka">
           <PlusIcon size={28} />
@@ -216,6 +217,7 @@ export function NotesList({ filter, onFilter, selectedId, onOpen, onNew }: Props
       )}
       {dialog?.kind === 'invites' && <InvitesDialog onClose={close} />}
       {dialog?.kind === 'theme' && <ThemeDialog onClose={close} />}
+      {dialog?.kind === 'export' && <ExportDialog notebookId={filter.kind === 'notebook' ? filter.id : null} onClose={close} />}
       {dialog?.kind === 'shortcuts' && <ShortcutsDialog onClose={close} />}
       {dialog?.kind === 'dataFolder' && <DataFolderDialog onClose={close} />}
       {dialog?.kind === 'import' && (
@@ -402,12 +404,13 @@ function syncLabel(p: SyncProgress | null): { text: string; hint: string; part?:
   };
 }
 
-function Footer({ onInvites, onTheme, onImport, onDataFolder, onShortcuts }: {
+function Footer({ onInvites, onTheme, onImport, onDataFolder, onShortcuts, onExport }: {
   onInvites: () => void;
   onTheme: () => void;
   onImport: () => void;
   onDataFolder: () => void;
   onShortcuts: () => void;
+  onExport: () => void;
 }) {
   const status = useSyncExternalStore(scheduler.subscribe, scheduler.getSnapshot);
   const progress = syncLabel(useSyncExternalStore(scheduler.subscribe, scheduler.getProgress));
@@ -458,6 +461,7 @@ function Footer({ onInvites, onTheme, onImport, onDataFolder, onShortcuts }: {
           <button type="button" role="menuitem" onClick={onTheme}><PaletteIcon size={16} /> Motyw…</button>
           <button type="button" role="menuitem" className="only-wide" onClick={onShortcuts}><KeyboardIcon size={16} /> Skróty klawiszowe…</button>
           <button type="button" role="menuitem" onClick={onImport}><ImportIcon size={16} /> Import z Evernote…</button>
+          <button type="button" role="menuitem" onClick={onExport}><ExportIcon size={16} /> Eksport do Evernote…</button>
           {isDesktop && (
             <button type="button" role="menuitem" onClick={onDataFolder}><FolderIcon size={16} /> Folder z danymi…</button>
           )}

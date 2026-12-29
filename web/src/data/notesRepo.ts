@@ -241,6 +241,11 @@ export class NotesRepo {
     return entry;
   }
 
+  /** Tytuł jak na liście: własny, pierwsza linijka albo „Zdjęcie”; pusty, gdy notatka nie ma treści. */
+  async noteTitle(note: NoteRecord): Promise<string> {
+    return (await this.summary(note)).title;
+  }
+
   // ------------------------------------------------------------------ zmiany
 
   /** Nowa notatka (domyślnie w Skrzynce); każda linia tekstu to osobny blok (skróty Markdown działają). */
