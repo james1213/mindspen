@@ -262,10 +262,14 @@ Użytkownik łączy teksty i usuwa kopię albo czyści `conflictOf`.
 
 1. **Outbox.** Każda lokalna zmiana trafia do kolejki z `baseVersion` = ostatnia znana wersja z serwera.
    Niewysłane wpisy dla tego samego rekordu są **scalane** (łączone łatki, ten sam `baseVersion`).
-   Wpisu, który jest właśnie wysyłany, nie wolno już zmieniać.
+   Wpisu wysłanego choć raz nie wolno już zmieniać — także po błędzie sieci, bo nie wiadomo, czy serwer go zapisał.
+   Klient wysyła go ponownie bez zmian (ten sam `opId`), a dalsze edycje trafiają do nowego wpisu.
+   Dwa wpisy tego samego rekordu **nie mogą iść w jednej paczce**: drugi zna swoją wersję bazową dopiero
+   z odpowiedzi na pierwszy, więc serwer uznałby go za konflikt.
 2. **Po odpowiedzi na push:** lokalny rekord = `record` z serwera, na to nakładamy pozostałe
    niewysłane łatki tego rekordu i ustawiamy im `baseVersion = record.version`.
-   Kopię konfliktową (`conflictCopy`) zapisujemy jak każdy inny rekord.
+   Kopię konfliktową (`conflictCopy`) zapisujemy jak każdy inny rekord; niewysłany jeszcze tekst tego bloku
+   przenosimy do kopii (to dalszy ciąg wersji użytkownika), żeby nie nadpisał cudzego.
    `rejected` → odrzucamy lokalną zmianę i bierzemy stan serwera.
 3. **Po pobraniu (pull):** *upsert* rekordu; jeśli w outboxie są niewysłane łatki tego rekordu —
    nakładamy je na nowy stan, ale **nie zmieniamy** ich `baseVersion` (serwer musi wiedzieć, że zmiana

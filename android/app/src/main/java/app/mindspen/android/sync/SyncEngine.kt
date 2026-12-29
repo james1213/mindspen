@@ -85,20 +85,17 @@ class SyncEngine(
         while (true) {
             // Pliki przed rekordami: załącznik nie może trafić na serwer przed swoimi bajtami
             uploadPending()
-            // Odczyt paczki i oznaczenie „w drodze” w jednej transakcji: zmiana zapisana w międzyczasie
-            // nie może dokleić się do wpisu, który już jest wysyłany (zginęłaby po odpowiedzi serwera)
+            // Odczyt paczki i oznaczenie „wysłane” w jednej transakcji: zmiana zapisana w międzyczasie
+            // nie może dokleić się do wpisu, który już jest wysyłany (zginęłaby po odpowiedzi serwera).
+            // Po błędzie sieci albo zamknięciu aplikacji oznaczenie zostaje: nie wiadomo, czy serwer zapisał zmianę,
+            // więc wpis idzie jeszcze raz bez zmian (ten sam opId — serwer nie powtórzy zmiany), a dalsze pisanie tworzy nowy
             val batch = db.withTransaction {
-                db.outbox().nextBatch(500).also { b -> db.outbox().markInFlight(b.map { it.opId }) }
+                firstPerRecord(db.outbox().nextBatch(500)).also { b -> db.outbox().markInFlight(b.map { it.opId }) }
             }
             if (batch.isEmpty()) return
             // Suma liczona od nowa przy każdej paczce — w trakcie wysyłki mogą dojść kolejne zmiany
             _progress.value = SyncProgress(SyncPhase.PUSH, sent, sent + db.outbox().count())
-            val results = try {
-                api.push(batch.map(::toChange))
-            } catch (e: Exception) {
-                db.outbox().resetInFlight()
-                throw e
-            }
+            val results = api.push(batch.map(::toChange))
             val rescued = mutableListOf<String>()
             db.withTransaction {
                 applyAccepted(batch.zip(results)).forEach { (entry, result) -> applyResult(entry, result, rescued) }
@@ -106,6 +103,15 @@ class SyncEngine(
             }
             sent += batch.size
         }
+    }
+
+    /**
+     * Początek kolejki do pierwszego powtórzonego rekordu. Druga zmiana tego samego rekordu musi poczekać na odpowiedź
+     * na pierwszą, bo dopiero z niej zna swoją wersję bazową — razem serwer uznałby ją za konflikt z innym urządzeniem.
+     */
+    private fun firstPerRecord(entries: List<OutboxEntry>): List<OutboxEntry> {
+        val seen = mutableSetOf<Pair<String, String>>()
+        return entries.takeWhile { seen.add(it.entity to it.recordId) }
     }
 
     /** Wysyła pliki dodane na tym telefonie (api/README.md, rozdział 7: HEAD, a gdy brak — PUT). */
@@ -144,28 +150,28 @@ class SyncEngine(
      * Zwraca pozostałe wyniki (odrzucenia, konflikty, dalsze zmiany tego samego rekordu) w kolejności.
      */
     private suspend fun applyAccepted(results: List<Pair<OutboxEntry, JsonObject>>): List<Pair<OutboxEntry, JsonObject>> {
-        val changedSince = pendingKeys(results.map { (e, _) -> e.entity to e.recordId })
-        val inBatch = results.groupingBy { (e, _) -> e.entity to e.recordId }.eachCount()
+        val changedSince = pendingKeys(results.map { (e, _) -> e.entity to e.recordId }, except = results.map { it.first.opId }.toSet())
         val (accepted, rest) = results.partition { (e, r) ->
-            val key = e.entity to e.recordId
             r["status"]!!.jsonPrimitive.content == "applied" && r["record"] != null && r["conflictCopy"] == null &&
-                key !in changedSince && inBatch[key] == 1
+                (e.entity to e.recordId) !in changedSince
         }
         accepted.map { it.first.opId }.chunked(LocalStore.CHUNK).forEach { db.outbox().deleteAll(it) }
         store.putMany(accepted.map { (_, r) -> r["record"]!!.jsonObject })
         return rest
     }
 
-    /** Które z tych rekordów mają niewysłane zmiany. */
-    private suspend fun pendingKeys(records: List<Pair<String, String>>): Set<Pair<String, String>> =
+    /** Które z tych rekordów mają niewysłane zmiany (poza wpisami [except]). */
+    private suspend fun pendingKeys(records: List<Pair<String, String>>, except: Set<String> = emptySet()): Set<Pair<String, String>> =
         records.groupBy({ it.first }, { it.second }).flatMap { (entity, ids) ->
-            ids.chunked(LocalStore.CHUNK).flatMap { db.outbox().pendingForMany(entity, it) }.map { it.entity to it.recordId }
+            ids.chunked(LocalStore.CHUNK).flatMap { db.outbox().pendingForMany(entity, it) }.filter { it.opId !in except }.map { it.entity to it.recordId }
         }.toSet()
 
     private suspend fun applyResult(entry: OutboxEntry, result: JsonObject, rescued: MutableList<String>) {
         db.outbox().delete(entry.opId)
         val status = result["status"]!!.jsonPrimitive.content
         val record = result["record"]?.jsonObject
+        val copy = result["conflictCopy"]?.jsonObject
+        val typedSince = copy?.let { takeUnsentText(entry.recordId) }
         if (record != null) {
             applyServerRecord(record, rebase = true)
         } else if (status == "rejected") {
@@ -173,7 +179,27 @@ class SyncEngine(
             Log.w("Sync", "Odrzucono ${entry.entity} ${entry.recordId}: $reason")
             if (entry.baseVersion == 0L) rescueRejectedCreate(entry, reason, rescued)
         }
-        result["conflictCopy"]?.jsonObject?.let { applyServerRecord(it, rebase = false) }
+        if (copy != null) {
+            applyServerRecord(copy, rebase = false)
+            typedSince?.let { store.update("block", copy.id(), it) }
+        }
+    }
+
+    /**
+     * Po konflikcie tekst dopisany od czasu wysyłki należy do kopii konfliktowej (to dalszy ciąg tej samej wersji);
+     * wysłany do oryginału nadpisałby cudzy tekst. Wyjmuje go z niewysłanych zmian bloku.
+     */
+    private suspend fun takeUnsentText(blockId: String): JsonObject? {
+        var taken: JsonObject? = null
+        for (e in db.outbox().allPendingFor("block", blockId)) {
+            val patch = AppJson.parseToJsonElement(e.patch).jsonObject
+            if (e.inFlight || "text" !in patch) continue
+            val (content, rest) = patch.entries.partition { it.key == "text" || it.key == "marks" }
+            taken = JsonObject(content.associate { it.toPair() })
+            if (rest.isEmpty()) db.outbox().delete(e.opId)
+            else db.outbox().upsert(e.copy(patch = JsonObject(rest.associate { it.toPair() }).toString()))
+        }
+        return taken
     }
 
     /**

@@ -120,7 +120,7 @@ export interface OutboxEntry {
   recordId: string;
   baseVersion: number;
   patch: Patch;
-  /** 1 = wysłana i czeka na odpowiedź — nie wolno jej już scalać (IndexedDB nie indeksuje wartości logicznych). */
+  /** 1 = wysłana co najmniej raz, wynik jeszcze nieznany — nie wolno jej już zmieniać (IndexedDB nie indeksuje wartości logicznych). */
   inFlight: 0 | 1;
   /** Kolejność wysyłki (FIFO). */
   order: number;

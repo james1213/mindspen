@@ -36,6 +36,7 @@ export interface SyncProgress {
 }
 
 export const CURSOR = 'cursor';
+const BATCH = 500;
 const RESCUABLE = new Set(['forbidden', 'parent_not_found', 'parent_deleted']);
 
 /**
@@ -73,29 +74,23 @@ export class SyncEngine {
 
   async push(): Promise<void> {
     this.rescueNotes.clear();
-    // Wpisy, które zostały „w locie” po zamknięciu karty, wysyłamy ponownie (ten sam opId — serwer nie powtórzy zmiany)
-    await this.db.outbox.where('order').above(0).modify({ inFlight: 0 });
     let sent = 0;
     for (;;) {
       // Pliki przed rekordami: załącznik nie może trafić na serwer przed swoimi bajtami
       await this.uploadPending();
-      // Odczyt paczki i oznaczenie „w drodze” w jednej transakcji: zmiana zapisana w międzyczasie
-      // nie może dokleić się do wpisu, który już jest wysyłany (zginęłaby po odpowiedzi serwera)
+      // Odczyt paczki i oznaczenie „wysłane” w jednej transakcji: zmiana zapisana w międzyczasie
+      // nie może dokleić się do wpisu, który już jest wysyłany (zginęłaby po odpowiedzi serwera).
+      // Po błędzie sieci albo zamknięciu karty oznaczenie zostaje: nie wiadomo, czy serwer zapisał zmianę,
+      // więc wpis idzie jeszcze raz bez zmian (ten sam opId — serwer nie powtórzy zmiany), a dalsze pisanie tworzy nowy
       const batch = await this.db.transaction('rw', this.db.outbox, async () => {
-        const entries = await this.db.outbox.orderBy('order').limit(500).toArray();
+        const entries = firstPerRecord(await this.db.outbox.orderBy('order').limit(BATCH).toArray());
         await this.db.outbox.bulkUpdate(entries.map((e) => ({ key: e.opId, changes: { inFlight: 1 as const } })));
         return entries;
       });
       if (batch.length === 0) return;
       // Suma liczona od nowa przy każdej paczce — w trakcie wysyłki mogą dojść kolejne zmiany
       this.onProgress({ phase: 'push', done: sent, total: sent + (await this.db.outbox.count()) });
-      let results: Json[];
-      try {
-        results = await this.api.push(batch.map(toChange));
-      } catch (e) {
-        await this.db.outbox.where('order').above(0).modify({ inFlight: 0 });
-        throw e;
-      }
+      const results = await this.api.push(batch.map(toChange));
       await this.store.tx(async () => {
         const rescued: string[] = [];
         const rest = await this.applyAccepted(batch, results);
@@ -152,6 +147,8 @@ export class SyncEngine {
   private async applyResult(entry: OutboxEntry, result: Json, rescued: string[]): Promise<void> {
     await this.db.outbox.delete(entry.opId);
     const record = result.record as Json | undefined;
+    const copy = result.conflictCopy as Json | undefined;
+    const typedSince = copy ? await this.takeUnsentText(entry.recordId) : undefined;
     if (record) {
       await this.applyServerRecord(record, true);
     } else if (result.status === 'rejected') {
@@ -159,8 +156,24 @@ export class SyncEngine {
       console.warn(`Serwer odrzucił ${entry.entity} ${entry.recordId}: ${reason}`);
       if (entry.baseVersion === 0) await this.rescueRejectedCreate(entry, reason, rescued);
     }
-    const copy = result.conflictCopy as Json | undefined;
     if (copy) await this.applyServerRecord(copy, false);
+    if (copy && typedSince) await this.store.update('block', copy.id as string, typedSince);
+  }
+
+  /**
+   * Po konflikcie tekst dopisany od czasu wysyłki należy do kopii konfliktowej (to dalszy ciąg tej samej wersji);
+   * wysłany do oryginału nadpisałby cudzy tekst. Wyjmuje go z niewysłanych zmian bloku.
+   */
+  private async takeUnsentText(blockId: string): Promise<Json | undefined> {
+    let taken: Json | undefined;
+    for (const e of await this.store.pendingFor('block', blockId)) {
+      if (e.inFlight === 1 || !('text' in e.patch)) continue;
+      const { text, marks, ...rest } = e.patch;
+      taken = { text, marks };
+      if (Object.keys(rest).length > 0) await this.db.outbox.put({ ...e, patch: rest });
+      else await this.db.outbox.delete(e.opId);
+    }
+    return taken;
   }
 
   /**
@@ -367,6 +380,19 @@ export class SyncEngine {
       this.store.blocksChanged(null);
     });
   }
+}
+
+/**
+ * Początek kolejki do pierwszego powtórzonego rekordu. Druga zmiana tego samego rekordu musi poczekać na odpowiedź
+ * na pierwszą, bo dopiero z niej zna swoją wersję bazową — razem serwer uznałby ją za konflikt z innym urządzeniem.
+ */
+function firstPerRecord(entries: OutboxEntry[]): OutboxEntry[] {
+  const seen = new Set<string>();
+  const end = entries.findIndex((e) => {
+    const key = `${e.entity}:${e.recordId}`;
+    return seen.has(key) || !seen.add(key);
+  });
+  return end < 0 ? entries : entries.slice(0, end);
 }
 
 function toChange(e: OutboxEntry): Json {

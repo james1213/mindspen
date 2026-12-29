@@ -106,11 +106,6 @@ class ClientSyncTest {
         engine.sync()
         server.remoteEdit("block", block.id, obj("checked" to true))
         notes.updateText(noteId, block.id, "Chleb razowy", emptyList()) // jeszcze niewysłane
-        val before = db.outbox().allPendingFor("block", block.id).single()
-
-        // tylko pull (push zablokowany na chwilę): stan serwera + lokalna zmiana na wierzchu
-        db.outbox().markInFlight(listOf(before.opId))
-        db.outbox().resetInFlight()
         val local = db.blocks().get(block.id)!!
         assertEquals("Chleb razowy", local.text)
 
@@ -118,6 +113,76 @@ class ClientSyncTest {
         val after = db.blocks().get(block.id)!!
         assertEquals("Chleb razowy", after.text)
         assertTrue(after.checked) // zmiana z innego urządzenia też jest
+    }
+
+    private suspend fun syncFails() = assertTrue(runCatching { engine.sync() }.isFailure)
+
+    private suspend fun assertOnlyText(noteId: String, blockId: String, text: String) {
+        assertEquals(listOf(text to null), db.blocks().forNote(noteId).map { it.text to it.conflictOf })
+        assertEquals(text, server.records.getValue("block:$blockId")["text"]!!.jsonPrimitive.content)
+        assertEquals(0, db.outbox().count())
+    }
+
+    /** Słaba sieć i jedno urządzenie: żadnej „wersji z innego urządzenia” ani zgubionego tekstu. */
+    @Test
+    fun typingDuringFailedPushDoesNotConflictWithItself() = runTest {
+        for (fail in FakeServer.Fail.entries) {
+            val noteId = notes.createNote("Mleko")
+            val block = notes.blocks(noteId).single()
+            engine.sync()
+            notes.updateText(noteId, block.id, "Mleko i", emptyList())
+            server.failNextPush = fail
+            server.duringPush = { notes.updateText(noteId, block.id, "Mleko i chleb", emptyList()) }
+            syncFails()
+            engine.sync()
+            assertOnlyText(noteId, block.id, "Mleko i chleb")
+        }
+    }
+
+    @Test
+    fun typingAfterFailedPushOfNewNoteIsNotLost() = runTest {
+        for (fail in FakeServer.Fail.entries) {
+            val noteId = notes.createNote("Mleko")
+            val block = notes.blocks(noteId).single()
+            server.failNextPush = fail
+            syncFails()
+            notes.updateText(noteId, block.id, "Mleko i chleb", emptyList())
+            engine.sync()
+            assertOnlyText(noteId, block.id, "Mleko i chleb")
+        }
+    }
+
+    /** System zamknął aplikację w trakcie wysyłki: wpis zostaje oznaczony jako wysłany i idzie jeszcze raz jako pierwszy. */
+    @Test
+    fun changeInterruptedByProcessDeathIsSentAgainInOrder() = runTest {
+        val noteId = notes.createNote("Mleko")
+        val block = notes.blocks(noteId).single()
+        engine.sync()
+        notes.updateText(noteId, block.id, "Mleko i", emptyList())
+        db.outbox().markInFlight(db.outbox().nextBatch(500).map { it.opId })
+        notes.updateText(noteId, block.id, "Mleko i chleb", emptyList())
+        engine.sync()
+        assertOnlyText(noteId, block.id, "Mleko i chleb")
+    }
+
+    @Test
+    fun realRemoteChangeStillGivesConflictCopyWithNewestText() = runTest {
+        for (fail in FakeServer.Fail.entries) {
+            val noteId = notes.createNote("Mleko")
+            val block = notes.blocks(noteId).single()
+            engine.sync()
+            notes.updateText(noteId, block.id, "Mleko i", emptyList())
+            server.failNextPush = fail
+            syncFails()
+            server.remoteEdit("block", block.id, obj("text" to "Masło"))
+            notes.updateText(noteId, block.id, "Mleko i chleb", emptyList())
+            engine.sync()
+            assertEquals("Masło", server.records.getValue("block:${block.id}")["text"]!!.jsonPrimitive.content)
+            val copy = server.records.values.single { it["conflictOf"]?.jsonPrimitive?.content == block.id }
+            assertEquals("Mleko i chleb", copy["text"]!!.jsonPrimitive.content)
+            assertEquals(setOf("Masło", "Mleko i chleb"), db.blocks().forNote(noteId).map { it.text }.toSet())
+            assertEquals(0, db.outbox().count())
+        }
     }
 
     @Test

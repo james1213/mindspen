@@ -29,6 +29,13 @@ class FakeServer(private val userId: String) : SyncApi {
     val tooLarge = mutableSetOf<String>()
     /** Wywoływane w trakcie push — symuluje pisanie użytkownika w czasie wysyłki. */
     var duringPush: (suspend () -> Unit)? = null
+    /** Zerwane połączenie: BEFORE — zmiany nie dotarły, AFTER — serwer je zapisał, ale odpowiedź przepadła. */
+    enum class Fail { BEFORE, AFTER }
+    var failNextPush: Fail? = null
+    /** Inny wyjątek niż błąd sieci (np. zatrzymanie pracy w tle przez system). */
+    var failure: () -> Exception = { java.io.IOException("timeout") }
+    /** Wyniki już przetworzonych operacji (powtórzony opId niczego nie zmienia). */
+    private val processed = mutableMapOf<String, JsonObject>()
 
     override suspend fun hasBlob(sha256: String) = sha256 in blobs
 
@@ -39,54 +46,76 @@ class FakeServer(private val userId: String) : SyncApi {
     }
 
     override suspend fun push(changes: List<JsonObject>): List<JsonObject> {
-        duringPush?.invoke()
+        val fail = failNextPush
+        failNextPush = null
+        val typing = duringPush
         duringPush = null
-        return changes.map { c ->
-            pushed += c
-            events += "push:${c["entity"]!!.jsonPrimitive.content}"
-            val entity = c["entity"]!!.jsonPrimitive.content
-            val id = c["id"]!!.jsonPrimitive.content
-            val patch = c["patch"]!!.jsonObject
-            val key = "$entity:$id"
-            val current = records[key]
-            if (current == null) {
-                val reason = when {
-                    entity == "block" && rejectAllNewBlocks -> "forbidden"
-                    entity == "note" && patch["notebookId"]?.jsonPrimitive?.content in readOnlyNotebooks -> "forbidden"
-                    entity == "block" && "note:${patch["noteId"]?.jsonPrimitive?.content}" !in records -> "parent_not_found"
-                    entity == "block" && patch["noteId"]?.jsonPrimitive?.content in readOnlyNotes -> "forbidden"
-                    else -> null
-                }
-                if (reason != null) {
-                    return@map JsonObject(mapOf("opId" to c["opId"]!!, "status" to JsonPrimitive("rejected"),
-                        "reason" to JsonPrimitive(reason)))
-                }
+        typing?.invoke()
+        if (fail == Fail.BEFORE) throw failure()
+        val results = changes.map { c -> processed.getOrPut(c["opId"]!!.jsonPrimitive.content) { applyChange(c) } }
+        if (fail == Fail.AFTER) throw failure()
+        return results
+    }
+
+    private fun applyChange(c: JsonObject): JsonObject {
+        pushed += c
+        events += "push:${c["entity"]!!.jsonPrimitive.content}"
+        val entity = c["entity"]!!.jsonPrimitive.content
+        val id = c["id"]!!.jsonPrimitive.content
+        val patch = c["patch"]!!.jsonObject
+        val key = "$entity:$id"
+        val current = records[key]
+        if (current == null) {
+            val reason = when {
+                entity == "block" && rejectAllNewBlocks -> "forbidden"
+                entity == "note" && patch["notebookId"]?.jsonPrimitive?.content in readOnlyNotebooks -> "forbidden"
+                entity == "block" && "note:${patch["noteId"]?.jsonPrimitive?.content}" !in records -> "parent_not_found"
+                entity == "block" && patch["noteId"]?.jsonPrimitive?.content in readOnlyNotes -> "forbidden"
+                else -> null
             }
-            val version = (current?.get("version")?.jsonPrimitive?.long ?: 0) + 1
-            val base = current ?: JsonObject(
-                mapOf("id" to JsonPrimitive(id), "entity" to JsonPrimitive(entity), "createdBy" to JsonPrimitive(userId),
-                    "deleted" to JsonPrimitive(false)) +
-                    // Jak prawdziwy serwer: właścicielem nowego notatnika jest autor
-                    (if (entity == "notebook") mapOf("ownerId" to JsonPrimitive(userId), "kind" to JsonPrimitive("regular")) else emptyMap()),
-            )
-            val updated = base.applyPatch(patch).applyPatch(
-                JsonObject(
-                    mapOf("version" to JsonPrimitive(version), "seq" to JsonPrimitive(++seq),
-                        "updatedAt" to JsonPrimitive("2026-12-10T12:00:00Z"), "updatedBy" to JsonPrimitive(userId),
-                        "contentVersion" to JsonPrimitive(version)).filterKeys { it != "contentVersion" || entity == "block" },
-                ),
-            )
-            records[key] = updated
-            JsonObject(mapOf("opId" to c["opId"]!!, "status" to JsonPrimitive("applied"), "record" to updated))
+            if (reason != null) {
+                return JsonObject(mapOf("opId" to c["opId"]!!, "status" to JsonPrimitive("rejected"),
+                    "reason" to JsonPrimitive(reason)))
+            }
         }
+        // Reguła 12 z api/README.md: treść zmieniona po wersji bazowej — kopia konfliktowa zamiast nadpisania
+        if (current != null && "text" in patch && patch["text"] != current["text"] &&
+            (current["contentVersion"]?.jsonPrimitive?.long ?: 0) > c["baseVersion"]!!.jsonPrimitive.long
+        ) {
+            val copyId = app.mindspen.android.core.Ids.conflictCopy(c["opId"]!!.jsonPrimitive.content)
+            val copy = current.applyPatch(JsonObject(mapOf("id" to JsonPrimitive(copyId), "text" to patch["text"]!!,
+                "conflictOf" to JsonPrimitive(id), "version" to JsonPrimitive(1), "contentVersion" to JsonPrimitive(1),
+                "seq" to JsonPrimitive(++seq))))
+            records["block:$copyId"] = copy
+            return JsonObject(mapOf("opId" to c["opId"]!!, "status" to JsonPrimitive("conflict"), "record" to current,
+                "conflictCopy" to copy))
+        }
+        val version = (current?.get("version")?.jsonPrimitive?.long ?: 0) + 1
+        val base = current ?: JsonObject(
+            mapOf("id" to JsonPrimitive(id), "entity" to JsonPrimitive(entity), "createdBy" to JsonPrimitive(userId),
+                "deleted" to JsonPrimitive(false)) +
+                // Jak prawdziwy serwer: właścicielem nowego notatnika jest autor
+                (if (entity == "notebook") mapOf("ownerId" to JsonPrimitive(userId), "kind" to JsonPrimitive("regular")) else emptyMap()),
+        )
+        val updated = base.applyPatch(patch).applyPatch(
+            JsonObject(
+                mapOf("version" to JsonPrimitive(version), "seq" to JsonPrimitive(++seq),
+                    "updatedAt" to JsonPrimitive("2026-12-10T12:00:00Z"), "updatedBy" to JsonPrimitive(userId),
+                    "contentVersion" to JsonPrimitive(version)).filterKeys { it != "contentVersion" || (entity == "block" && (current == null || "text" in patch)) },
+            ),
+        )
+        records[key] = updated
+        return JsonObject(mapOf("opId" to c["opId"]!!, "status" to JsonPrimitive("applied"), "record" to updated))
     }
 
     /** Zmiana „z innego urządzenia”. */
     fun remoteEdit(entity: String, id: String, patch: JsonObject) {
         val key = "$entity:$id"
         val cur = records.getValue(key)
+        val version = JsonPrimitive(cur["version"]!!.jsonPrimitive.long + 1)
         records[key] = cur.applyPatch(patch).applyPatch(
-            JsonObject(mapOf("version" to JsonPrimitive(cur["version"]!!.jsonPrimitive.long + 1), "seq" to JsonPrimitive(++seq))),
+            JsonObject(mapOf("version" to version, "seq" to JsonPrimitive(++seq)) +
+                (if ("text" in patch) mapOf("contentVersion" to version) else emptyMap())),
         )
     }
 

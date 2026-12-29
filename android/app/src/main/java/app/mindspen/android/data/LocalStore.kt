@@ -202,7 +202,7 @@ class LocalStore(
         val stamp = JsonObject(mapOf("updatedAt" to JsonPrimitive(now()), "updatedBy" to JsonPrimitive(userId())))
         var order = maxOf(outbox.maxCreatedAt() + 1, System.currentTimeMillis() * 1000)
         for (chunk in ids.chunked(CHUNK)) {
-            val pending = outbox.pendingForMany("note", chunk).associateBy { it.recordId }
+            val pending = outbox.pendingForMany("note", chunk).filter { !it.inFlight }.associateBy { it.recordId }
             val updated = mutableListOf<JsonObject>()
             val entries = mutableListOf<OutboxEntry>()
             for (note in db.notes().getAll(chunk)) {

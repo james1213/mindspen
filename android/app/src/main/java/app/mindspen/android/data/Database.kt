@@ -305,7 +305,7 @@ interface OutboxDao {
     @Upsert
     suspend fun upsertAll(entries: List<OutboxEntry>)
 
-    @Query("SELECT * FROM outbox WHERE entity = :entity AND recordId IN (:recordIds) AND inFlight = 0 ORDER BY createdAt")
+    @Query("SELECT * FROM outbox WHERE entity = :entity AND recordId IN (:recordIds) ORDER BY createdAt")
     suspend fun pendingForMany(entity: String, recordIds: List<String>): List<OutboxEntry>
 
     @Query("DELETE FROM outbox WHERE opId IN (:opIds)")
@@ -321,22 +321,20 @@ interface OutboxDao {
     )
     suspend fun deleteForNotes(noteIds: List<String>)
 
+    /** Wpis, do którego można jeszcze dokleić kolejną zmianę (nigdy niewysyłany). */
     @Query("SELECT * FROM outbox WHERE entity = :entity AND recordId = :recordId AND inFlight = 0 ORDER BY createdAt DESC LIMIT 1")
     suspend fun pendingFor(entity: String, recordId: String): OutboxEntry?
 
-    @Query("SELECT * FROM outbox WHERE entity = :entity AND recordId = :recordId AND inFlight = 0 ORDER BY createdAt")
+    @Query("SELECT * FROM outbox WHERE entity = :entity AND recordId = :recordId ORDER BY createdAt")
     suspend fun allPendingFor(entity: String, recordId: String): List<OutboxEntry>
 
-    @Query("SELECT * FROM outbox WHERE inFlight = 0 ORDER BY createdAt LIMIT :limit")
+    @Query("SELECT * FROM outbox ORDER BY createdAt LIMIT :limit")
     suspend fun nextBatch(limit: Int): List<OutboxEntry>
 
     @Query("UPDATE outbox SET inFlight = 1 WHERE opId IN (:opIds)")
     suspend fun markInFlight(opIds: List<String>)
 
-    @Query("UPDATE outbox SET inFlight = 0")
-    suspend fun resetInFlight()
-
-    @Query("UPDATE outbox SET baseVersion = :baseVersion WHERE entity = :entity AND recordId = :recordId AND inFlight = 0")
+    @Query("UPDATE outbox SET baseVersion = :baseVersion WHERE entity = :entity AND recordId = :recordId")
     suspend fun rebase(entity: String, recordId: String, baseVersion: Long)
 
     @Query("DELETE FROM outbox WHERE opId = :opId")

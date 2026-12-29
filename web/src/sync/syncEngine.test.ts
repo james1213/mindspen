@@ -23,6 +23,10 @@ class FakeServer implements SyncApi {
   tooLarge = new Set<string>();
   /** Wywoływane w trakcie wysyłki — symuluje pisanie użytkownika, gdy żądanie jest w drodze. */
   duringPush: (() => Promise<void>) | undefined;
+  /** Zerwane połączenie: `before` — zmiany nie dotarły, `after` — serwer je zapisał, ale odpowiedź przepadła. */
+  failNextPush: 'before' | 'after' | undefined;
+  /** Wyniki już przetworzonych operacji (powtórzony `opId` niczego nie zmienia). */
+  private processed = new Map<string, Json>();
 
   serverWrite(record: Json) {
     const r: Json = { ...record, seq: ++this.seq };
@@ -47,21 +51,43 @@ class FakeServer implements SyncApi {
   async push(changes: Json[]): Promise<Json[]> {
     this.pushes.push(changes);
     for (const c of changes) this.events.push(`push:${c.entity}`);
+    const fail = this.failNextPush;
+    this.failNextPush = undefined;
+    if (fail === 'before') {
+      await this.duringPush?.();
+      throw new TypeError('Failed to fetch');
+    }
     await this.duringPush?.();
-    return changes.map((c) => {
-      const reason = this.reject(c);
-      if (reason) return { opId: c.opId, status: 'rejected', reason };
-      const current = this.records.get(c.id as string);
-      const next = {
-        ...(current ?? { id: c.id, entity: c.entity, createdBy: ME, deleted: false }),
-        ...(c.patch as Json),
-        version: ((current?.version as number) ?? 0) + 1,
-        updatedAt: '2026-12-11T10:00:00.000Z',
-        updatedBy: ME,
-      };
-      this.serverWrite(next);
-      return { opId: c.opId, status: 'applied', record: this.records.get(c.id as string) };
+    const results = changes.map((c) => {
+      const result = this.processed.get(c.opId as string) ?? this.applyChange(c);
+      this.processed.set(c.opId as string, result);
+      return result;
     });
+    if (fail === 'after') throw new TypeError('Failed to fetch');
+    return results;
+  }
+
+  private applyChange(c: Json): Json {
+    const reason = this.reject(c);
+    if (reason) return { opId: c.opId, status: 'rejected', reason };
+    const current = this.records.get(c.id as string);
+    const patch = c.patch as Json;
+    // Reguła 12 z api/README.md: treść zmieniona po wersji bazowej — kopia konfliktowa zamiast nadpisania
+    if (current && 'text' in patch && patch.text !== current.text && Number(current.contentVersion ?? 0) > Number(c.baseVersion)) {
+      const copyId = `copy-${c.opId}`;
+      this.serverWrite({ ...current, id: copyId, text: patch.text, conflictOf: c.id, version: 1, contentVersion: 1 });
+      return { opId: c.opId, status: 'conflict', record: current, conflictCopy: this.records.get(copyId) };
+    }
+    const version = ((current?.version as number) ?? 0) + 1;
+    this.serverWrite({
+      ...(current ?? { id: c.id, entity: c.entity, createdBy: ME, deleted: false }),
+      ...patch,
+      version,
+      ...(c.entity === 'block' ? { contentVersion: 'text' in patch ? version : current?.contentVersion ?? version } : {}),
+      updatedAt: '2026-12-11T10:00:00.000Z',
+      updatedBy: ME,
+    });
+    return { opId: c.opId, status: 'applied', record: this.records.get(c.id as string) };
   }
 
   /** Ile wpisów w jednej paczce pull. */
@@ -144,6 +170,63 @@ describe('tytuł notatki', () => {
     expect((await db.notes.get(id))?.title).toBeNull();
     expect((await repo.list('')).find((i) => i.note.id === id)?.title).toBe('Mleko');
     expect(await repo.list('sobot')).toEqual([]);
+  });
+});
+
+describe('pisanie na jednym urządzeniu przy słabej sieci — bez konfliktów z samym sobą', () => {
+  const conflicts = async () => (await db.blocks.toArray()).filter((b) => b.conflictOf);
+
+  for (const fail of ['before', 'after'] as const) {
+    const when = fail === 'before' ? 'zmiany nie dotarły' : 'przepadła odpowiedź serwera';
+
+    it(`dopisane w trakcie nieudanej wysyłki (${when})`, async () => {
+      const id = await repo.createNote('Mleko');
+      const [block] = await repo.blocks(id);
+      await engine.sync();
+      await repo.updateText(id, block.id, 'Mleko i', []);
+      server.failNextPush = fail;
+      server.duringPush = async () => {
+        server.duringPush = undefined;
+        await repo.updateText(id, block.id, 'Mleko i chleb', []);
+      };
+      await expect(engine.sync()).rejects.toThrow();
+      await engine.sync();
+      expect(await conflicts()).toEqual([]);
+      expect(await blockTexts(id)).toEqual(['Mleko i chleb']);
+      expect(server.records.get(block.id)?.text).toBe('Mleko i chleb');
+      expect(await db.outbox.count()).toBe(0);
+    });
+
+    it(`nowa notatka i dopisane już po nieudanej wysyłce (${when})`, async () => {
+      const id = await repo.createNote('Mleko');
+      const [block] = await repo.blocks(id);
+      server.failNextPush = fail;
+      await expect(engine.sync()).rejects.toThrow();
+      await repo.updateText(id, block.id, 'Mleko i chleb', []);
+      await engine.sync();
+      expect(await conflicts()).toEqual([]);
+      expect(await blockTexts(id)).toEqual(['Mleko i chleb']);
+      expect(server.records.get(block.id)?.text).toBe('Mleko i chleb');
+      expect(await db.outbox.count()).toBe(0);
+    });
+  }
+
+  it.each(['before', 'after'] as const)('prawdziwa zmiana z innego urządzenia nadal daje kopię konfliktową (%s)', async (fail) => {
+    const id = await repo.createNote('Mleko');
+    const [block] = await repo.blocks(id);
+    await engine.sync();
+    await repo.updateText(id, block.id, 'Mleko i', []);
+    server.failNextPush = fail;
+    await expect(engine.sync()).rejects.toThrow();
+    const r = server.records.get(block.id)!;
+    server.serverWrite({ ...r, text: 'Masło', version: Number(r.version) + 1, contentVersion: Number(r.version) + 1 });
+    await repo.updateText(id, block.id, 'Mleko i chleb', []);
+    await engine.sync();
+    expect(server.records.get(block.id)?.text).toBe('Masło');
+    const copies = await conflicts();
+    expect(copies.map((b) => b.text)).toEqual(['Mleko i chleb']);
+    expect(server.records.get(copies[0].id)?.text).toBe('Mleko i chleb');
+    expect(await db.outbox.count()).toBe(0);
   });
 });
 

@@ -286,7 +286,7 @@ export class LocalStore {
     });
   }
 
-  /** Niewysłane (i niewysyłane właśnie) wpisy outboxa dla rekordu, w kolejności. */
+  /** Wpisy outboxa rekordu, których serwer jeszcze nie potwierdził, w kolejności. */
   async pendingFor(entity: Entity, id: string): Promise<OutboxEntry[]> {
     const all = await this.db.outbox.where('[entity+recordId]').equals([entity, id]).toArray();
     return all.sort((a, b) => a.order - b.order);

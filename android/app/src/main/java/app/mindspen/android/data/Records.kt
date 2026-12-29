@@ -173,7 +173,7 @@ data class OutboxEntry(
     val baseVersion: Long,
     /** Łatka jako obiekt JSON (pole nieobecne = bez zmian, null = ustaw null). */
     val patch: String,
-    /** Wpis wysłany i czekający na odpowiedź — nie wolno go już scalać. */
+    /** Wpis wysłany co najmniej raz, wynik jeszcze nieznany — nie wolno go już zmieniać. */
     val inFlight: Boolean = false,
     val createdAt: Long,
 )
