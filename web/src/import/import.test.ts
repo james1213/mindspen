@@ -7,7 +7,7 @@ import { LocalStore } from '../data/localStore';
 import { NotesRepo } from '../data/notesRepo';
 import { enexDate, enexNotes, isEnex } from './enex';
 import { enmlToBlocks, mapColor, mapSize } from './enml';
-import { importEnexFiles, notebookNameFor } from './evernoteImport';
+import { importNoteFiles, notebookNameFor } from './importFiles';
 
 const ids = JSON.parse(readFileSync(new URL('../../../api/fixtures/derived-ids.json', import.meta.url), 'utf8'));
 
@@ -212,7 +212,7 @@ describe('import do bazy', () => {
     const repo = new NotesRepo(new LocalStore(db, () => ME), () => 'inbox', () => {}, () => ME);
     const file = new File([ENEX], 'Dom.enex');
     const progress: number[] = [];
-    const r = await importEnexFiles([file], { kind: 'perFile' }, { repo, db }, (p) => progress.push(p.done));
+    const r = await importNoteFiles([file], { kind: 'perFile' }, { repo, db }, (p) => progress.push(p.done));
     expect(r).toMatchObject({ notes: 2, attachments: 1, tags: 2, problems: [] });
     expect(progress.at(-1)).toBe(2);
 
@@ -244,7 +244,7 @@ describe('import do bazy', () => {
   it('plik, który nie jest eksportem Evernote, jest zgłaszany', async () => {
     const db = new AppDb(`import-bad-${Date.now()}`);
     const repo = new NotesRepo(new LocalStore(db, () => 'me'), () => 'inbox', () => {}, () => 'me');
-    const r = await importEnexFiles([new File(['<html/>'], 'strona.html')], { kind: 'perFile' }, { repo, db });
+    const r = await importNoteFiles([new File(['<html/>'], 'strona.html')], { kind: 'perFile' }, { repo, db });
     expect(r.notes).toBe(0);
     expect(r.problems[0]).toContain('strona.html');
     expect(await db.notebooks.count()).toBe(0);

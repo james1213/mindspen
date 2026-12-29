@@ -3,12 +3,12 @@ import { useRef, useState } from 'react';
 import { db, repo } from '../container';
 import { plural } from '../core/plural';
 import { importState } from '../import/importState';
-import { importEnexFiles, type ImportProgress, type ImportResult } from '../import/evernoteImport';
+import { importNoteFiles, type ImportProgress, type ImportResult } from '../import/importFiles';
 import { Modal } from './Modal';
 
 const PER_FILE = 'perFile';
 
-/** Import notatek z Evernote (pliki .enex). */
+/** Import notatek z plików .mindspen i .enex (Evernote). */
 export function ImportDialog({ onClose, onDone }: { onClose: () => void; onDone: (notebookId: string | null) => void }) {
   const notebooks = useLiveQuery(() => repo.notebooks(), []);
   const [files, setFiles] = useState<File[]>([]);
@@ -17,6 +17,9 @@ export function ImportDialog({ onClose, onDone }: { onClose: () => void; onDone:
   const [result, setResult] = useState<ImportResult | null>(null);
   const [error, setError] = useState<string | null>(null);
   const abort = useRef<AbortController | null>(null);
+  const [skipExisting, setSkipExisting] = useState(true);
+  const native = files.some((f) => /\.mindspen$/i.test(f.name));
+  const enex = files.some((f) => !/\.mindspen$/i.test(f.name));
   const running = progress !== null && result === null;
 
   const close = () => {
@@ -33,9 +36,9 @@ export function ImportDialog({ onClose, onDone }: { onClose: () => void; onDone:
     setProgress({ fileName: files[0].name, fileIndex: 0, fileCount: files.length, done: 0, total: 0 });
     importState.set(true);
     try {
-      const r = await importEnexFiles(
+      const r = await importNoteFiles(
         files, target === PER_FILE ? { kind: 'perFile' } : { kind: 'notebook', id: target }, { repo, db },
-        setProgress, abort.current.signal,
+        setProgress, abort.current.signal, skipExisting,
       );
       setResult(r);
     } catch (e) {
@@ -50,23 +53,31 @@ export function ImportDialog({ onClose, onDone }: { onClose: () => void; onDone:
   const writable = (notebooks ?? []).filter((n) => n.role !== 'viewer');
 
   return (
-    <Modal title="Import z Evernote" onClose={close} wide>
+    <Modal title="Import notatek" onClose={close} wide>
       <div className="modal-body">
         {!progress && (
           <>
             <p>
-              W Evernote kliknij notatnik prawym przyciskiem i wybierz <b>Eksportuj notatnik…</b> w formacie
-              <b> ENEX</b>. Potem wskaż tutaj zapisane pliki (możesz kilka naraz).
+              Wskaż pliki <b>.mindspen</b> (z „Eksport notatek…”) albo <b>.enex</b> z Evernote. Możesz kilka naraz.
             </p>
-            <input type="file" accept=".enex" multiple aria-label="Pliki .enex"
+            <p className="muted">
+              W Evernote kliknij notatnik prawym przyciskiem i wybierz „Eksportuj notatnik…” w formacie ENEX.
+            </p>
+            <input type="file" accept=".mindspen,.enex" multiple aria-label="Pliki .mindspen albo .enex"
               onChange={(e) => setFiles([...(e.target.files ?? [])])} />
             <label className="import-target">
               Dokąd
               <select value={target} onChange={(e) => setTarget(e.target.value)}>
-                <option value={PER_FILE}>Nowy notatnik dla każdego pliku (nazwa jak plik)</option>
+                <option value={PER_FILE}>{native && !enex ? 'Te same notatniki co w pliku' : native ? 'Notatniki jak w plikach' : 'Nowy notatnik dla każdego pliku (nazwa jak plik)'}</option>
                 {writable.map((n) => <option key={n.notebook.id} value={n.notebook.id}>{n.name}</option>)}
               </select>
             </label>
+            {native && (
+              <label className="check-row">
+                <input type="checkbox" checked={skipExisting} onChange={(e) => setSkipExisting(e.target.checked)} />
+                Pomiń notatki, które już tu są
+              </label>
+            )}
             {error && <p className="error">{error}</p>}
             <div className="modal-actions">
               <button type="button" onClick={close}>Anuluj</button>
@@ -98,6 +109,9 @@ export function ImportDialog({ onClose, onDone }: { onClose: () => void; onDone:
               {result.attachments > 0 && <> i {plural(result.attachments, 'załącznik', 'załączniki', 'załączników')}</>}.
               {abort.current?.signal.aborted && ' Import przerwano.'}
             </p>
+            {result.skipped > 0 && (
+              <p className="muted">Pominięto {plural(result.skipped, 'notatkę', 'notatki', 'notatek')}, bo już tu {result.skipped === 1 ? 'jest' : 'są'}.</p>
+            )}
             {result.notes > 0 && (
               <p className="muted">Notatki wyślą się na serwer w tle i pojawią na pozostałych urządzeniach.</p>
             )}

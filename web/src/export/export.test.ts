@@ -5,9 +5,10 @@ import { NotesRepo } from '../data/notesRepo';
 import type { Mark } from '../data/records';
 import { enexNotes, isEnex } from '../import/enex';
 import { enmlToBlocks } from '../import/enml';
-import { importEnexFiles } from '../import/evernoteImport';
+import { importNoteFiles } from '../import/importFiles';
 import { blocksToEnml, enexHeader, escapeXml, inlineEnml, toBase64, toEnexDate, type ExportBlock } from './enexWriter';
-import { enexFileName, exportNotebooks } from './evernoteExport';
+import { exportFileName } from './collect';
+import { exportToEnex } from './evernoteExport';
 
 const block = (type: ExportBlock['type'], text = '', extra: Partial<ExportBlock> = {}): ExportBlock =>
   ({ type, text, marks: [], level: null, indent: 0, checked: false, attachmentId: null, ...extra });
@@ -62,7 +63,7 @@ describe('linie notatki → ENML', () => {
 
   it('nazwy plików: bez znaków zakazanych w Windows i bez powtórzeń', () => {
     const used = new Set<string>();
-    expect(['Dom: plany/2026?', 'dom plany 2026', '...', 'Dom plany 2026'].map((n) => enexFileName(n, used)))
+    expect(['Dom: plany/2026?', 'dom plany 2026', '...', 'Dom plany 2026'].map((n) => exportFileName(n, 'enex', used)))
       .toEqual(['Dom plany 2026.enex', 'dom plany 2026 (2).enex', 'Notatnik.enex', 'Dom plany 2026 (3).enex']);
   });
 });
@@ -94,7 +95,7 @@ describe('eksport z bazy', () => {
     await s.repo.moveToTrash(await s.repo.createNote('W koszu', undefined, nb));
 
     const progress: string[] = [];
-    const r = await exportNotebooks([nb, empty], {
+    const r = await exportToEnex([nb, empty], {
       ...s, version: '1.2.3',
       download: async (sha) => {
         if (sha.startsWith('b')) return new Blob(['z serwera']);
@@ -119,7 +120,7 @@ describe('eksport z bazy', () => {
     expect(untitled).toBeTruthy();
 
     const t = setup('export-back');
-    const back = await importEnexFiles([new File([text], r.files[0].fileName)], { kind: 'perFile' }, t);
+    const back = await importNoteFiles([new File([text], r.files[0].fileName)], { kind: 'perFile' }, t);
     expect(back).toMatchObject({ notes: 2, attachments: 2, tags: 1, problems: [] });
     expect((await t.repo.notebooks()).map((x) => x.name)).toEqual(['Dom']);
     const again = (await t.db.notes.toArray()).find((x) => x.title === 'Mój & tytuł')!;
@@ -132,7 +133,7 @@ describe('eksport z bazy', () => {
     await s.repo.createNote('x', undefined, nb);
     const abort = new AbortController();
     abort.abort();
-    const r = await exportNotebooks([nb], { ...s, version: '1', download: async () => new Blob() }, undefined, abort.signal);
+    const r = await exportToEnex([nb], { ...s, version: '1', download: async () => new Blob() }, undefined, abort.signal);
     expect(r).toMatchObject({ files: [], aborted: true });
   });
 });

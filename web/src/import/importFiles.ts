@@ -2,8 +2,11 @@ import { FileTooLargeError, importFile, type ImportedFile } from '../data/attach
 import type { AppDb } from '../data/db';
 import type { ImportedBlock, ImportedNote, NotesRepo } from '../data/notesRepo';
 import type { Mark } from '../data/records';
+import { ZipError } from '../core/zip';
+import { NativeFormatError } from '../native/format';
 import { enexNotes, isEnex, type EnexNote, type EnexResource } from './enex';
 import { enmlToBlocks } from './enml';
+import { existingNotes, isZip, matchNotebooks, openNative, toImportedNote } from '../native/nativeImport';
 
 /** Limity serwera (PatchValidator): tekst linii, liczba formatowań, tytuł, nazwa notatnika. */
 const MAX_TEXT = 100_000;
@@ -13,6 +16,7 @@ const MAX_MARKS = 2000;
 const BATCH_NOTES = 100;
 const BATCH_RECORDS = 5000;
 
+/** `perFile` — .enex: nowy notatnik o nazwie pliku, .mindspen: notatniki jak w pliku. */
 export type ImportTarget = { kind: 'perFile' } | { kind: 'notebook'; id: string };
 
 export interface ImportProgress {
@@ -29,6 +33,8 @@ export interface ImportResult {
   tags: number;
   tables: number;
   encrypted: number;
+  /** Notatki pominięte, bo już tu są (tylko .mindspen). */
+  skipped: number;
   /** Notatniki, do których trafiły notatki. */
   notebookIds: string[];
   /** Pliki, których nie dało się dołączyć (np. większe niż 100 MB), i pliki, które nie są eksportem Evernote. */
@@ -37,7 +43,7 @@ export interface ImportResult {
 
 export class NotEnexError extends Error {
   constructor(readonly fileName: string) {
-    super(`„${fileName}” nie jest plikiem eksportu Evernote (.enex)`);
+    super(`„${fileName}” nie jest plikiem Mind's Pen (.mindspen) ani Evernote (.enex)`);
   }
 }
 
@@ -120,17 +126,19 @@ async function convertNote(db: AppDb, note: EnexNote, result: ImportResult): Pro
 }
 
 /**
- * Import plików .enex: każdy plik do nowego notatnika o nazwie pliku (Evernote eksportuje notatnik
- * do jednego pliku) albo wszystko do wybranego notatnika. Notatki trafiają do kolejki synchronizacji.
+ * Import plików .enex i .mindspen. Domyślnie .enex trafia do nowego notatnika o nazwie pliku (Evernote eksportuje
+ * notatnik do jednego pliku), a .mindspen do notatników takich jak w pliku; można też wszystko do wybranego notatnika.
+ * `skipExisting` — z .mindspen pomija notatki, które już tu są. Notatki trafiają do kolejki synchronizacji.
  */
-export async function importEnexFiles(
+export async function importNoteFiles(
   files: File[],
   target: ImportTarget,
   deps: { repo: NotesRepo; db: AppDb },
   onProgress: (p: ImportProgress) => void = () => {},
   signal?: AbortSignal,
+  skipExisting = true,
 ): Promise<ImportResult> {
-  const result: ImportResult = { notes: 0, attachments: 0, tags: 0, tables: 0, encrypted: 0, notebookIds: [], problems: [] };
+  const result: ImportResult = { skipped: 0, notes: 0, attachments: 0, tags: 0, tables: 0, encrypted: 0, notebookIds: [], problems: [] };
   const tagNames = new Set<string>();
   // Notatki zapisujemy paczkami (jeden zapis zbiorczy na paczkę) — zapis rekord po rekordzie był wąskim gardłem
   let batch: ImportedNote[] = [];
@@ -142,9 +150,50 @@ export async function importEnexFiles(
     batch = [];
     batchLines = 0;
   };
+  const add = async (note: ImportedNote) => {
+    batch.push(note);
+    batchLines += note.blocks.length + 1;
+    note.tags.forEach((t) => tagNames.add(t.trim().toLowerCase()));
+    if (batch.length >= BATCH_NOTES || batchLines >= BATCH_RECORDS) await flush();
+  };
+  const useNotebook = (id: string) => {
+    if (!result.notebookIds.includes(id)) result.notebookIds.push(id);
+  };
+  const importNative = async (file: File, report: (done: number, total: number) => void) => {
+    const { manifest, notes, damaged, read } = await openNative(file);
+    if (damaged > 0) result.problems.push(`„${file.name}”: pominięto uszkodzone notatki (${damaged})`);
+    const exists = skipExisting ? await existingNotes(deps.db, deps.repo) : () => false;
+    const wanted = notes.filter((n) => !exists(n));
+    result.skipped += notes.length - wanted.length;
+    // Notatników nie tworzymy, jeśli nie ma nic do dodania
+    const match = target.kind === 'perFile' && (wanted.length > 0 || notes.length === 0) ? await matchNotebooks(manifest, deps.repo) : null;
+    report(0, wanted.length);
+    for (const [i, note] of wanted.entries()) {
+      if (signal?.aborted) return;
+      const notebookId = target.kind === 'notebook' ? target.id : (match!.ids.get(note.notebook) ?? match!.fallback);
+      useNotebook(notebookId);
+      await add(await toImportedNote(note, notebookId, deps.db, read, () => result.attachments++,
+        (name) => result.problems.push(`„${note.title || 'Bez tytułu'}”: brakuje pliku ${name}`)));
+      if ((i + 1) % 10 === 0 || i + 1 === wanted.length) {
+        report(i + 1, wanted.length);
+        await new Promise((r) => setTimeout(r, 0));
+      }
+    }
+    await flush();
+  };
   try {
     for (let fi = 0; fi < files.length; fi++) {
       const file = files[fi];
+      if (await isZip(file)) {
+        try {
+          await importNative(file, (done, total) => onProgress({ fileName: file.name, fileIndex: fi, fileCount: files.length, done, total }));
+        } catch (e) {
+          if (!(e instanceof NativeFormatError || e instanceof ZipError)) throw e;
+          result.problems.push(`„${file.name}”: ${e.message}`);
+        }
+        if (signal?.aborted) return result;
+        continue;
+      }
       const text = await file.text();
       if (!isEnex(text)) {
         result.problems.push(new NotEnexError(file.name).message);
@@ -152,18 +201,15 @@ export async function importEnexFiles(
       }
       const total = countNotes(text);
       const notebookId = target.kind === 'notebook' ? target.id : await deps.repo.createNotebook(notebookNameFor(file.name));
-      if (!result.notebookIds.includes(notebookId)) result.notebookIds.push(notebookId);
+      useNotebook(notebookId);
       let done = 0;
       onProgress({ fileName: file.name, fileIndex: fi, fileCount: files.length, done, total });
       for (const note of enexNotes(text)) {
         if (signal?.aborted) return result;
         const blocks = await convertNote(deps.db, note, result);
         const title = note.title.replace(/\s+/g, ' ').trim().slice(0, 200) || null;
-        batch.push({ notebookId, title, createdAt: note.created, editedAt: note.updated ?? note.created, blocks, tags: note.tags });
-        batchLines += blocks.length + 1;
-        note.tags.forEach((t) => tagNames.add(t.trim().toLowerCase()));
+        await add({ notebookId, title, createdAt: note.created, editedAt: note.updated ?? note.created, blocks, tags: note.tags });
         done++;
-        if (batch.length >= BATCH_NOTES || batchLines >= BATCH_RECORDS) await flush();
         // Pasek postępu i oddech dla interfejsu co kilka notatek
         if (done % 10 === 0 || done === total) {
           onProgress({ fileName: file.name, fileIndex: fi, fileCount: files.length, done, total });

@@ -4,12 +4,25 @@ import { downloadBlob } from '../api/client';
 import { db, repo, scheduler } from '../container';
 import { formatSize } from '../core/hash';
 import { plural } from '../core/plural';
-import { exportNotebooks, type ExportedFile, type ExportProgress, type ExportResult } from '../export/evernoteExport';
+import type { ExportedFile, ExportProgress, ExportResult } from '../export/collect';
+import { exportToEnex } from '../export/evernoteExport';
+import { exportToNative } from '../native/nativeExport';
 import { APP_VERSION } from '../version';
 import { saveBlob } from './editor/files';
 import { Modal } from './Modal';
 
 const ALL = 'all';
+
+const FORMATS = [
+  {
+    id: 'mindspen', name: 'Mind\'s Pen (.mindspen)', run: exportToNative,
+    hint: 'Przenosi wszystko: bloki, przypięcia, notatniki, tagi i pliki. Do kopii i przenosin między kontami.',
+  },
+  {
+    id: 'enex', name: 'Evernote (.enex)', run: exportToEnex,
+    hint: 'Do wczytania w Evernote i innych programach. Bez bloków i przypięć.',
+  },
+] as const;
 
 /** Zapisuje pliki po kolei; przerwa, bo przeglądarka potrafi pominąć pobrania zaczęte w tej samej chwili. */
 async function saveAll(files: ExportedFile[]) {
@@ -19,11 +32,12 @@ async function saveAll(files: ExportedFile[]) {
   }
 }
 
-/** Eksport notatników do plików .enex (format Evernote). `notebookId` — notatnik wybrany na liście. */
+/** Eksport notatników do pliku .mindspen (pełny) albo plików .enex (Evernote). `notebookId` — notatnik wybrany na liście. */
 export function ExportDialog({ notebookId, onClose }: { notebookId: string | null; onClose: () => void }) {
   const notebooks = useLiveQuery(() => repo.notebooks(), []);
   const syncing = useSyncExternalStore(scheduler.subscribe, scheduler.getProgress);
   const [source, setSource] = useState(notebookId ?? ALL);
+  const [format, setFormat] = useState<(typeof FORMATS)[number]>(FORMATS[0]);
   const [progress, setProgress] = useState<ExportProgress | null>(null);
   const [result, setResult] = useState<ExportResult | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -41,7 +55,7 @@ export function ExportDialog({ notebookId, onClose }: { notebookId: string | nul
     setProgress({ name: '', done: 0, total: 0 });
     try {
       const ids = source === ALL ? (notebooks ?? []).map((n) => n.notebook.id) : [source];
-      const r = await exportNotebooks(ids, { repo, db, download: downloadBlob, version: APP_VERSION }, setProgress, controller.signal);
+      const r = await format.run(ids, { repo, db, download: downloadBlob, version: APP_VERSION }, setProgress, controller.signal);
       if (r.aborted) return;
       setResult(r);
       await saveAll(r.files);
@@ -53,21 +67,26 @@ export function ExportDialog({ notebookId, onClose }: { notebookId: string | nul
   };
 
   return (
-    <Modal title="Eksport do Evernote" onClose={close} wide>
+    <Modal title="Eksport notatek" onClose={close} wide>
       <div className="modal-body">
         {!progress && (
           <>
-            <p>
-              Notatki razem ze zdjęciami i plikami zapiszą się w formacie <b>ENEX</b>. Taki plik wczytasz w Evernote
-              (<b>Plik → Importuj</b>) albo z powrotem tutaj. Notatki w koszu są pomijane.
-            </p>
+            <div className="export-formats" role="radiogroup" aria-label="Format pliku">
+              {FORMATS.map((f) => (
+                <label key={f.id} className="export-format">
+                  <input type="radio" name="format" checked={format === f} onChange={() => setFormat(f)} />
+                  <span><b>{f.name}</b><small>{f.hint}</small></span>
+                </label>
+              ))}
+            </div>
             <label className="import-target">
               Co wyeksportować
               <select value={source} onChange={(e) => setSource(e.target.value)}>
-                <option value={ALL}>Wszystkie notatniki (osobny plik dla każdego)</option>
+                <option value={ALL}>Wszystkie notatniki{format.id === 'enex' && ' (osobny plik dla każdego)'}</option>
                 {(notebooks ?? []).map((n) => <option key={n.notebook.id} value={n.notebook.id}>{n.name}</option>)}
               </select>
             </label>
+            <p className="muted">Notatki w koszu są pomijane.</p>
             {syncing?.phase === 'pull' && (
               <p className="muted">Trwa pobieranie notatek z serwera. Poczekaj, aż się skończy — inaczej w pliku będzie tylko to, co już tu jest.</p>
             )}

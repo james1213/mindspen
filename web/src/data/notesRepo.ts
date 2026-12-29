@@ -6,17 +6,18 @@ import type { LocalStore } from './localStore';
 import type { ImportedFile } from './attachments';
 import type { AttachmentRecord, BlockRecord, BlockType, Mark, NoteRecord, NotebookRecord, Patch } from './records';
 
-/** Notatka z importu (np. z Evernote). */
+/** Notatka z importu (Evernote albo plik .mindspen). */
 export interface ImportedNote {
   notebookId: string;
   title: string | null;
+  pinned?: boolean;
   createdAt: string | null;
   editedAt: string | null;
   blocks: ImportedBlock[];
   tags: string[];
 }
 
-/** Linia notatki z importu; `file` — załącznik (plik już zapisany przez importFile). */
+/** Linia notatki z importu; `file` — załącznik (plik już zapisany w bazie). */
 export interface ImportedBlock {
   type: BlockType;
   text: string;
@@ -25,6 +26,11 @@ export interface ImportedBlock {
   indent: number;
   checked: boolean;
   file?: ImportedFile;
+  language?: string | null;
+  /** Numer grupy w notatce: sąsiednie linie z tym samym numerem to jeden przesuwany blok. */
+  group?: number;
+  /** Kopia konfliktowa: numer linii (od 0), której dotyczy. */
+  conflictOf?: number;
 }
 
 export interface NoteListItem {
@@ -59,6 +65,21 @@ const byPosition = (a: BlockRecord, b: BlockRecord) =>
 /** Kolejność notatek: przypięte, potem od ostatnio edytowanych (api/README.md, rozdział 3). */
 const byListOrder = (a: NoteRecord, b: NoteRecord) =>
   Number(b.pinned) - Number(a.pinned) || (a.editedAt < b.editedAt ? 1 : a.editedAt > b.editedAt ? -1 : 0);
+
+/** Tytuł i podgląd na liście: własny tytuł albo pierwsza linijka. */
+export function describeNote(ownTitle: string | null, blocks: { type: BlockType; text: string }[]): { title: string; preview: string } {
+  const lines = blocks.map((b) => b.text.trim()).filter((t) => t.length > 0);
+  const custom = ownTitle?.trim();
+  if (custom) return { title: custom, preview: lines.slice(0, 2).join(' · ') };
+  if (lines.length === 0) {
+    // Notatka z samym zdjęciem/plikiem — tytuł zamiast „Bez tytułu”
+    const images = blocks.filter((b) => b.type === 'image').length;
+    const files = blocks.filter((b) => b.type === 'file').length;
+    if (images > 0) lines.push(images === 1 ? 'Zdjęcie' : `Zdjęcia (${images})`);
+    else if (files > 0) lines.push(files === 1 ? 'Plik' : `Pliki (${files})`);
+  }
+  return { title: lines[0] ?? '', preview: lines.slice(1, 3).join(' · ') };
+}
 
 /** Operacje na notatkach dla interfejsu. Każda zmiana zapisuje się lokalnie i trafia do outboxa (NotesRepository.kt). */
 export class NotesRepo {
@@ -120,10 +141,10 @@ export class NotesRepo {
     return (await this.notebooks()).find((n) => n.notebook.id === note.notebookId)?.role ?? 'viewer';
   }
 
-  async createNotebook(name: string): Promise<string> {
+  async createNotebook(name: string, icon: string | null = null): Promise<string> {
     const id = uuidv7();
     // ownerId ustawia serwer (nie ma go w łatce) — lokalnie potrzebny od razu, żeby znać swoją rolę
-    await this.store.create('notebook', { id, kind: 'regular', name: name.trim(), icon: null, ownerId: this.userId() });
+    await this.store.create('notebook', { id, kind: 'regular', name: name.trim(), icon, ownerId: this.userId() });
     this.onChange();
     return id;
   }
@@ -217,26 +238,7 @@ export class NotesRepo {
     const hit = this.summaries.get(note.id);
     if (hit?.key === key) return hit;
     const blocks = await this.blocks(note.id);
-    const lines = blocks.map((b) => b.text.trim()).filter((t) => t.length > 0);
-    const custom = note.title?.trim();
-    let title: string;
-    let preview: string;
-    if (custom) {
-      // Własny tytuł — podgląd od pierwszej linijki treści
-      title = custom;
-      preview = lines.slice(0, 2).join(' · ');
-    } else {
-      if (lines.length === 0) {
-        // Notatka z samym zdjęciem/plikiem — tytuł zamiast „Bez tytułu”
-        const images = blocks.filter((b) => b.type === 'image').length;
-        const files = blocks.filter((b) => b.type === 'file').length;
-        if (images > 0) lines.push(images === 1 ? 'Zdjęcie' : `Zdjęcia (${images})`);
-        else if (files > 0) lines.push(files === 1 ? 'Plik' : `Pliki (${files})`);
-      }
-      title = lines[0] ?? '';
-      preview = lines.slice(1, 3).join(' · ');
-    }
-    const entry = { key, title, preview };
+    const entry = { key, ...describeNote(note.title, blocks) };
     this.summaries.set(note.id, entry);
     return entry;
   }
@@ -452,12 +454,19 @@ export class NotesRepo {
         const createdAt = input.createdAt ?? now;
         items.push({
           entity: 'note',
-          fields: { id, notebookId: input.notebookId, title: input.title, createdAt, editedAt: input.editedAt ?? createdAt },
+          fields: { id, notebookId: input.notebookId, title: input.title, pinned: input.pinned ?? false, createdAt, editedAt: input.editedAt ?? createdAt },
         });
         let position: string | null = null;
-        const lines = input.blocks.length > 0 ? input.blocks : [{ type: 'paragraph' as const, text: '', marks: [], level: null, indent: 0, checked: false }];
-        for (const b of lines) {
+        const lines: ImportedBlock[] = input.blocks.length > 0 ? input.blocks : [{ type: 'paragraph', text: '', marks: [], level: null, indent: 0, checked: false }];
+        const lineIds = lines.map(() => uuidv7());
+        const groups = new Map<number, string>();
+        for (const [i, b] of lines.entries()) {
           position = keyBetween(position, null);
+          let groupId: string | null = null;
+          if (b.group !== undefined) {
+            if (!groups.has(b.group)) groups.set(b.group, uuidv7());
+            groupId = groups.get(b.group)!;
+          }
           let attachmentId: string | null = null;
           if (b.file) {
             attachmentId = uuidv7();
@@ -473,9 +482,10 @@ export class NotesRepo {
           items.push({
             entity: 'block',
             fields: {
-              id: uuidv7(), noteId: id, position, createdAt,
+              id: lineIds[i], noteId: id, position, createdAt,
               type: b.file ? (b.file.isImage ? 'image' : 'file') : b.type,
               text: b.text, marks: b.marks, level: b.level, indent: b.indent, checked: b.checked, attachmentId,
+              language: b.language ?? null, groupId, conflictOf: (b.conflictOf !== undefined && lineIds[b.conflictOf]) || null,
             },
           });
         }

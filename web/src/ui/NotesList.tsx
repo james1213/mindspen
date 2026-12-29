@@ -460,8 +460,8 @@ function Footer({ onInvites, onTheme, onImport, onDataFolder, onShortcuts, onExp
           )}
           <button type="button" role="menuitem" onClick={onTheme}><PaletteIcon size={16} /> Motyw…</button>
           <button type="button" role="menuitem" className="only-wide" onClick={onShortcuts}><KeyboardIcon size={16} /> Skróty klawiszowe…</button>
-          <button type="button" role="menuitem" onClick={onImport}><ImportIcon size={16} /> Import z Evernote…</button>
-          <button type="button" role="menuitem" onClick={onExport}><ExportIcon size={16} /> Eksport do Evernote…</button>
+          <button type="button" role="menuitem" onClick={onImport}><ImportIcon size={16} /> Import notatek…</button>
+          <button type="button" role="menuitem" onClick={onExport}><ExportIcon size={16} /> Eksport notatek…</button>
           {isDesktop && (
             <button type="button" role="menuitem" onClick={onDataFolder}><FolderIcon size={16} /> Folder z danymi…</button>
           )}

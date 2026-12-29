@@ -368,6 +368,12 @@ a { color: var(--accent); }
 .check-row input { width: 18px; height: 18px; margin: 0; flex: none; accent-color: var(--accent); }
 .import-progress { width: 100%; height: 10px; accent-color: var(--accent); }
 .import-problems { margin: 0; padding-left: 1.2em; max-height: 160px; overflow-y: auto; font-size: .875rem; color: var(--muted); }
+.export-formats { display: flex; flex-direction: column; gap: 6px; }
+.export-format { display: flex; gap: 10px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; cursor: pointer; }
+.export-format:has(input:checked) { border-color: var(--accent); background: var(--accent-soft); }
+.export-format input { margin: 3px 0 0; padding: 0; flex: none; accent-color: var(--accent); }
+.export-format span { display: flex; flex-direction: column; gap: 2px; }
+.export-format small { color: var(--muted); }
 .shortcut-list { list-style: none; margin: 0; padding: 0; }
 .shortcut-list h3 { margin: 8px 0 2px; font-size: .8125rem; font-weight: 600; color: var(--muted); }
 .shortcut-list li { border-bottom: 1px solid var(--line); padding: 4px 0; }

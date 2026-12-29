@@ -46,9 +46,11 @@ Implementuje kontrakt z [`../api`](../api/README.md) tak samo jak aplikacja na A
 - **Tytuł notatki** (0.4): osobne pole nad treścią. Puste = tytułem jest pierwsza linijka (widać ją jako szarą
   podpowiedź); wpisany — własny tytuł na liście i w wyszukiwaniu, a podgląd na liście zaczyna się od pierwszej
   linijki treści. Wyczyszczenie pola przywraca tytuł z pierwszej linijki. Enter / strzałka w dół — do treści.
-- **Eksport do Evernote** (0.9.6): menu konta → Eksport do Evernote… — wybrany notatnik albo wszystkie, do plików `.enex`
-  (jeden na notatnik) z formatowaniem, datami, tagami i załącznikami; oryginały, których nie ma na urządzeniu, pobiera
-  z serwera. Plik wczytuje Evernote i nasz import. Kod: `src/export/`.
+- **Eksport i import notatek**: menu konta → Eksport notatek… / Import notatek…, w dwóch formatach:
+  - `.mindspen` (0.9.7) — pełny zapis: bloki, przypięcia, notatniki, tagi, daty, oryginały i miniatury plików. Import
+    odtwarza notatniki i domyślnie pomija notatki, które już tu są. Opis formatu: [`FORMAT.md`](FORMAT.md), kod: `src/native/`.
+  - `.enex` (0.9.6) — do Evernote, jeden plik na notatnik, bez bloków i przypięć. Kod: `src/export/`, `src/import/`.
+  Oryginały plików, których nie ma na urządzeniu, eksport pobiera z serwera.
 - **Skróty klawiszowe** (0.9.5): menu konta → Skróty klawiszowe… — lista wszystkich i zmiana każdego (kliknięcie i naciśnięcie
   nowych klawiszy), wyłączenie, powrót do domyślnych; zapamiętane na tym urządzeniu. Okno nie przyjmuje skrótów zajętych,
   potrzebnych do pisania ani takich, które na danej klawiaturze są literą (AltGr+N = „ń”). Lista i zasady:
