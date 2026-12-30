@@ -27,6 +27,8 @@ import androidx.compose.material3.AssistChip
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.launch
 import app.mindspen.android.ui.MoveNoteDialog
@@ -157,6 +159,7 @@ fun EditorScreen(container: AppContainer, noteId: String, isNew: Boolean, onBack
     }
     val linesMode by container.editorMode.lines.collectAsStateWithLifecycle()
     LaunchedEffect(linesMode) { vm.updateLinesMode(linesMode) }
+    LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) { vm.saveNow() }
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     val note by remember(noteId) { container.db.notes().observe(noteId) }.collectAsStateWithLifecycle(initialValue = null)

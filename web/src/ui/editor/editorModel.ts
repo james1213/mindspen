@@ -1,8 +1,10 @@
 import { liveQuery, type Subscription } from 'dexie';
 import { detectShortcut } from '../../core/blockShortcuts';
 import { uuidv7 } from '../../core/ids';
+import { saveDelay } from '../../core/saveDelay';
 import { adjustMarks, hasMark, normalizeMarks, setMarkValue, shiftMarks, splitMarks, toggleMark } from '../../core/marks';
 import type { ImportedFile } from '../../data/attachments';
+import type { Draft } from '../../data/drafts';
 import type { NotesRepo } from '../../data/notesRepo';
 import type { BlockRecord, BlockType, Mark, MarkType, ValueMarkType } from '../../data/records';
 
@@ -77,7 +79,8 @@ export class EditorModel {
   private listeners = new Set<() => void>();
   private snapshot = 0;
   private ops: Promise<unknown> = Promise.resolve();
-  private textSaves = new Map<string, ReturnType<typeof setTimeout>>();
+  /** Tekst czekający na zapis; `since` — od kiedy (saveDelay). */
+  private textSaves = new Map<string, { timer: ReturnType<typeof setTimeout>; since: number }>();
   /** Bloki ze zmianami jeszcze niezapisanymi w bazie — zmiany z bazy ich nie nadpisują. */
   private pendingWrites = new Map<string, number>();
   private deleted = new Set<string>();
@@ -916,20 +919,20 @@ export class EditorModel {
   }
 
   private scheduleTextSave(id: string) {
+    const now = Date.now();
+    const since = this.textSaves.get(id)?.since ?? now;
     this.cancelTextSave(id);
-    this.textSaves.set(
-      id,
-      setTimeout(() => {
-        this.textSaves.delete(id);
-        this.saveText(id);
-      }, 400),
-    );
+    const timer = setTimeout(() => {
+      this.textSaves.delete(id);
+      this.saveText(id);
+    }, saveDelay(400, since, now));
+    this.textSaves.set(id, { timer, since });
   }
 
   private cancelTextSave(id: string): boolean {
-    const t = this.textSaves.get(id);
-    if (t === undefined) return false;
-    clearTimeout(t);
+    const waiting = this.textSaves.get(id);
+    if (!waiting) return false;
+    clearTimeout(waiting.timer);
     this.textSaves.delete(id);
     return true;
   }
@@ -940,6 +943,19 @@ export class EditorModel {
 
   private flushAll() {
     [...this.textSaves.keys()].forEach((id) => this.flushText(id));
+  }
+
+  /** Tekst, którego może jeszcze nie być w bazie (patrz data/drafts.ts). */
+  drafts(): Draft[] {
+    return this.blocks
+      .filter((b) => this.textSaves.has(b.id) || this.pendingWrites.has(b.id))
+      .map((b) => ({ noteId: this.noteId, blockId: b.id, text: b.text, marks: normalizeMarks(b.marks) }));
+  }
+
+  /** Zapis zaległego tekstu od razu; kończy się, gdy jest w bazie. */
+  save(): Promise<unknown> {
+    this.flushAll();
+    return this.ops;
   }
 
   private saveText(id: string) {

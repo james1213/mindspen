@@ -1,6 +1,7 @@
 import { syncApi, tokens } from './api/client';
 import { Session } from './auth/session';
 import { AppDb } from './data/db';
+import { clearDrafts } from './data/drafts';
 import { LocalStore } from './data/localStore';
 import { NotesRepo, TRASH_DAYS } from './data/notesRepo';
 import { SyncScheduler } from './sync/scheduler';
@@ -25,6 +26,7 @@ const socket = new SyncSocket(tokens, (initial) => scheduler.request(initial ? 0
 session.wipeLocalData = async () => {
   socket.stop();
   scheduler.stop();
+  clearDrafts();
   await db.transaction('rw', db.syncTables, () => Promise.all(db.syncTables.map((t) => t.clear())));
   await db.files.clear();
 };

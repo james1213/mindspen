@@ -61,6 +61,9 @@ Implementuje kontrakt z [`../api`](../api/README.md) tak samo jak aplikacja na A
   w kolejce (outbox) i wysyłają się ~1 s po edycji, po odzyskaniu sieci, po powrocie do karty i co 5 minut.
   WebSocket przynosi zmiany z innych urządzeń w kilka sekund. Service worker pozwala otworzyć aplikację bez sieci.
   Kilka kart naraz: synchronizacja i odświeżanie tokenu idą po kolei (Web Locks), zmiany widać we wszystkich kartach.
+- **Zapis w trakcie pisania** (0.9.9): 0,4 s po ostatnim klawiszu, a przy pisaniu bez przerwy co najmniej co 2 s
+  (`src/core/saveDelay.ts`). Przy schowaniu lub zamknięciu karty zapis rusza od razu, a niezapisany tekst trafia też do
+  `localStorage` (`src/data/drafts.ts`) — jeśli karta nie zdąży zapisać go w bazie, wraca przy następnym otwarciu.
 - **Bezpieczeństwo**: access token tylko w pamięci karty, refresh token w ciasteczku `HttpOnly` (nigdy w `localStorage`);
   wylogowanie usuwa wszystkie dane z przeglądarki; inna osoba logująca się w tej samej przeglądarce
   nie zobaczy danych poprzedniej.
@@ -98,6 +101,7 @@ npm run typecheck
 | Test | Co sprawdza |
 |---|---|
 | `core/core.test.ts` | `keyBetween` na wektorach z `api/fixtures` (te same co serwer i Android), UUIDv7, wyszukiwanie bez polskich znaków, skróty Markdown, przesuwanie/scalanie/przełączanie formatowania |
+| `data/drafts.test.ts` | zapis co 2 s przy pisaniu bez przerwy, kopia tekstu przy zamknięciu karty i jej odtworzenie, pomijanie nieaktualnej i uszkodzonej |
 | `data/attachments.test.ts` | nazwy plików (rozszerzenie po przekodowaniu, limit 255 znaków) |
 | `ui/editor/editorModel.test.ts` | Cofnij/Ponów (pisanie, podział i łączenie bloków, odtworzenie usuniętego bloku, czyszczenie Ponów), przenoszenie bloków (kolejność w bazie), linki |
 | `sync/syncEngine.test.ts` | notatniki (rola, wysyłka bez `ownerId`, filtr listy, przeniesienie, usunięcie: najpierw przeniesienia, usunięcie jako ostatni wpis, notatnik niewysłany znika lokalnie), kosz (kolejność, trwałe usunięcie, opróżnianie po 30 dniach, cudze notatki zostają), rola „viewer”; pliki wysyłane przed rekordem załącznika, bez ponownej wysyłki pliku, który serwer ma, plik odrzucony jako za duży nie blokuje synchronizacji, usuwanie zdjęcia z załącznikiem; outbox (kolejność, scalanie, `text` + `marks` razem), zmiany pisane w trakcie wysyłki, niewysłane zmiany na wierzchu po pobraniu, ratowanie odrzuconych notatek i bloków (bez zapętlenia), utrata dostępu, usunięte członkostwo, `410`, wyszukiwanie, znikanie pustej notatki |

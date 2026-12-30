@@ -7,6 +7,7 @@ import type { NotebookItem } from '../../data/notesRepo';
 import type { NoteRecord, ValueMarkType } from '../../data/records';
 import { Menu, Modal } from '../Modal';
 import { importFile } from '../../data/attachments';
+import { addDraftSource } from '../../data/drafts';
 import type { BlockType, MarkType } from '../../data/records';
 import {
   BackIcon, BoldIcon, CheckListIcon, HeadingIcon, InboxIcon, ItalicIcon, ListIcon, NotebookIcon, NumberedIcon, PaperclipIcon,
@@ -56,7 +57,11 @@ export function Editor({ noteId, isNew, onBack, onTrashed, onMessage, onDeleted 
     const m = new EditorModel(repo, noteId, isNew, (file) => importFile(db, file), readOnly);
     setModel(m);
     void m.load();
-    return () => void m.dispose();
+    const forget = addDraftSource(m);
+    return () => {
+      forget();
+      void m.dispose();
+    };
   }, [noteId, isNew, readOnly]);
 
   // Notatka usunięta na innym urządzeniu (albo odebrano dostęp) — wracamy do listy

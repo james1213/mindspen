@@ -48,6 +48,9 @@ AGP 9.5, `minSdk` 26 (Android 8), `compileSdk` 37.1, Compose BOM 2026.12. Implem
 - **Synchronizacja offline**: wszystko zapisuje się najpierw w telefonie (Room), zmiany czekają w kolejce
   (outbox) i wysyłają się ~1 s po edycji, po odzyskaniu sieci i co godzinę w tle (WorkManager).
   Gdy aplikacja jest na ekranie, WebSocket przynosi zmiany z innych urządzeń w kilka sekund.
+- **Zapis w trakcie pisania** (0.9.9): 0,4 s po ostatnim klawiszu, a przy pisaniu bez przerwy co najmniej co 2 s
+  (`core/SaveDelay.kt`); od razu przy wyjściu z aplikacji. Szybki zapis trafia do Skrzynki przy każdym wyjściu z okna;
+  po obrocie i wygaszeniu ekranu okno zostaje z wpisanym tekstem.
 - **Bezpieczeństwo**: tokeny zaszyfrowane kluczem z Android Keystore; wersja produkcyjna łączy się tylko
   przez HTTPS; wylogowanie usuwa wszystkie dane z telefonu.
 
@@ -75,6 +78,7 @@ Wersja debug ma identyfikator `app.mindspen.android.debug` i pozwala na HTTP; we
 | `FractionalIndexTest`, `IdsTest` | zgodność z wektorami z `api/fixtures` (te same co serwer) |
 | `RecordsSerializationTest` | każdy rekord ze scenariuszy serwera odczytuje się i zapisuje bez utraty pól |
 | `ClientSyncTest` (Robolectric) | scalanie zmian w outboxie, `text` i `marks` zawsze razem, nowa wersja bazowa po wysyłce, niewysłane zmiany na wierzchu po pobraniu, utrata dostępu, usunięcie członkostwa, ratowanie odrzuconych notatek i bloków (bez zapętlenia, gdy serwer odrzuca wszystko), wyszukiwanie bez polskich znaków; notatniki (rola, filtr, przeniesienie, usunięcie jako ostatni wpis kolejki, niewysłany znika lokalnie), kosz i opróżnianie po 30 dniach, rola „viewer”; pliki wysyłane przed rekordem załącznika, bez ponownej wysyłki, plik za duży nie blokuje synchronizacji, usuwanie zdjęcia z załącznikiem |
+| `SaveDelayTest` | kiedy zapisać pisany tekst (po przerwie, najpóźniej po 2 s) |
 | `MarkOpsTest` | formatowanie zaznaczenia (włączanie, zdejmowanie, scalanie), linki |
 | `TransferTest` (Robolectric) | eksport i import: wspólne przypadki z `api/fixtures/transfer` (telefon i web czytają nawzajem swoje pliki, taki sam odczyt i zapis treści Evernote), pomijanie notatek, które już są, brakujące i uszkodzone pliki, przerwanie. Nowe przykłady dla testu web: `-Pfixtures.update=true` |
 | `AttachmentNamesTest` | nazwy plików załączników, adresowanie plików skrótem SHA-256 |

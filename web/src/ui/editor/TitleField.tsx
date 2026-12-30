@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { repo } from '../../container';
+import { saveDelay } from '../../core/saveDelay';
+import { addDraftSource } from '../../data/drafts';
 import type { EditorModel } from './editorModel';
 
 /**
@@ -10,6 +12,8 @@ export function TitleField({ model, title, readOnly }: { model: EditorModel; tit
   const [value, setValue] = useState(title ?? '');
   const focused = useRef(false);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  /** Od kiedy zmiana czeka na zapis. */
+  const since = useRef(0);
   const latest = useRef(value);
 
   // Zmiana z innego urządzenia — tylko gdy ktoś akurat nie pisze w tym polu
@@ -23,10 +27,20 @@ export function TitleField({ model, title, readOnly }: { model: EditorModel; tit
   const save = () => {
     clearTimeout(timer.current);
     timer.current = undefined;
-    void repo.setTitle(model.noteId, latest.current);
+    return repo.setTitle(model.noteId, latest.current);
   };
-  useEffect(() => () => {
-    if (timer.current !== undefined) save(); // zamknięcie notatki w trakcie pisania
+  useEffect(() => {
+    const saveWaiting = async () => {
+      if (timer.current !== undefined) await save();
+    };
+    const forget = addDraftSource({
+      drafts: () => (timer.current === undefined ? [] : [{ noteId: model.noteId, title: latest.current }]),
+      save: saveWaiting,
+    });
+    return () => {
+      forget();
+      void saveWaiting(); // zamknięcie notatki w trakcie pisania
+    };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   const auto = model.blocks.find((b) => b.text.trim())?.text.trim() ?? '';
@@ -42,13 +56,15 @@ export function TitleField({ model, title, readOnly }: { model: EditorModel; tit
       onChange={(e) => {
         setValue(e.target.value);
         latest.current = e.target.value;
+        const now = Date.now();
+        if (timer.current === undefined) since.current = now;
         clearTimeout(timer.current);
-        timer.current = setTimeout(save, 600);
+        timer.current = setTimeout(() => void save(), saveDelay(600, since.current, now));
       }}
       onFocus={() => (focused.current = true)}
       onBlur={() => {
         focused.current = false;
-        if (timer.current !== undefined) save();
+        if (timer.current !== undefined) void save();
       }}
       onKeyDown={(e) => {
         if (e.key === 'Enter' || (e.key === 'ArrowDown' && !e.shiftKey)) {

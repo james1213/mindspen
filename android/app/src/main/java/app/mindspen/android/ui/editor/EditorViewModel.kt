@@ -30,6 +30,7 @@ import app.mindspen.android.core.Ids
 import app.mindspen.android.core.MarkOps
 import app.mindspen.android.core.RunEdit
 import app.mindspen.android.core.RunLine
+import app.mindspen.android.core.SaveDelay
 import app.mindspen.android.core.TextEdits
 import app.mindspen.android.data.BlockRecord
 import app.mindspen.android.data.FileTooLargeException
@@ -154,7 +155,11 @@ class EditorViewModel(
         private set
 
     private val ops = Channel<suspend () -> Unit>(Channel.UNLIMITED)
-    private val textSaves = mutableMapOf<String, Job>()
+    /** Tekst czekający na zapis; [since] — od kiedy ([SaveDelay]). */
+    private class WaitingSave(private val job: Job, val since: Long) {
+        fun cancel() = job.cancel()
+    }
+    private val textSaves = mutableMapOf<String, WaitingSave>()
     /** Bloki ze zmianami jeszcze niezapisanymi w bazie — zmiany z bazy ich nie nadpisują. */
     private val pendingWrites = mutableMapOf<String, Int>()
     private val deleted = mutableSetOf<String>()
@@ -187,7 +192,15 @@ class EditorViewModel(
             savedTitle = note?.title
             titleState.setTextAndPlaceCursorAtEnd(note?.title.orEmpty())
             // Zapis tytułu po krótkiej przerwie w pisaniu
-            launch { snapshotFlow { titleState.text.toString() }.drop(1).collectLatest { delay(600); saveTitle() } }
+            launch {
+                var since: Long? = null
+                snapshotFlow { titleState.text.toString() }.drop(1).collectLatest {
+                    val now = SaveDelay.now()
+                    delay(SaveDelay.next(600, since ?: now.also { t -> since = t }, now))
+                    since = null
+                    saveTitle()
+                }
+            }
             // Tytuł zmieniony na innym urządzeniu — gdy nikt akurat nie pisze w tym polu
             launch {
                 repo.observeNote(noteId).collect { n ->
@@ -672,8 +685,7 @@ class EditorViewModel(
     }
 
     override fun onCleared() {
-        saveTitle()
-        flushAll()
+        saveNow()
         // Zdjęcie jeszcze się przygotowuje — notatka nie jest „pusta”, nawet jeśli nie ma w niej tekstu
         if (importsInProgress == 0) ops.trySend { repo.discardIfEmpty(noteId) }
         ops.close()
@@ -682,12 +694,20 @@ class EditorViewModel(
     // ------------------------------------------------------------------ zapisy
 
     private fun scheduleTextSave(id: String) {
-        textSaves.remove(id)?.cancel()
-        textSaves[id] = viewModelScope.launch {
-            delay(400)
+        val now = SaveDelay.now()
+        val since = textSaves.remove(id)?.also { it.cancel() }?.since ?: now
+        val job = viewModelScope.launch {
+            delay(SaveDelay.next(400, since, now))
             textSaves.remove(id)
             saveText(id)
         }
+        textSaves[id] = WaitingSave(job, since)
+    }
+
+    /** Wyjście z aplikacji w trakcie pisania: zapis od razu, bo system może ją zaraz zamknąć. */
+    fun saveNow() {
+        saveTitle()
+        flushAll()
     }
 
     private fun flushText(id: String) {

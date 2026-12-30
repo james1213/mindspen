@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
 import { scheduler, session } from '../container';
+import { saveDrafts } from '../data/drafts';
 import { invoke, listen } from '../platform';
 import { applyGlobalShortcut, shortcutLabel } from '../shortcuts';
 import { Modal } from './Modal';
@@ -25,6 +26,7 @@ export const useOnClose = () =>
 
 /** Kończy aplikację — najpierw próbuje wysłać to, co jeszcze nie trafiło na serwer (część natywna i tak czeka najwyżej 8 s). */
 async function quit() {
+  await saveDrafts().catch(() => {});
   if (session.current.status === 'loggedIn') {
     await Promise.race([scheduler.now().catch(() => {}), new Promise((r) => setTimeout(r, 5_000))]);
   }

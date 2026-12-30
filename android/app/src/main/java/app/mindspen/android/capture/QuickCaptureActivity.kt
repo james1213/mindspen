@@ -4,6 +4,7 @@ import android.content.Intent
 import android.net.Uri
 import androidx.core.content.IntentCompat
 import android.os.Bundle
+import android.os.PowerManager
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -51,12 +52,14 @@ import app.mindspen.android.ui.MindsPenScreen
 
 /**
  * Szybki zapis: jedno pole tekstowe z klawiaturą od razu. Uruchamiany ze skrótu ikony, kafelka
- * w szybkich ustawieniach i z „Udostępnij”. Zapis trafia do Skrzynki; wyjście (wstecz, dotknięcie obok)
- * też zapisuje — myśl nigdy nie ginie. Pusty tekst niczego nie tworzy.
+ * w szybkich ustawieniach i z „Udostępnij”. Zapis trafia do Skrzynki; każde wyjście (wstecz, dotknięcie obok,
+ * ekran główny, przejście do innej aplikacji) też zapisuje — myśl nigdy nie ginie. Pusty tekst niczego nie tworzy.
  */
 class QuickCaptureActivity : ComponentActivity() {
 
     private var saved = false
+    /** Pisany tekst — tutaj, a nie w interfejsie, żeby był dostępny przy wyjściu z ekranu. */
+    private var value by mutableStateOf(TextFieldValue())
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -67,15 +70,33 @@ class QuickCaptureActivity : ComponentActivity() {
             return
         }
         enableEdgeToEdge()
-        val shared = sharedText(intent)
+        // Po obrocie ekranu albo gdy system zamknął aplikację przy wygaszonym ekranie — to, co już było wpisane
+        val text = savedInstanceState?.getString(TEXT) ?: sharedText(intent)
+        value = TextFieldValue(text, TextRange(savedInstanceState?.getInt(CURSOR) ?: text.length))
         streams = sharedStreams(intent)
         setContent {
             MindsPenScreen(container.theme) {
-                QuickCapture(initial = shared, attachments = streams.size, onDone = ::save, onOpenApp = {
+                QuickCapture(value, { value = it }, attachments = streams.size, onDone = ::save, onOpenApp = {
                     startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                 })
             }
         }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putString(TEXT, value.text)
+        outState.putInt(CURSOR, value.selection.end)
+    }
+
+    /**
+     * Wyjście bez „Zapisz” (ekran główny, inna aplikacja): do tego okna nie da się wrócić z listy ostatnich, więc
+     * zapisujemy i zamykamy. Po samym wygaszeniu ekranu okno czeka dalej, z tekstem zachowanym przez system.
+     */
+    override fun onStop() {
+        super.onStop()
+        val screenOn = getSystemService(PowerManager::class.java).isInteractive
+        if (screenOn && !isFinishing && !isChangingConfigurations) save()
     }
 
     /** Udostępnione zdjęcia/pliki (Udostępnij → Szybka notatka). */
@@ -95,9 +116,10 @@ class QuickCaptureActivity : ComponentActivity() {
         return listOf(subject, text).filter { it.isNotEmpty() }.distinct().joinToString("\n")
     }
 
-    private fun save(text: String) {
+    private fun save() {
         if (saved) return
         saved = true
+        val text = value.text
         val container = (application as MindsPenApp).container
         if (text.isBlank() && streams.isEmpty()) {
             finish()
@@ -116,18 +138,24 @@ class QuickCaptureActivity : ComponentActivity() {
             finish()
         }
     }
+
+    private companion object {
+        const val TEXT = "text"
+        const val CURSOR = "cursor"
+    }
 }
 
 @Composable
-private fun QuickCapture(initial: String, attachments: Int, onDone: (String) -> Unit, onOpenApp: () -> Unit) {
-    var value by remember { mutableStateOf(TextFieldValue(initial, TextRange(initial.length))) }
+private fun QuickCapture(
+    value: TextFieldValue, onChange: (TextFieldValue) -> Unit, attachments: Int, onDone: () -> Unit, onOpenApp: () -> Unit,
+) {
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { focus.requestFocus() }
-    BackHandler { onDone(value.text) }
+    BackHandler { onDone() }
 
     Box(
         Modifier.fillMaxSize()
-            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { onDone(value.text) }
+            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { onDone() }
             .statusBarsPadding().imePadding().padding(12.dp),
         contentAlignment = Alignment.TopCenter,
     ) {
@@ -140,7 +168,7 @@ private fun QuickCapture(initial: String, attachments: Int, onDone: (String) -> 
             Column(Modifier.padding(8.dp)) {
                 TextField(
                     value = value,
-                    onValueChange = { value = it },
+                    onValueChange = onChange,
                     placeholder = { Text("Co masz na myśli?") },
                     colors = TextFieldDefaults.colors(
                         focusedContainerColor = Color.Transparent, unfocusedContainerColor = Color.Transparent,
@@ -158,7 +186,7 @@ private fun QuickCapture(initial: String, attachments: Int, onDone: (String) -> 
                 }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
                     TextButton(onClick = onOpenApp) { Text("Otwórz Mind's Pen") }
-                    Button(onClick = { onDone(value.text) }, enabled = value.text.isNotBlank() || attachments > 0) { Text("Zapisz") }
+                    Button(onClick = onDone, enabled = value.text.isNotBlank() || attachments > 0) { Text("Zapisz") }
                 }
             }
         }
