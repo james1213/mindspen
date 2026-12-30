@@ -294,6 +294,48 @@ describe('notatniki i kosz (0.3)', () => {
     expect((await repo.list('', { kind: 'notebook', id: nb })).map((i) => i.note.id).sort()).toEqual([inNb, inInbox].sort());
   });
 
+  /** Jak prawdziwy serwer: notatka nie może trafić do notatnika, którego jeszcze nie zna. */
+  const rejectUnknownNotebooks = () => {
+    server.reject = (c) => {
+      const nb = (c.patch as Json).notebookId as string | undefined;
+      return c.entity === 'note' && nb && nb !== INBOX && !server.records.has(nb) ? 'parent_not_found' : undefined;
+    };
+  };
+
+  it('nowa, niewysłana notatka przeniesiona do nowego notatnika dociera na serwer', async () => {
+    rejectUnknownNotebooks();
+    const note = await repo.createNote('Pisana przed chwilą');
+    const nb = await repo.moveToNewNotebook(note, '  Przepisy ');
+    await repo.setTitle(note, 'Sernik');
+    expect((await repo.list('')).find((i) => i.note.id === note)?.notebookName).toBe('Przepisy');
+    await engine.sync();
+    expect(server.records.get(nb)).toMatchObject({ entity: 'notebook', name: 'Przepisy' });
+    expect(server.records.get(note)).toMatchObject({ notebookId: nb, title: 'Sernik' });
+    expect((await db.notes.get(note))?.notebookId).toBe(nb);
+    expect(await db.outbox.count()).toBe(0);
+  });
+
+  it('zmiana zdania przed wysłaniem: liczy się ostatni wybrany notatnik', async () => {
+    rejectUnknownNotebooks();
+    const old = await repo.createNote('Wysłana');
+    await engine.sync();
+    await repo.setTitle(old, 'Tytuł'); // zmiana czekająca od przed utworzenia notatników
+    const first = await repo.moveToNewNotebook(old, 'Pierwszy');
+    const second = await repo.moveToNewNotebook(old, 'Drugi');
+    await repo.moveNote(old, first);
+    await engine.sync();
+    expect(server.records.get(old)).toMatchObject({ notebookId: first, title: 'Tytuł' });
+
+    // Nowy notatnik usunięty, zanim trafił na serwer — notatka wraca do Skrzynki
+    await repo.setTitle(old, 'Inny');
+    const third = await repo.moveToNewNotebook(old, 'Pomyłka');
+    await repo.deleteNotebooks([third]);
+    await engine.sync();
+    expect(server.records.get(old)).toMatchObject({ notebookId: INBOX, title: 'Inny' });
+    expect(server.records.has(third)).toBe(false);
+    expect(server.records.has(second)).toBe(true);
+  });
+
   it('usunięcie notatnika najpierw przenosi jego notatki (także z kosza) do Skrzynki', async () => {
     const nb = await repo.createNotebook('Stary');
     const a = await repo.createNote('a', undefined, nb);

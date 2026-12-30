@@ -355,6 +355,7 @@ fun EditorScreen(container: AppContainer, noteId: String, isNew: Boolean, onBack
     }
     if (moving) {
         MoveNoteDialog(notebooks, note?.notebookId, onMove = { id -> scope.launch { container.notes.moveNote(noteId, id) } },
+            onCreate = { name -> scope.launch { container.notes.moveToNewNotebook(noteId, name) } },
             onDismiss = { moving = false })
     }
     note?.takeIf { sharing }?.let { n ->

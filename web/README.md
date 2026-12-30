@@ -29,7 +29,7 @@ Implementuje kontrakt z [`../api`](../api/README.md) tak samo jak aplikacja na A
 - **Notatniki** (0.3): wybór nad listą — „Wszystkie notatki”, Skrzynka, własne notatniki, **Kosz**; nowy notatnik,
   zmiana nazwy, usunięcie (notatki trafiają do Skrzynki). Nowa notatka powstaje w wybranym notatniku; „Udostępnij”
   i skrót z ikony zawsze do Skrzynki. W widoku wszystkich notatek przy notatce widać nazwę notatnika.
-  **Przenoszenie** notatki: przycisk z nazwą notatnika nad notatką. Opcje każdego notatnika („⋯”: udostępnianie, nazwa,
+  **Przenoszenie** notatki: przycisk z nazwą notatnika nad notatką, także do nowego notatnika („Nowy notatnik…”, 0.9.16). Opcje każdego notatnika („⋯”: udostępnianie, nazwa,
   usunięcie) są też wprost na liście, a „Usuń kilka notatników…” usuwa wiele naraz (0.9.11); notatki trafiają do Skrzynki
   albo — po zaznaczeniu „Usuń też notatki” — do kosza.
 - **Wspólne notatniki rodzinne** (0.3): „Udostępnij…” — dodanie osoby z kontem po adresie e-mail, role

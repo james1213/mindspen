@@ -368,6 +368,10 @@ a { color: var(--accent); }
 .menu .menu-more[aria-expanded=true] { background: var(--accent-soft); color: var(--accent); }
 .menu-sub { margin: 0 0 4px 17px; padding-left: 8px; border-left: 2px solid var(--line); }
 .menu-sep { height: 1px; background: var(--line); margin: 4px 2px; }
+.menu .menu-last {
+  position: sticky; bottom: -6px; flex: none; border-top: 1px solid var(--line); border-radius: 0 0 8px 8px; margin-top: 4px;
+  background: var(--panel);
+}
 .menu-title { font-size: .8125rem; color: var(--muted); padding: 4px 10px; }
 .sidebar-footer .menu { top: auto; bottom: calc(100% + 4px); }
 .note-notebook {

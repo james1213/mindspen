@@ -5,7 +5,7 @@ import { openExternal } from '../../platform';
 import { useShortcuts, withShortcut } from '../../shortcuts';
 import type { NoteAccess, NotebookItem } from '../../data/notesRepo';
 import type { NoteRecord, ValueMarkType } from '../../data/records';
-import { ShareNoteDialog } from '../FamilyDialogs';
+import { NameDialog, ShareNoteDialog } from '../FamilyDialogs';
 import { Menu, Modal } from '../Modal';
 import { describeSharing, SharedBadge } from '../SharedBadge';
 import { importFile } from '../../data/attachments';
@@ -14,7 +14,7 @@ import type { BlockType, MarkType } from '../../data/records';
 import {
   BackIcon, BoldIcon, CheckListIcon, HeadingIcon, InboxIcon, ItalicIcon, ListIcon, NotebookIcon, NumberedIcon, PaperclipIcon,
   PinIcon, RestoreIcon, TrashIcon, UsersIcon, LinkIcon, IndentIcon, OutdentIcon, UndoIcon, RedoIcon, UnderlineIcon, StrikeIcon,
-  ColorIcon, FontIcon, SizeIcon, GroupIcon, LinesIcon,
+  ColorIcon, FontIcon, SizeIcon, GroupIcon, LinesIcon, PlusIcon,
 } from '../icons';
 import { NoteDocument, type DropTarget, type EditorMode } from './NoteDocument';
 import { TitleField } from './TitleField';
@@ -91,6 +91,7 @@ interface BodyProps extends Pick<Props, 'onBack' | 'onTrashed' | 'onMessage' | '
 function EditorBody({ model, note, access, notebook, notebooks, trashed, onBack, onTrashed, onMessage, onDeleted }: BodyProps) {
   const readOnly = model.readOnly;
   const [moveOpen, setMoveOpen] = useState(false);
+  const [newNotebook, setNewNotebook] = useState(false);
   const [sharing, setSharing] = useState(false);
   const [link, setLink] = useState<{ id: string; start: number; end: number; href: string } | null>(null);
   const [drop, setDrop] = useState<DropTarget | null>(null);
@@ -221,7 +222,7 @@ function EditorBody({ model, note, access, notebook, notebooks, trashed, onBack,
         <div className="spacer" />
         {notebook && (
           <div className="picker">
-            <button type="button" className="notebook-chip" disabled={readOnly || !access.manage || targets.length === 0}
+            <button type="button" className="notebook-chip" disabled={readOnly || !access.manage}
               title={readOnly || !access.manage ? notebook.name : 'Przenieś do innego notatnika'} aria-haspopup="menu"
               onClick={() => setMoveOpen(!moveOpen)}>
               {notebook.notebook.kind === 'inbox' ? <InboxIcon size={15} /> : <NotebookIcon size={15} />}
@@ -235,6 +236,9 @@ function EditorBody({ model, note, access, notebook, notebooks, trashed, onBack,
                   {t.notebook.kind === 'inbox' ? <InboxIcon size={16} /> : <NotebookIcon size={16} />} {t.name}
                 </button>
               ))}
+              <button type="button" role="menuitem" className="menu-last" onClick={() => setNewNotebook(true)}>
+                <PlusIcon size={16} /> Nowy notatnik…
+              </button>
             </Menu>
           </div>
         )}
@@ -341,6 +345,10 @@ function EditorBody({ model, note, access, notebook, notebooks, trashed, onBack,
             setSharing(false);
             onBack();
           }} />
+      )}
+      {newNotebook && (
+        <NameDialog title="Nowy notatnik dla tej notatki" onClose={() => setNewNotebook(false)}
+          onSave={async (name) => { await repo.moveToNewNotebook(note.id, name); }} />
       )}
       {link && (
         <LinkDialog initial={link.href} onClose={() => setLink(null)}

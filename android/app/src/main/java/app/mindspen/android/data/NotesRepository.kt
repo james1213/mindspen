@@ -184,8 +184,18 @@ class NotesRepository(
     suspend fun notebookNoteCounts(): Map<String, Int> = db.notes().countsByNotebook().associate { it.notebookId to it.notes }
 
     suspend fun moveNote(noteId: String, notebookId: String) {
-        store.update("note", noteId, obj("notebookId" to notebookId))
+        // Notatnika nie ma jeszcze na serwerze: przeniesienie idzie osobnym wpisem, za jego utworzeniem. Doklejone do
+        // wcześniejszej zmiany tej notatki dotarłoby przed notatnikiem i serwer by je odrzucił.
+        val unsent = db.notebooks().get(notebookId)?.version == 0L
+        store.update("note", noteId, obj("notebookId" to notebookId), separate = unsent)
         onChange()
+    }
+
+    /** Tworzy notatnik i od razu przenosi do niego notatkę; zwraca id notatnika. */
+    suspend fun moveToNewNotebook(noteId: String, name: String): String {
+        val id = db.withTransaction { createNotebook(name).also { moveNote(noteId, it) } }
+        onChange()
+        return id
     }
 
     /** Trwałe usunięcie — tylko notatki z kosza (serwer usuwa też jej bloki i załączniki). */

@@ -20,6 +20,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.Group
@@ -562,22 +563,37 @@ internal fun copyText(context: Context, text: String) {
     Toast.makeText(context, "Skopiowano", Toast.LENGTH_SHORT).show()
 }
 
-/** Przeniesienie notatki do innego notatnika (tylko te, w których wolno pisać). */
+/** Przeniesienie notatki do innego notatnika (tylko te, w których wolno pisać) albo do nowego ([onCreate] dostaje nazwę). */
 @Composable
-fun MoveNoteDialog(notebooks: List<NotebookItem>, currentId: String?, onMove: (String) -> Unit, onDismiss: () -> Unit) {
+fun MoveNoteDialog(
+    notebooks: List<NotebookItem>, currentId: String?, onMove: (String) -> Unit, onCreate: (String) -> Unit, onDismiss: () -> Unit,
+) {
+    var creating by remember { mutableStateOf(false) }
+    if (creating) {
+        NameDialog("Nowy notatnik dla tej notatki", onSave = onCreate, onDismiss = onDismiss)
+        return
+    }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Przenieś do notatnika") },
         text = {
-            LazyColumn {
-                items(notebooks.filter { it.canEdit && it.notebook.id != currentId }, key = { it.notebook.id }) { nb ->
-                    Row(
-                        Modifier.fillMaxWidth().clickable { onMove(nb.notebook.id); onDismiss() }.padding(vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Icon(notebookIcon(nb), null, tint = MaterialTheme.colorScheme.primary)
-                        Text(nb.name, modifier = Modifier.padding(start = 16.dp))
+            Column {
+                LazyColumn(Modifier.weight(1f, fill = false)) {
+                    items(notebooks.filter { it.canEdit && it.notebook.id != currentId }, key = { it.notebook.id }) { nb ->
+                        Row(
+                            Modifier.fillMaxWidth().clickable { onMove(nb.notebook.id); onDismiss() }.padding(vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(notebookIcon(nb), null, tint = MaterialTheme.colorScheme.primary)
+                            Text(nb.name, modifier = Modifier.padding(start = 16.dp))
+                        }
                     }
+                }
+                // Poza przewijaną listą — widoczny także przy wielu notatnikach
+                HorizontalDivider()
+                Row(Modifier.fillMaxWidth().clickable { creating = true }.padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Default.Add, null, tint = MaterialTheme.colorScheme.primary)
+                    Text("Nowy notatnik", modifier = Modifier.padding(start = 16.dp))
                 }
             }
         },

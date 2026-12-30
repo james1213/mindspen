@@ -246,7 +246,7 @@ export class LocalStore {
       const me = this.userId();
       const pendingById = new Map<string, OutboxEntry>();
       for (const e of await this.pendingForMany(ids.map((id) => ({ entity: 'note', id })))) {
-        if (e.inFlight === 0 && !pendingById.has(e.recordId)) pendingById.set(e.recordId, e);
+        if (e.inFlight === 0) pendingById.set(e.recordId, e); // kilka wpisów — liczy się ostatni
       }
       const last = await this.db.outbox.orderBy('order').last();
       let order = Math.max((last?.order ?? 0) + 1, this.clock() * 1000);
@@ -301,7 +301,8 @@ export class LocalStore {
   }
 
   private async enqueue(entity: Entity, recordId: string, baseVersion: number, patch: Patch, separate = false): Promise<void> {
-    const pending = separate ? undefined : (await this.pendingFor(entity, recordId)).find((e) => e.inFlight === 0);
+    // Do ostatniego wpisu — zmiana doklejona do wcześniejszego zostałaby przykryta przez późniejszy
+    const pending = separate ? undefined : (await this.pendingFor(entity, recordId)).filter((e) => e.inFlight === 0).at(-1);
     if (pending) {
       await this.db.outbox.put({ ...pending, patch: { ...pending.patch, ...patch } });
       return;

@@ -242,8 +242,22 @@ export class NotesRepo {
   }
 
   async moveNote(noteId: string, notebookId: string): Promise<void> {
-    await this.store.update('note', noteId, { notebookId });
+    // Notatnika nie ma jeszcze na serwerze: przeniesienie idzie osobnym wpisem, za jego utworzeniem. Doklejone do
+    // wcześniejszej zmiany tej notatki dotarłoby przed notatnikiem i serwer by je odrzucił.
+    const unsent = (await this.db.notebooks.get(notebookId))?.version === 0;
+    await this.store.update('note', noteId, { notebookId }, unsent);
     this.onChange();
+  }
+
+  /** Tworzy notatnik i od razu przenosi do niego notatkę; zwraca id notatnika. */
+  async moveToNewNotebook(noteId: string, name: string): Promise<string> {
+    const id = await this.store.tx(async () => {
+      const created = await this.createNotebook(name);
+      await this.moveNote(noteId, created);
+      return created;
+    });
+    this.onChange();
+    return id;
   }
 
   // ------------------------------------------------------------------ lista

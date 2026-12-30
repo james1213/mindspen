@@ -37,6 +37,9 @@ class FakeServer(private val userId: String) : SyncApi {
     /** Wyniki już przetworzonych operacji (powtórzony opId niczego nie zmienia). */
     private val processed = mutableMapOf<String, JsonObject>()
 
+    /** Notatniki znane serwerowi oprócz tych z [records]; null — nie sprawdzaj, czy notatnik notatki istnieje. */
+    var knownNotebooks: Set<String>? = null
+
     override suspend fun hasBlob(sha256: String) = sha256 in blobs
 
     override suspend fun putBlob(sha256: String, file: java.io.File) {
@@ -65,6 +68,10 @@ class FakeServer(private val userId: String) : SyncApi {
         val patch = c["patch"]!!.jsonObject
         val key = "$entity:$id"
         val current = records[key]
+        val notebook = patch["notebookId"]?.jsonPrimitive?.content
+        if (entity == "note" && notebook != null && knownNotebooks?.contains(notebook) == false && "notebook:$notebook" !in records) {
+            return JsonObject(mapOf("opId" to c["opId"]!!, "status" to JsonPrimitive("rejected"), "reason" to JsonPrimitive("parent_not_found")))
+        }
         if (current == null) {
             val reason = when {
                 entity == "block" && rejectAllNewBlocks -> "forbidden"

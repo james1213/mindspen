@@ -423,6 +423,43 @@ class ClientSyncTest {
     }
 
     @Test
+    fun unsentNoteMovedToNewNotebookReachesServer() = runTest {
+        server.knownNotebooks = setOf(inbox)
+        val id = notes.createNote("Pisana przed chwilą")
+        val nb = notes.moveToNewNotebook(id, "  Przepisy ")
+        notes.setTitle(id, "Sernik")
+        assertEquals("Przepisy", notes.observeNotes("").first().single().notebookName)
+        engine.sync()
+        assertEquals("Przepisy", server.records["notebook:$nb"]!!["name"]!!.jsonPrimitive.content)
+        val sent = server.records["note:$id"]!!
+        assertEquals(listOf(nb, "Sernik"), listOf(sent["notebookId"]!!.jsonPrimitive.content, sent["title"]!!.jsonPrimitive.content))
+        assertEquals(nb, db.notes().get(id)!!.notebookId)
+        assertTrue(db.outbox().nextBatch(10).isEmpty())
+    }
+
+    @Test
+    fun lastChosenNotebookWinsBeforeSync() = runTest {
+        server.knownNotebooks = setOf(inbox)
+        fun onServer(id: String) = server.records["note:$id"]!!.let { it["notebookId"]!!.jsonPrimitive.content to it["title"]!!.jsonPrimitive.content }
+        val id = notes.createNote("Wysłana")
+        engine.sync()
+        notes.setTitle(id, "Tytuł") // zmiana czekająca od przed utworzenia notatników
+        val first = notes.moveToNewNotebook(id, "Pierwszy")
+        notes.moveToNewNotebook(id, "Drugi")
+        notes.moveNote(id, first)
+        engine.sync()
+        assertEquals(first to "Tytuł", onServer(id))
+
+        // Nowy notatnik usunięty, zanim trafił na serwer — notatka wraca do Skrzynki
+        notes.setTitle(id, "Inny")
+        val third = notes.moveToNewNotebook(id, "Pomyłka")
+        notes.deleteNotebook(third)
+        engine.sync()
+        assertEquals(inbox to "Inny", onServer(id))
+        assertNull(server.records["notebook:$third"])
+    }
+
+    @Test
     fun deletingNotebookMovesNotesFirstAndIsLastInOutbox() = runTest {
         val nb = notes.createNotebook("Stary")
         val a = notes.createNote("a", nb)
