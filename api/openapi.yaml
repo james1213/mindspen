@@ -377,6 +377,34 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
+    post:
+      tags: [users]
+      operationId: createUser
+      summary: Nowe konto bez zaproszenia (tylko administrator)
+      description: >-
+        Konto działa od razu; serwer nic nie wysyła i nie sprawdza adresu, więc hasło przekazuje administrator.
+        Zajęty adres: `409`, `email_taken`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateUserRequest'
+      responses:
+        '201':
+          description: Konto utworzone
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/User'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
 
   /users/{userId}/password-reset:
     parameters:
@@ -1167,6 +1195,18 @@ components:
         createdAt:
           type: string
           format: date-time
+    CreateUserRequest:
+      type: object
+      required: [displayName, email, password]
+      properties:
+        displayName:
+          type: string
+          minLength: 1
+          maxLength: 100
+        email:
+          $ref: '#/components/schemas/Email'
+        password:
+          $ref: '#/components/schemas/Password'
     UpdateMeRequest:
       type: object
       properties:

@@ -181,6 +181,7 @@ Uprawnienia są nadawane **na poziomie notatnika**, a dodatkowo można udostępn
 - Właściciel może **przekazać notatnik** innemu członkowi (`PATCH …/members/{userId}` z rolą `owner`): ta osoba
   zostaje właścicielem, dotychczasowy właściciel — edytorem, a `notebook.ownerId` się zmienia.
 - Rejestracja jest **tylko na zaproszenie** administratora: wysłane przez serwer mailem albo jako link do przekazania.
+  Administrator może też sam założyć konto (`POST /users`).
 
 **Pojedyncza notatka** (`/notes/{id}/members`, rekordy `noteMember`): właściciel notatnika — także Skrzynki, której samej
 udostępnić się nie da — daje dostęp do jednej notatki, z jej liniami i załącznikami.
@@ -349,6 +350,8 @@ albo zakończenie sesji → serwer zamyka połączenie kodem **4401**; klient od
 - Pierwsze konto administratora tworzy serwer przy starcie ze zmiennych środowiskowych.
 - Logowanie ma limit prób (`429`).
 - **Zmiana hasła** (`POST /me/password`, z obecnym hasłem) kończy wszystkie inne sesje tej osoby.
+- **Konto bez zaproszenia:** administrator może je założyć od ręki (`POST /users`: nazwa, e-mail, hasło). Serwer nic wtedy nie
+  wysyła i nie sprawdza adresu — odpowiada za niego administrator.
 - **Poczta** jest opcjonalna (`Health.mail`). Bez niej zaproszenia i linki do nowego hasła przekazuje się samodzielnie.
 - **Potwierdzenie adresu:** konto powstaje dopiero po podaniu kodu z wiadomości (`POST /auth/register/code`, potem `emailCode`
   w `/auth/register`): 6 cyfr, 15 minut, 5 prób. Link z zaproszenia wysłanego mailem ma osobny token, który sam potwierdza

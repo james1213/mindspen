@@ -49,6 +49,8 @@ AGP 9.5, `minSdk` 26 (Android 8), `compileSdk` 37.1, Compose BOM 2026.12. Implem
   na czas eksportu. Kod: `transfer/`; pliki czytane i pisane strumieniem.
 - **Hasło** (0.9.13): ☰ → Zmień hasło; administrator w ☰ → Użytkownicy tworzy link do ustawienia nowego hasła i wysyła go
   („Wyślij…”) albo kopiuje. Link otwiera się w przeglądarce. Wymaga serwera 0.9.1.
+- **Konta zakładane od ręki** (0.11.0, administrator): ☰ → Użytkownicy → Dodaj użytkownika — nazwa, e-mail i hasło (dwa razy),
+  bez zaproszenia i poczty. Rejestracja z zaproszenia też wymaga powtórzenia hasła.
 - **Poczta** (0.10.0, serwer 0.10.0 ze skonfigurowaną skrzynką): zaproszenie wysyłane na podany adres (☰ → Zaproszenia), kod
   z wiadomości przy zakładaniu konta z linku, który nie przyszedł mailem, i „Nie pamiętam hasła” na ekranie logowania (nowe
   hasło ustawia się w przeglądarce). Zasady: web/README.md.

@@ -270,7 +270,11 @@ export interface paths {
         /** Wszystkie konta (tylko administrator) */
         get: operations["listUsers"];
         put?: never;
-        post?: never;
+        /**
+         * Nowe konto bez zaproszenia (tylko administrator)
+         * @description Konto działa od razu; serwer nic nie wysyła i nie sprawdza adresu, więc hasło przekazuje administrator. Zajęty adres: `409`, `email_taken`.
+         */
+        post: operations["createUser"];
         delete?: never;
         options?: never;
         head?: never;
@@ -607,6 +611,11 @@ export interface components {
             inboxNotebookId: components["schemas"]["Uuid"];
             /** Format: date-time */
             createdAt: string;
+        };
+        CreateUserRequest: {
+            displayName: string;
+            email: components["schemas"]["Email"];
+            password: components["schemas"]["Password"];
         };
         UpdateMeRequest: {
             displayName?: string;
@@ -1755,6 +1764,34 @@ export interface operations {
             };
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
+        };
+    };
+    createUser: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateUserRequest"];
+            };
+        };
+        responses: {
+            /** @description Konto utworzone */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["User"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
         };
     };
     createPasswordReset: {

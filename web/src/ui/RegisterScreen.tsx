@@ -3,6 +3,7 @@ import { sendEmailCode } from '../api/account';
 import { api } from '../api/client';
 import { session } from '../container';
 import { errorMessage } from './LoginScreen';
+import { NewPasswordFields, usableNewPassword } from './NewPasswordFields';
 import { navigate } from './router';
 
 /**
@@ -21,6 +22,7 @@ export function RegisterScreen({ token }: { token: string }) {
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [repeat, setRepeat] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -102,13 +104,9 @@ export function RegisterScreen({ token }: { token: string }) {
               E-mail
               <input type="email" autoComplete="email" required readOnly={fixedEmail} value={email} onChange={(e) => setEmail(e.target.value)} />
             </label>
-            <label>
-              Hasło (co najmniej 10 znaków)
-              <input type="password" autoComplete="new-password" required minLength={10} maxLength={200} value={password}
-                onChange={(e) => setPassword(e.target.value)} />
-            </label>
+            <NewPasswordFields first value={password} repeat={repeat} onChange={setPassword} onRepeat={setRepeat} />
             {error && <p className="error" role="alert">{error}</p>}
-            <button type="submit" className="primary" disabled={busy}>{busy ? 'Chwileczkę…' : confirmEmail ? 'Dalej' : 'Załóż konto'}</button>
+            <button type="submit" className="primary" disabled={busy || !usableNewPassword(password, repeat)}>{busy ? 'Chwileczkę…' : confirmEmail ? 'Dalej' : 'Załóż konto'}</button>
           </>
         )}
         <p className="hint"><a href="/" onClick={(e) => { e.preventDefault(); navigate('/', true); }}>Mam już konto</a></p>

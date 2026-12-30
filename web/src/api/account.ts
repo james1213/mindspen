@@ -27,6 +27,11 @@ export async function listUsers(): Promise<User[]> {
   return unwrap(await api.GET('/users'));
 }
 
+/** Zakłada konto od ręki, bez zaproszenia i bez wysyłania poczty (administrator). */
+export async function createUser(displayName: string, email: string, password: string): Promise<User> {
+  return unwrap(await api.POST('/users', { body: { displayName, email, password } }));
+}
+
 /** Jednorazowy link do ustawienia nowego hasła bez podawania starego (administrator). */
 export async function createPasswordReset(userId: string): Promise<{ url: string; expiresAt: string }> {
   return unwrap(await api.POST('/users/{userId}/password-reset', { params: { path: { userId } } }));

@@ -179,6 +179,12 @@ class ApiClient(private val http: OkHttpClient, private val session: SessionStor
     suspend fun users(): List<UserDto> =
         AppJson.decodeFromJsonElement(ListSerializer(UserDto.serializer()), authedElement("GET", "/users", null))
 
+    /** Zakłada konto od ręki, bez zaproszenia i bez wysyłania poczty (administrator). */
+    suspend fun createUser(displayName: String, email: String, password: String): UserDto =
+        AppJson.decodeFromJsonElement(UserDto.serializer(), authed("POST", "/users", JsonObject(mapOf(
+            "displayName" to JsonPrimitive(displayName.trim()), "email" to JsonPrimitive(email.trim()), "password" to JsonPrimitive(password),
+        ))))
+
     /** Jednorazowy link do ustawienia nowego hasła bez podawania starego (administrator). */
     suspend fun createPasswordReset(userId: String): PasswordResetLink =
         AppJson.decodeFromJsonElement(PasswordResetLink.serializer(), authed("POST", "/users/$userId/password-reset", null))

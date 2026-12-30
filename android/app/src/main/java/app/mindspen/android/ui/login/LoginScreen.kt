@@ -35,6 +35,8 @@ import kotlinx.coroutines.launch
 import app.mindspen.android.AppContainer
 import app.mindspen.android.BuildConfig
 import app.mindspen.android.api.ApiException
+import app.mindspen.android.ui.NewPasswordFields
+import app.mindspen.android.ui.usableNewPassword
 import java.io.IOException
 
 /** Komunikat dla ekranów sprzed zalogowania. */
@@ -64,6 +66,7 @@ fun LoginScreen(container: AppContainer) {
     // Zapamiętane także, gdy system zamknie aplikację w czasie szukania kodu w poczcie; hasło celowo nie
     var email by rememberSaveable { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
+    var repeat by remember { mutableStateOf("") }
     var register by rememberSaveable { mutableStateOf(false) }
     var invite by rememberSaveable { mutableStateOf("") }
     var name by rememberSaveable { mutableStateOf("") }
@@ -106,8 +109,6 @@ fun LoginScreen(container: AppContainer) {
         when {
             !register -> container.login(server, email, password, device)
             codeSentTo != null -> container.register(server, inviteToken(invite), email, password, name, device, code)
-            // Hasło sprawdzamy, zanim ktoś pójdzie do poczty po kod
-            password.length < 10 -> error = "Hasło musi mieć co najmniej 10 znaków"
             else -> {
                 val check = container.api.checkInvite(server, inviteToken(invite))
                 if (check.valid && check.confirmEmail) sendCode()
@@ -138,7 +139,7 @@ fun LoginScreen(container: AppContainer) {
             )
         }
         codeSentTo?.let { address ->
-            CodeStep(address, code, onCode = { code = it }, password = password, onPassword = { password = it }, busy = busy, error = error, info = info,
+            CodeStep(address, code, onCode = { code = it }, password = password, onPassword = { password = it }, repeat = repeat, onRepeat = { repeat = it }, busy = busy, error = error, info = info,
                 onSubmit = ::submit, onResend = { run { sendCode(); info = "Wysłaliśmy nowy kod. Poprzedni już nie działa." } },
                 onBack = { codeSentTo = null; error = null })
             return@Column
@@ -152,11 +153,15 @@ fun LoginScreen(container: AppContainer) {
         }
         OutlinedTextField(email, { email = it }, label = { Text("E-mail") }, singleLine = true,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email), modifier = Modifier.fillMaxWidth())
-        OutlinedTextField(password, { password = it }, label = { Text("Hasło") }, singleLine = true,
-            visualTransformation = PasswordVisualTransformation(),
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password), modifier = Modifier.fillMaxWidth())
+        if (register) {
+            NewPasswordFields(password, repeat, { password = it }, { repeat = it }, first = true)
+        } else {
+            OutlinedTextField(password, { password = it }, label = { Text("Hasło") }, singleLine = true,
+                visualTransformation = PasswordVisualTransformation(),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password), modifier = Modifier.fillMaxWidth())
+        }
         error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-        Button(onClick = ::submit, enabled = !busy && email.isNotBlank() && password.isNotBlank() && (!register || (invite.isNotBlank() && name.isNotBlank())),
+        Button(onClick = ::submit, enabled = !busy && email.isNotBlank() && password.isNotBlank() && (!register || (invite.isNotBlank() && name.isNotBlank() && usableNewPassword(password, repeat))),
             modifier = Modifier.fillMaxWidth()) {
             if (busy) CircularProgressIndicator(strokeWidth = 2.dp) else Text(if (register) "Załóż konto" else "Zaloguj")
         }
@@ -174,7 +179,7 @@ fun LoginScreen(container: AppContainer) {
 
 @Composable
 private fun CodeStep(
-    address: String, code: String, onCode: (String) -> Unit, password: String, onPassword: (String) -> Unit,
+    address: String, code: String, onCode: (String) -> Unit, password: String, onPassword: (String) -> Unit, repeat: String, onRepeat: (String) -> Unit,
     busy: Boolean, error: String?, info: String?, onSubmit: () -> Unit, onResend: () -> Unit, onBack: () -> Unit,
 ) {
     // System zamknął aplikację, gdy była w tle: hasła nie zapisujemy, więc trzeba wpisać je drugi raz
@@ -182,14 +187,10 @@ private fun CodeStep(
     Text("Wysłaliśmy kod na adres $address. Wpisz go, żeby założyć konto. Nie ma wiadomości? Zajrzyj do spamu.")
     OutlinedTextField(code, { v -> onCode(v.filter(Char::isDigit).take(6)) }, label = { Text("Kod z wiadomości (6 cyfr)") }, singleLine = true,
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword), modifier = Modifier.fillMaxWidth())
-    if (askPassword) {
-        OutlinedTextField(password, onPassword, label = { Text("Hasło do nowego konta") }, singleLine = true,
-            visualTransformation = PasswordVisualTransformation(),
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password), modifier = Modifier.fillMaxWidth())
-    }
+    if (askPassword) NewPasswordFields(password, repeat, onPassword, onRepeat, first = true)
     info?.let { Text(it) }
     error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-    Button(onClick = onSubmit, enabled = !busy && code.length == 6 && password.length >= 10, modifier = Modifier.fillMaxWidth()) {
+    Button(onClick = onSubmit, enabled = !busy && code.length == 6 && usableNewPassword(password, repeat), modifier = Modifier.fillMaxWidth()) {
         if (busy) CircularProgressIndicator(strokeWidth = 2.dp) else Text("Załóż konto")
     }
     TextButton(onClick = onResend, enabled = !busy, modifier = Modifier.fillMaxWidth()) { Text("Wyślij kod ponownie") }

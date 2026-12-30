@@ -32,6 +32,7 @@ Java 21, Spring Boot 4.2, PostgreSQL 18. Implementuje kontrakt z [`../api`](../a
 | `ApiFlowTest` | pełna ścieżka przez HTTP: logowanie, zaproszenia, rejestracja, push/pull, uprawnienia, odświeżanie i kradzież tokenu, sesje, zmiana hasła |
 | `SharingAndFilesTest` | udostępnianie notatników i role, backfill, utrata dostępu po przeniesieniu notatki, pliki (deduplikacja, skrót, limit, dostęp), sprzątanie i `410` |
 | `NoteSharingTest` | udostępnianie pojedynczej notatki: kto co widzi i może zmienić, odebranie dostępu i rezygnacja, przeniesienie, pliki, starsze wersje aplikacji |
+| `CreateUserTest` | konto założone od ręki przez administratora: działa od razu, bez poczty, tylko dla administratora |
 | `MailTest` | poczta na próbnym serwerze SMTP: zaproszenia, kod potwierdzający adres, „Nie pamiętam hasła”, limity, awaria poczty |
 | `PasswordResetTest` | link do zmiany hasła: tylko administrator, jednorazowość, ważność, zastąpienie nowszym, koniec sesji, limit prób |
 | `EraseDataTest` | usunięcie wszystkich danych użytkownika: co znika, co zostaje, brak treści w bazie, kolejność dla innych urządzeń, 55 tys. rekordów w jednej transakcji |

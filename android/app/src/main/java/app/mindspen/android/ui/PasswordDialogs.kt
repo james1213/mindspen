@@ -46,7 +46,7 @@ private const val MIN_PASSWORD = 10
 
 private fun message(e: Exception): String = when {
     e is ApiException && e.status == 403 -> "Nie masz do tego uprawnień."
-    e is ApiException && e.status == 404 -> "Serwer jest w starszej wersji i jeszcze tego nie potrafi. Zaktualizuj go i spróbuj ponownie."
+    e is ApiException && (e.status == 404 || e.status == 405) -> "Serwer jest w starszej wersji i jeszcze tego nie potrafi. Zaktualizuj go i spróbuj ponownie."
     e is ApiException -> e.message ?: "Błąd serwera"
     else -> "Brak połączenia z serwerem. Spróbuj ponownie."
 }
@@ -57,6 +57,23 @@ private fun PasswordField(value: String, label: String, enabled: Boolean, onChan
     visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
     modifier = Modifier.fillMaxWidth(),
 )
+
+internal fun usableNewPassword(value: String, repeat: String) = value.length >= MIN_PASSWORD && value == repeat
+
+/** Hasło wpisywane dwa razy, z podpowiedzią, czego brakuje. [first] — hasło do nowego konta, a nie zmiana starego. */
+@Composable
+internal fun NewPasswordFields(
+    value: String, repeat: String, onChange: (String) -> Unit, onRepeat: (String) -> Unit, enabled: Boolean = true, first: Boolean = false, hint: String? = null,
+) {
+    PasswordField(value, if (first) "Hasło (min. $MIN_PASSWORD znaków)" else "Nowe hasło (min. $MIN_PASSWORD znaków)", enabled, onChange)
+    PasswordField(repeat, if (first) "Powtórz hasło" else "Powtórz nowe hasło", enabled, onRepeat)
+    val problem = when {
+        value.isNotEmpty() && value.length < MIN_PASSWORD -> "Hasło jest za krótkie — potrzeba co najmniej $MIN_PASSWORD znaków."
+        repeat.isNotEmpty() && repeat != value -> "Hasła się różnią."
+        else -> null
+    }
+    (problem ?: hint)?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+}
 
 /** Zmiana własnego hasła. */
 @Composable
@@ -78,26 +95,18 @@ fun ChangePasswordDialog(container: AppContainer, onDismiss: () -> Unit) {
         )
         return
     }
-    val problem = when {
-        next.isNotEmpty() && next.length < MIN_PASSWORD -> "Hasło jest za krótkie — potrzeba co najmniej $MIN_PASSWORD znaków."
-        repeat.isNotEmpty() && repeat != next -> "Hasła się różnią."
-        else -> null
-    }
     AlertDialog(
         onDismissRequest = { if (!working) onDismiss() },
         title = { Text("Zmień hasło") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 PasswordField(current, "Obecne hasło", !working) { current = it }
-                PasswordField(next, "Nowe hasło (min. $MIN_PASSWORD znaków)", !working) { next = it }
-                PasswordField(repeat, "Powtórz nowe hasło", !working) { repeat = it }
-                Text(problem ?: "Pozostałe urządzenia zostaną wylogowane.", style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                NewPasswordFields(next, repeat, { next = it }, { repeat = it }, enabled = !working, hint = "Pozostałe urządzenia zostaną wylogowane.")
                 error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             }
         },
         confirmButton = {
-            Button(enabled = !working && current.isNotEmpty() && next.length >= MIN_PASSWORD && next == repeat, onClick = {
+            Button(enabled = !working && current.isNotEmpty() && usableNewPassword(next, repeat), onClick = {
                 working = true
                 error = null
                 scope.launch {
@@ -138,12 +147,26 @@ fun UsersDialog(container: AppContainer, onDismiss: () -> Unit) {
         }
     }
     LaunchedEffect(Unit) { attempt { users = container.api.users() } }
+    var adding by remember { mutableStateOf(false) }
+    var added by remember { mutableStateOf<UserDto?>(null) }
+    if (adding) {
+        AddUserDialog(container, onDismiss = { adding = false }, onAdded = { u ->
+            adding = false
+            added = u
+            scope.launch { attempt { users = container.api.users() } }
+        })
+        return
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Użytkownicy") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(modifier = Modifier.fillMaxWidth(), onClick = { adding = true; added = null }) { Text("Dodaj użytkownika") }
+                added?.let {
+                    Text("Konto „${it.displayName}” jest gotowe. Loguje się adresem ${it.email} i hasłem, które trzeba tej osobie przekazać.")
+                }
                 Text("Gdy ktoś zapomni hasła, utwórz dla niego link. Ustawi z niego nowe hasło bez podawania starego. " +
                     "Wysyłaj go tylko tej osobie: kto ma link, ten przejmie konto.",
                     style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -184,3 +207,52 @@ fun UsersDialog(container: AppContainer, onDismiss: () -> Unit) {
 
 private fun time(iso: String): String = DateTimeFormatter.ofPattern("d MMM yyyy, HH:mm", Locale.forLanguageTag("pl-PL"))
     .withZone(ZoneId.systemDefault()).format(Instant.parse(iso))
+
+/** Nowe konto od ręki (administrator): bez zaproszenia, serwer nic nie wysyła. */
+@Composable
+private fun AddUserDialog(container: AppContainer, onAdded: (UserDto) -> Unit, onDismiss: () -> Unit) {
+    val scope = rememberCoroutineScope()
+    var name by remember { mutableStateOf("") }
+    var email by remember { mutableStateOf("") }
+    var password by remember { mutableStateOf("") }
+    var repeat by remember { mutableStateOf("") }
+    var working by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+
+    AlertDialog(
+        onDismissRequest = { if (!working) onDismiss() },
+        title = { Text("Dodaj użytkownika") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(name, { name = it.take(100) }, label = { Text("Nazwa użytkownika") }, singleLine = true, enabled = !working,
+                    modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(email, { email = it.take(254) }, label = { Text("E-mail (do logowania)") }, singleLine = true, enabled = !working,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email), modifier = Modifier.fillMaxWidth())
+                NewPasswordFields(password, repeat, { password = it }, { repeat = it }, enabled = !working, first = true)
+                error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+            }
+        },
+        confirmButton = {
+            Button(enabled = !working && name.isNotBlank() && email.isNotBlank() && usableNewPassword(password, repeat), onClick = {
+                working = true
+                error = null
+                scope.launch {
+                    try {
+                        onAdded(container.api.createUser(name, email, password))
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        error = when ((e as? ApiException)?.code) {
+                            "email_taken" -> "Konto z tym adresem e-mail już istnieje."
+                            "validation_failed" -> "Sprawdź nazwę i adres e-mail."
+                            else -> message(e)
+                        }
+                    } finally {
+                        working = false
+                    }
+                }
+            }) { Text(if (working) "Dodaję…" else "Dodaj") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss, enabled = !working) { Text("Anuluj") } },
+    )
+}
