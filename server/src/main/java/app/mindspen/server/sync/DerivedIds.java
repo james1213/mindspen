@@ -25,4 +25,8 @@ public final class DerivedIds {
     public static UUID notebookMember(UUID notebookId, UUID userId) {
         return nameUuid("notebook-member:" + notebookId + ":" + userId);
     }
+
+    public static UUID noteMember(UUID noteId, UUID userId) {
+        return nameUuid("note-member:" + noteId + ":" + userId);
+    }
 }

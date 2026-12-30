@@ -108,6 +108,12 @@ class FakeServer(private val userId: String) : SyncApi {
         return JsonObject(mapOf("opId" to c["opId"]!!, "status" to JsonPrimitive("applied"), "record" to updated))
     }
 
+    /** Rekord zapisany na serwerze przez kogoś innego (w całości, z nowym seq). */
+    fun serverWrite(record: JsonObject) {
+        records["${record["entity"]!!.jsonPrimitive.content}:${record["id"]!!.jsonPrimitive.content}"] =
+            JsonObject(record + ("seq" to JsonPrimitive(++seq)))
+    }
+
     /** Zmiana „z innego urządzenia”. */
     fun remoteEdit(entity: String, id: String, patch: JsonObject) {
         val key = "$entity:$id"

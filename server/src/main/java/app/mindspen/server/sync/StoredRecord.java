@@ -52,12 +52,12 @@ public final class StoredRecord {
     }
 
     public UUID memberUserId() {
-        return entity == EntityType.NOTEBOOK_MEMBER ? uuid("userId") : null;
+        return entity == EntityType.NOTEBOOK_MEMBER || entity == EntityType.NOTE_MEMBER ? uuid("userId") : null;
     }
 
     public UUID noteId() {
         return switch (entity) {
-            case BLOCK, ATTACHMENT, NOTE_TAG -> uuid("noteId");
+            case BLOCK, ATTACHMENT, NOTE_TAG, NOTE_MEMBER -> uuid("noteId");
             default -> null;
         };
     }

@@ -40,3 +40,22 @@ export async function createInvite(email: string | null): Promise<{ invite: Invi
 export async function cancelInvite(inviteId: string): Promise<void> {
   unwrap(await api.DELETE('/invites/{inviteId}', { params: { path: { inviteId } } }));
 }
+
+/* Pojedyncza notatka: te same operacje co dla notatnika, ale bez przekazywania własności. */
+
+export async function listNoteMembers(noteId: string): Promise<Member[]> {
+  return unwrap(await api.GET('/notes/{noteId}/members', { params: { path: { noteId } } }));
+}
+
+export async function addNoteMember(noteId: string, email: string, role: ShareRole): Promise<Member> {
+  return unwrap(await api.POST('/notes/{noteId}/members', { params: { path: { noteId } }, body: { email: email.trim(), role } }));
+}
+
+export async function changeNoteMemberRole(noteId: string, userId: string, role: ShareRole): Promise<Member> {
+  return unwrap(await api.PATCH('/notes/{noteId}/members/{userId}', { params: { path: { noteId, userId } }, body: { role } }));
+}
+
+/** Odebranie dostępu (właściciel) albo rezygnacja z notatki (sama ta osoba). */
+export async function removeNoteMember(noteId: string, userId: string): Promise<void> {
+  unwrap(await api.DELETE('/notes/{noteId}/members/{userId}', { params: { path: { noteId, userId } } }));
+}

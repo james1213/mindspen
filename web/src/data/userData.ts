@@ -18,7 +18,7 @@ const PREFIX = 'mindspen-';
 const OLD_DB = 'mindspen';
 /** Czyje niewysłane zmiany czekają po wygaśnięciu sesji: `{ id, count }`. */
 const UNSENT_KEY = 'mindspen.unsent';
-const ENTITIES: Entity[] = ['notebook', 'notebookMember', 'note', 'block', 'tag', 'noteTag', 'attachment'];
+const ENTITIES: Entity[] = ['notebook', 'notebookMember', 'note', 'block', 'tag', 'noteTag', 'attachment', 'noteMember'];
 
 /** Baza tej osoby. Bez zalogowanej osoby — baza, której nikt nie otwiera. */
 export const userDbName = (userId: string | undefined) => PREFIX + (userId ?? 'nobody');

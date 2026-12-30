@@ -119,6 +119,54 @@ public class JdbcRecordStore implements RecordStore {
     }
 
     @Override
+    public Optional<String> noteRole(UUID noteId, UUID userId) {
+        return jdbc.sql("select data ->> 'role' from records where entity = 'noteMember' and note_id = ? and member_user_id = ? and not deleted")
+                .params(noteId, userId)
+                .query(String.class)
+                .optional();
+    }
+
+    @Override
+    public Set<UUID> noteMemberIds(UUID noteId) {
+        return new HashSet<>(jdbc.sql("select member_user_id from records where entity = 'noteMember' and note_id = ? and not deleted")
+                .param(noteId).query(UUID.class).list());
+    }
+
+    @Override
+    public List<StoredRecord> noteMembershipsOf(UUID userId) {
+        return jdbc.sql("select " + COLUMNS + " from records where entity = 'noteMember' and member_user_id = ? and not deleted")
+                .param(userId)
+                .query(this::map)
+                .list();
+    }
+
+    @Override
+    public void resendNote(UUID noteId) {
+        events.publishEvent(new SyncWriteEvent());
+        jdbc.sql("update records r set seq = s.seq" + withNewSeq("((entity = 'note' and id = ?) "
+                        + "or (entity in ('block', 'attachment', 'noteMember') and note_id = ?))"))
+                .params(noteId, noteId)
+                .update();
+    }
+
+    /**
+     * Urządzenie, które właśnie nauczyło się udostępnionych notatek, ma już kursor dalej niż starsze udostępnienia.
+     * Nowy seq dla nich — i dla członków notatek z notatników tej osoby — sprawia, że dostanie je w zwykłym pull.
+     */
+    public void resendNoteSharing(UUID userId) {
+        events.publishEvent(new SyncWriteEvent());
+        jdbc.sql("update records r set seq = s.seq" + withNewSeq("""
+                        ((entity in ('note', 'block', 'attachment') and coalesce(note_id, id) in (
+                            select nm.note_id from records nm where nm.entity = 'noteMember' and nm.member_user_id = ? and not nm.deleted))
+                        or (entity = 'noteMember' and (member_user_id = ? or scope_notebook_id in (
+                            select m.scope_notebook_id from records m
+                            where m.entity = 'notebookMember' and m.member_user_id = ? and not m.deleted))))
+                        """))
+                .params(userId, userId, userId)
+                .update();
+    }
+
+    @Override
     public List<StoredRecord> liveChildren(EntityType parentEntity, UUID parentId) {
         String where = childrenOf(parentEntity);
         if (where == null) return List.of();
@@ -131,7 +179,7 @@ public class JdbcRecordStore implements RecordStore {
     /** Warunek SQL na rekordy podrzędne (jeden parametr: id rodzica); null — encja nie ma podrzędnych. */
     private static String childrenOf(EntityType parentEntity) {
         return switch (parentEntity) {
-            case NOTE -> "entity in ('block', 'attachment', 'noteTag') and note_id = ?";
+            case NOTE -> "entity in ('block', 'attachment', 'noteTag', 'noteMember') and note_id = ?";
             case TAG -> "entity = 'noteTag' and data ->> 'tagId' = ?::text";
             case NOTEBOOK -> "entity = 'notebookMember' and scope_notebook_id = ?";
             default -> null;
@@ -149,7 +197,7 @@ public class JdbcRecordStore implements RecordStore {
     public void moveNoteContent(UUID noteId, UUID notebookId) {
         events.publishEvent(new SyncWriteEvent());
         jdbc.sql("update records r set seq = s.seq, scope_notebook_id = ?"
-                        + withNewSeq("entity in ('block', 'attachment') and note_id = ?"))
+                        + withNewSeq("entity in ('block', 'attachment', 'noteMember') and note_id = ?"))
                 .params(notebookId, noteId)
                 .update();
     }
@@ -201,7 +249,7 @@ public class JdbcRecordStore implements RecordStore {
                         ), doomed as materialized (
                             select entity, id from records
                             where not deleted and (
-                                (entity in ('note', 'block', 'attachment') and scope_notebook_id in (select scope_notebook_id from own))
+                                (entity in ('note', 'block', 'attachment', 'noteMember') and scope_notebook_id in (select scope_notebook_id from own))
                                 or (entity in ('notebook', 'notebookMember') and scope_notebook_id in (select id from removable))
                                 or (entity in ('tag', 'noteTag') and owner_id = ?)
                                 or (entity = 'noteTag' and note_id in (
@@ -210,7 +258,7 @@ public class JdbcRecordStore implements RecordStore {
                         ), numbered as materialized (
                             select o.entity, o.id, nextval('sync_seq') as seq from (
                                 select entity, id from doomed
-                                order by case entity when 'note' then 1 when 'notebook' then 3 when 'notebookMember' then 4 else 2 end,
+                                order by case entity when 'note' then 1 when 'notebook' then 3 when 'noteMember' then 4 when 'notebookMember' then 5 else 2 end,
                                          (entity || id::text) collate "C") o
                         )
                         update records r set deleted = true, version = r.version + 1, seq = s.seq, updated_at = ?, updated_by = ?, data =

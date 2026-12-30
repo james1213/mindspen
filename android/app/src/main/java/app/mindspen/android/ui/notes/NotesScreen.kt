@@ -67,7 +67,9 @@ import app.mindspen.android.ui.ChangePasswordDialog
 import app.mindspen.android.ui.DeleteNotebookDialog
 import app.mindspen.android.ui.DeleteNotebooksDialog
 import app.mindspen.android.ui.EraseDialog
+import app.mindspen.android.ui.SharedBadge
 import app.mindspen.android.ui.UsersDialog
+import app.mindspen.android.ui.describeSharing
 import app.mindspen.android.ui.InvitesDialog
 import app.mindspen.android.ui.NameDialog
 import app.mindspen.android.ui.ShareDialog
@@ -139,12 +141,14 @@ fun NotesScreen(container: AppContainer, openNote: (id: String, isNew: Boolean) 
     var filterKey by rememberSaveable { mutableStateOf("all") }
     val filter: NoteFilter = when {
         filterKey == "trash" -> NoteFilter.Trash
+        filterKey == "shared" -> NoteFilter.Shared
         filterKey.startsWith("nb:") -> NoteFilter.Notebook(filterKey.removePrefix("nb:"))
         else -> NoteFilter.All
     }
     val notebooks by remember { container.notes.observeNotebooks() }.collectAsStateWithLifecycle(initialValue = null)
     val notes by remember(query, filterKey) { container.notes.observeNotes(query, filter) }
         .collectAsStateWithLifecycle(initialValue = null)
+    val anyShared by remember { container.notes.observeAnySharedWithMe() }.collectAsStateWithLifecycle(initialValue = false)
     val pending by container.db.outbox().observeCount().collectAsStateWithLifecycle(initialValue = 0)
     val status by container.sync.status.collectAsStateWithLifecycle()
     val progress by container.sync.progress.collectAsStateWithLifecycle()
@@ -171,12 +175,13 @@ fun NotesScreen(container: AppContainer, openNote: (id: String, isNew: Boolean) 
     // żeby po zmianie wyszukiwania nie usunąć czegoś, czego nie widać
     var marked by remember(filterKey) { mutableStateOf<Set<String>?>(null) }
     val marking = marked != null
-    val readOnly = remember(notebooks) { notebooks.orEmpty().filter { !it.canEdit }.map { it.notebook.id }.toSet() }
-    val selectable = remember(marking, notes, readOnly) {
-        if (marking) notes.orEmpty().filter { it.note.notebookId !in readOnly }.map { it.note.id } else emptyList()
+    // Do kosza wyrzuca się przez notatnik — notatki udostępnione mi pojedynczo i z notatników tylko do czytania zostają
+    val editable = remember(notebooks) { notebooks.orEmpty().filter { it.canEdit }.map { it.notebook.id }.toSet() }
+    val selectable = remember(marking, notes, editable) {
+        if (marking) notes.orEmpty().filter { it.note.notebookId in editable }.map { it.note.id } else emptyList()
     }
     val markedIds = remember(marked, selectable) { selectable.filter { it in marked.orEmpty() } }
-    val canMark = !trash && current?.canEdit != false && !notes.isNullOrEmpty()
+    val canMark = !trash && filter != NoteFilter.Shared && current?.canEdit != false && !notes.isNullOrEmpty()
     BackHandler(enabled = marking) { marked = null }
     BackHandler(enabled = drawer.isOpen) { scope.launch { drawer.close() } }
     val canCreate = !marking && !trash && current?.canEdit != false
@@ -207,7 +212,7 @@ fun NotesScreen(container: AppContainer, openNote: (id: String, isNew: Boolean) 
         gesturesEnabled = !marking,
         drawerContent = {
             NotebookDrawer(
-                container = container, notebooks = notebooks.orEmpty(), filterKey = filterKey,
+                container = container, notebooks = notebooks.orEmpty(), anyShared = anyShared, filterKey = filterKey,
                 onSelect = { key ->
                     filterKey = key
                     query = ""
@@ -320,7 +325,7 @@ fun NotesScreen(container: AppContainer, openNote: (id: String, isNew: Boolean) 
                 val list = notes
                 when {
                     list == null -> Unit
-                    list.isEmpty() -> EmptyState(searching = query.isNotBlank(), trash = trash)
+                    list.isEmpty() -> EmptyState(searching = query.isNotBlank(), trash = trash, shared = filter == NoteFilter.Shared)
                     else -> {
                         // Lista stoi na początku, a u góry przybyła notatka (np. z synchronizacji) — ma być widoczna.
                         // LazyColumn sam trzymałby dotychczasową pierwszą notatkę i nowa schowałaby się nad ekranem
@@ -338,13 +343,14 @@ fun NotesScreen(container: AppContainer, openNote: (id: String, isNew: Boolean) 
                                     NoteRow(
                                         item = item,
                                         trash = trash,
-                                        mark = marked?.let { if (item.note.notebookId in readOnly) null else item.note.id in it },
+                                        canManage = item.note.notebookId in editable,
+                                        mark = marked?.let { if (item.note.notebookId !in editable) null else item.note.id in it },
                                         marking = marking,
                                         onOpen = {
                                             val id = item.note.id
                                             marked?.let { marked = if (id in it) it - id else it + id } ?: openNote(id, false)
                                         },
-                                        onMark = if (canMark && item.note.notebookId !in readOnly) ({ marked = setOf(item.note.id) }) else null,
+                                        onMark = if (canMark && item.note.notebookId in editable) ({ marked = setOf(item.note.id) }) else null,
                                         onTogglePin = { scope.launch { container.notes.setPinned(item.note.id, !item.note.pinned) } },
                                         onTrash = {
                                             scope.launch {
@@ -503,6 +509,8 @@ private fun NotebookMenuItems(item: NotebookItem, onShare: () -> Unit, onRename:
 private fun NotebookDrawer(
     container: AppContainer,
     notebooks: List<NotebookItem>,
+    /** Czy pokazać „Udostępnione mi” (ktoś udostępnił mi pojedynczą notatkę). */
+    anyShared: Boolean,
     filterKey: String,
     onSelect: (String) -> Unit,
     onShare: (NotebookItem) -> Unit,
@@ -536,6 +544,12 @@ private fun NotebookDrawer(
                     label = { Text("Wszystkie notatki") }, selected = filterKey == "all",
                     icon = { Icon(Icons.AutoMirrored.Outlined.Notes, null) }, onClick = { onSelect("all") },
                 )
+                if (anyShared || filterKey == "shared") {
+                    NavigationDrawerItem(
+                        label = { Text("Udostępnione mi") }, selected = filterKey == "shared",
+                        icon = { Icon(Icons.Outlined.Group, null) }, onClick = { onSelect("shared") },
+                    )
+                }
                 HorizontalDivider(Modifier.padding(vertical = 8.dp))
                 Text("Notatniki", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
@@ -547,6 +561,7 @@ private fun NotebookDrawer(
                         var options by remember { mutableStateOf(false) }
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             if (nb.role == Role.VIEWER) Text("tylko czyta", style = MaterialTheme.typography.labelSmall)
+                            if (nb.shared) SharedBadge("Notatnik udostępniony", Modifier.padding(start = 8.dp), size = 18.dp)
                             if (!nb.isInbox) {
                                 Box {
                                     IconButton(onClick = { options = true }) { Icon(Icons.Default.MoreVert, "Opcje notatnika „${nb.name}”") }
@@ -639,6 +654,8 @@ private fun SyncProgressRow(progress: SyncProgress?) {
 @Composable
 private fun NoteRow(
     item: NoteListItem, trash: Boolean,
+    /** Przypinanie i kosz — tylko przez notatnik, nie dla notatek udostępnionych pojedynczo ani tylko do czytania. */
+    canManage: Boolean,
     /** W trybie zaznaczania: czy zaznaczona; null — nie wolno jej zaznaczyć (tylko do czytania). */
     mark: Boolean?, marking: Boolean,
     /** Dotknięcie: otwarcie notatki, a w trybie zaznaczania — zaznaczenie albo odznaczenie. */
@@ -652,7 +669,7 @@ private fun NoteRow(
         Modifier.toggleable(value = mark == true, enabled = mark != null, role = SemanticsRole.Checkbox) { onOpen() }
             .background(if (mark == true) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent)
     } else {
-        Modifier.combinedClickable(onClick = onOpen, onLongClick = { menu = true })
+        Modifier.combinedClickable(onClick = onOpen, onLongClick = if (canManage) ({ menu = true }) else null)
     }
     Box {
         Row(Modifier.fillMaxWidth().then(click), verticalAlignment = Alignment.CenterVertically) {
@@ -668,23 +685,29 @@ private fun NoteRow(
                             tint = MaterialTheme.colorScheme.primary)
                         Spacer(Modifier.width(6.dp))
                     }
-                    Text(
-                        item.heading?.takeIf { it.isNotBlank() } ?: when {
-                            item.images == 1 -> "Zdjęcie"
-                            item.images > 1 -> "Zdjęcia (${item.images})"
-                            item.files == 1 -> "Plik"
-                            item.files > 1 -> "Pliki (${item.files})"
-                            else -> "Nowa notatka"
-                        },
-                        style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
-                    )
+                    Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            item.heading?.takeIf { it.isNotBlank() } ?: when {
+                                item.images == 1 -> "Zdjęcie"
+                                item.images > 1 -> "Zdjęcia (${item.images})"
+                                item.files == 1 -> "Plik"
+                                item.files > 1 -> "Pliki (${item.files})"
+                                else -> "Nowa notatka"
+                            },
+                            style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false),
+                        )
+                        describeSharing(item.sharedWith, item.sharedBy)?.let { SharedBadge(it, Modifier.padding(start = 8.dp)) }
+                    }
                     Text(friendlyDate(if (trash) item.note.trashedAt ?: item.note.editedAt else item.note.editedAt),
                         style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 item.notebookName?.let {
-                    Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                        if (item.notebookShared) SharedBadge("Notatnik udostępniony", Modifier.padding(start = 6.dp), size = 14.dp)
+                    }
                 }
                 item.snippet?.let {
                     Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -708,13 +731,14 @@ private fun NoteRow(
 }
 
 @Composable
-private fun EmptyState(searching: Boolean, trash: Boolean) {
+private fun EmptyState(searching: Boolean, trash: Boolean, shared: Boolean) {
     LazyColumn(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.Center) {
         item {
             Text(
                 when {
                     searching -> "Nic nie znaleziono"
                     trash -> "Kosz jest pusty.\nNotatki trafiają tu po usunięciu i znikają po 30 dniach."
+                    shared -> "Nikt nie udostępnił Ci teraz żadnej pojedynczej notatki."
                     else -> "Brak notatek.\nDotknij +, żeby zapisać pierwszą myśl."
                 },
                 style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant,

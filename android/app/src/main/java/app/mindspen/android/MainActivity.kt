@@ -61,7 +61,8 @@ private fun UserScreens(container: AppContainer) {
                 container = container,
                 noteId = entry.arguments!!.getString("id")!!,
                 isNew = entry.arguments!!.getBoolean("new"),
-                onBack = { nav.popBackStack() },
+                // Tylko gdy edytor jest na wierzchu — inaczej drugie „wstecz” zamknęłoby też listę
+                onBack = { if (nav.currentBackStackEntry == entry) nav.popBackStack() },
             )
         }
     }

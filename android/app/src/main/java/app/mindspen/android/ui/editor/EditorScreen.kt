@@ -30,9 +30,15 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.dropWhile
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import app.mindspen.android.ui.MoveNoteDialog
 import app.mindspen.android.ui.ScrollbarBox
+import app.mindspen.android.ui.ShareNoteDialog
+import app.mindspen.android.ui.SharedBadge
+import app.mindspen.android.ui.describeSharing
 import app.mindspen.android.ui.notebookIcon
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.TextFieldLineLimits
@@ -86,6 +92,7 @@ import androidx.compose.ui.text.style.TextGeometricTransform
 import androidx.compose.ui.text.style.TextIndent
 import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.text.input.insert
+import app.mindspen.android.data.NoteAccess
 import app.mindspen.android.data.NotesRepository
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -114,6 +121,7 @@ import androidx.compose.material.icons.filled.CheckBox
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Title
+import androidx.compose.material.icons.outlined.Group
 import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -165,8 +173,25 @@ fun EditorScreen(container: AppContainer, noteId: String, isNew: Boolean, onBack
     val note by remember(noteId) { container.db.notes().observe(noteId) }.collectAsStateWithLifecycle(initialValue = null)
     val notebooks by remember { container.notes.observeNotebooks() }.collectAsStateWithLifecycle(initialValue = emptyList())
     val notebook = notebooks.firstOrNull { it.notebook.id == note?.notebookId }
+    val access by remember(noteId) { container.notes.observeAccess(noteId) }.collectAsStateWithLifecycle(initialValue = NoteAccess())
+    var sharing by remember { mutableStateOf(false) }
     val trashed = note?.trashedAt != null
     var moving by remember { mutableStateOf(false) }
+    // Wyjście z edytora tylko raz, nawet gdy notatka zniknie w chwili naciśnięcia „Wróć”
+    var left by remember(noteId) { mutableStateOf(false) }
+    val leave = {
+        if (!left) {
+            left = true
+            onBack()
+        }
+    }
+    // Notatka usunięta na innym urządzeniu, odebrany dostęp albo właściciel wyrzucił ją do kosza — wracamy do listy
+    LaunchedEffect(noteId) {
+        combine(container.notes.observeNote(noteId), container.notes.observeAccess(noteId)) { n, a -> n to a }
+            .dropWhile { (n, _) -> n == null }
+            .first { (n, a) -> n == null || n.deleted || (n.trashedAt != null && a.sharedWithMe) }
+        leave()
+    }
     LaunchedEffect(vm.message) {
         vm.message?.let {
             snackbar.showSnackbar(it)
@@ -183,20 +208,27 @@ fun EditorScreen(container: AppContainer, noteId: String, isNew: Boolean, onBack
                     notebook?.let { nb ->
                         AssistChip(
                             onClick = { moving = true },
-                            enabled = !vm.readOnly,
+                            enabled = !vm.readOnly && access.manage,
                             label = { Text(nb.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                             leadingIcon = { Icon(notebookIcon(nb), null, Modifier.size(18.dp)) },
+                            trailingIcon = if (nb.shared) ({ SharedBadge("Notatnik udostępniony") }) else null,
                         )
                     }
                 },
-                navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Wróć") } },
+                navigationIcon = { IconButton(onClick = leave) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Wróć") } },
                 actions = {
-                    if (!vm.readOnly) {
+                    val shared = describeSharing(access.sharedWith.joinToString().ifEmpty { null }, access.sharedBy)
+                    if (!trashed && (access.share || shared != null)) {
+                        IconButton(onClick = { sharing = true }) {
+                            if (shared != null) SharedBadge(shared, size = 24.dp) else Icon(Icons.Outlined.Group, "Udostępnij notatkę")
+                        }
+                    }
+                    if (!vm.readOnly && access.manage) {
                         IconButton(onClick = vm::togglePin) {
                             Icon(if (vm.pinned) Icons.Filled.PushPin else Icons.Outlined.PushPin,
                                 if (vm.pinned) "Odepnij" else "Przypnij")
                         }
-                        IconButton(onClick = { vm.moveToTrash(); onBack() }) { Icon(Icons.Default.Delete, "Przenieś do kosza") }
+                        IconButton(onClick = { vm.moveToTrash(); leave() }) { Icon(Icons.Default.Delete, "Przenieś do kosza") }
                     }
                 },
             )
@@ -210,11 +242,13 @@ fun EditorScreen(container: AppContainer, noteId: String, isNew: Boolean, onBack
                         TextButton(onClick = {
                             scope.launch {
                                 container.notes.deleteForever(noteId)
-                                onBack()
+                                leave()
                             }
                         }) { Text("Usuń na zawsze", color = MaterialTheme.colorScheme.error) }
                     }
                 }
+            } else if (vm.readOnly && vm.loaded && access.sharedWithMe) {
+                Banner("Tylko do odczytu — tę notatkę udostępnia Ci ${access.sharedBy}.") {}
             } else if (vm.readOnly && vm.loaded && notebook != null) {
                 Banner("Tylko do odczytu — możesz czytać notatki z notatnika „${notebook.name}”, ale nie zmieniać.") {}
             }
@@ -322,6 +356,12 @@ fun EditorScreen(container: AppContainer, noteId: String, isNew: Boolean, onBack
     if (moving) {
         MoveNoteDialog(notebooks, note?.notebookId, onMove = { id -> scope.launch { container.notes.moveNote(noteId, id) } },
             onDismiss = { moving = false })
+    }
+    note?.takeIf { sharing }?.let { n ->
+        ShareNoteDialog(
+            container, n, title = n.title?.ifBlank { null } ?: vm.autoTitle.ifEmpty { "Nowa notatka" }, access = access, notebook = notebook,
+            onLeft = { sharing = false; leave() }, onDismiss = { sharing = false },
+        )
     }
 }
 

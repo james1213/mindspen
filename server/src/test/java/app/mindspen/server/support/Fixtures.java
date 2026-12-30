@@ -54,7 +54,7 @@ public final class Fixtures {
 
     /** Rekordy z `given` w kolejności, w której rodzice są przed dziećmi. */
     public static List<StoredRecord> givenRecords(JsonNode scenario) {
-        List<String> order = List.of("notebook", "notebookMember", "note", "tag", "block", "attachment", "noteTag");
+        List<String> order = List.of("notebook", "notebookMember", "note", "noteMember", "tag", "block", "attachment", "noteTag");
         List<JsonNode> nodes = new ArrayList<>();
         scenario.get("given").get("records").forEach(nodes::add);
         nodes.sort(Comparator.comparingInt(n -> order.indexOf(n.get("entity").asString())));

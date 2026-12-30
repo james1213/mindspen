@@ -4,7 +4,9 @@
  * są już naniesione na pola i czekają w outboxie.
  */
 
-export type Entity = 'notebook' | 'notebookMember' | 'note' | 'block' | 'tag' | 'noteTag' | 'attachment';
+export type Entity = 'notebook' | 'notebookMember' | 'note' | 'block' | 'tag' | 'noteTag' | 'attachment' | 'noteMember';
+/** Rekordy, które klient może zmieniać (członkostwa zmienia tylko serwer, przez /notebooks i /notes). */
+export type EditableEntity = Exclude<Entity, 'notebookMember' | 'noteMember'>;
 export type MarkType = 'bold' | 'italic' | 'underline' | 'strike' | 'code' | 'highlight' | 'link' | 'color' | 'font' | 'size';
 
 /** Formatowanie z wartością (`value`) i jego dozwolone wartości — api/README.md, rozdział 4. */
@@ -52,6 +54,17 @@ export interface NotebookMemberRecord extends Meta {
   userId: string;
   role: 'owner' | 'editor' | 'viewer';
   displayName: string;
+}
+
+/** Dostęp do pojedynczej notatki (api/README.md, rozdział 5). */
+export interface NoteMemberRecord extends Meta {
+  entity: 'noteMember';
+  noteId: string;
+  userId: string;
+  role: 'editor' | 'viewer';
+  displayName: string;
+  /** Kto udostępnił. */
+  ownerName: string;
 }
 
 export interface NoteRecord extends Meta {
@@ -108,7 +121,8 @@ export interface AttachmentRecord extends Meta {
 }
 
 export type AnyRecord =
-  | NotebookRecord | NotebookMemberRecord | NoteRecord | BlockRecord | TagRecord | NoteTagRecord | AttachmentRecord;
+  | NotebookRecord | NotebookMemberRecord | NoteRecord | BlockRecord | TagRecord | NoteTagRecord | AttachmentRecord
+  | NoteMemberRecord;
 
 /** Łatka: pole nieobecne = bez zmian, `null` = ustaw null (api/README.md). */
 export type Patch = Record<string, unknown>;
@@ -127,7 +141,7 @@ export interface OutboxEntry {
 }
 
 /** Pola dozwolone w łatkach (schematy *Patch w openapi.yaml). */
-export const PATCH_FIELDS: Record<Exclude<Entity, 'notebookMember'>, readonly string[]> = {
+export const PATCH_FIELDS: Record<EditableEntity, readonly string[]> = {
   notebook: ['name', 'icon', 'createdAt', 'deleted'],
   note: ['notebookId', 'title', 'pinned', 'trashedAt', 'editedAt', 'createdAt', 'deleted'],
   block: [
@@ -153,6 +167,7 @@ const DEFAULTS: Record<Entity, Record<string, unknown>> = {
   tag: {},
   noteTag: {},
   attachment: { width: null, height: null, thumbnailSha256: null },
+  noteMember: {},
 };
 
 export function withDefaults<T extends AnyRecord>(record: Record<string, unknown>): T {

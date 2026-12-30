@@ -114,10 +114,13 @@ public class SyncNotifier {
                                      select m.scope_notebook_id from records m
                                      where m.entity = 'notebookMember' and m.member_user_id = ? and not m.deleted)
                                  or r.owner_id = ?
-                                 or (r.entity = 'notebookMember' and r.member_user_id = ?))),
+                                 or (r.entity in ('notebookMember', 'noteMember') and r.member_user_id = ?)
+                                 or (r.entity in ('note', 'block', 'attachment') and coalesce(r.note_id, r.id) in (
+                                     select nm.note_id from records nm
+                                     where nm.entity = 'noteMember' and nm.member_user_id = ? and not nm.deleted)))),
                             (select max(seq) from revocations where user_id = ? and seq > ?))
                         """)
-                .params(after, userId, userId, userId, userId, after)
+                .params(after, userId, userId, userId, userId, userId, after)
                 .query(Long.class)
                 .optional()
                 .orElse(null);

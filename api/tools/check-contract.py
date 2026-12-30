@@ -89,7 +89,8 @@ for f in sorted((api / "fixtures" / "sync").glob("*.json")):
             errors.append(f"{f.name}: rekord {r['entity']} pola {sorted(set(r) ^ set(props))} niezgodne ze schematem")
     for req_, resp in zip(fx["when"], fx["then"]["responses"]):
         for ch, res in zip(req_["changes"], resp["results"]):
-            allowed = set(patch_schema[ch["entity"]]["properties"])
+            # Członkostwa nie zmienia się przez push — scenariusz może sprawdzać, że serwer to odrzuca
+            allowed = set(patch_schema[ch["entity"]]["properties"]) if ch["entity"] in patch_schema else set()
             extra = set(ch["patch"]) - allowed
             if extra and res.get("reason") != "validation_failed":
                 errors.append(f"{f.name}: łatka {ch['entity']} ma nieznane pola {extra}")

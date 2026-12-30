@@ -31,5 +31,8 @@ class DerivedIdsTest {
             assertThat(DerivedIds.notebookMember(uuid(c.get("notebookId")), uuid(c.get("userId"))))
                     .isEqualTo(uuid(c.get("expected")));
         }
+        for (JsonNode c : fx.get("noteMember")) {
+            assertThat(DerivedIds.noteMember(uuid(c.get("noteId")), uuid(c.get("userId")))).isEqualTo(uuid(c.get("expected")));
+        }
     }
 }

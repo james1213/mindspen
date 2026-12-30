@@ -35,6 +35,13 @@ Implementuje kontrakt z [`../api`](../api/README.md) tak samo jak aplikacja na A
 - **Wspólne notatniki rodzinne** (0.3): „Udostępnij…” — dodanie osoby z kontem po adresie e-mail, role
   „może edytować” / „tylko czyta”, zmiana roli, usunięcie dostępu, przekazanie notatnika; członek może notatnik
   opuścić. Notatki z roli „tylko czyta” otwierają się bez możliwości zmian (z informacją na górze).
+- **Udostępnianie jednej notatki** (0.9.15): ikona osób nad notatką — dodanie osoby po adresie e-mail, „może edytować” /
+  „tylko czyta”, zmiana, odebranie dostępu; robi to właściciel notatnika, w którym jest notatka (także ze Skrzynki). Ta osoba
+  widzi samą notatkę w „Wszystkie notatki” i w „Udostępnione mi” (pozycja pojawia się, gdy coś w niej jest), zmienia tylko
+  treść i tytuł — bez przypinania, przenoszenia i kosza — i może z niej zrezygnować („Usuń z moich notatek”). Kosz właściciela
+  ukrywa jej notatkę. Eksport idzie notatnikami, więc nie obejmuje cudzych pojedynczych notatek. Wymaga serwera 0.9.2.
+- **Ikona udostępnienia** (0.9.15): przy wspólnych notatnikach (lista notatników, nazwa przy notatce) i przy notatkach
+  udostępnionych pojedynczo; najechanie myszą mówi, komu albo przez kogo.
 - **Zaproszenia z aplikacji** (0.3, administrator): menu konta → Zaproszenia — link do skopiowania, opcjonalnie
   tylko na wskazany adres, lista zaproszeń, anulowanie.
 - **Kosz** (0.3): notatki od ostatnio usuniętych, otwierane tylko do czytania z „Przywróć” i „Usuń na zawsze”,

@@ -66,11 +66,14 @@ public class BlobService {
                                 select 1 from records r
                                 where r.entity = 'attachment' and not r.deleted
                                   and (r.data ->> 'sha256' = ? or r.data ->> 'thumbnailSha256' = ?)
-                                  and r.scope_notebook_id in (
-                                      select m.scope_notebook_id from records m
-                                      where m.entity = 'notebookMember' and m.member_user_id = ? and not m.deleted)))
+                                  and (r.scope_notebook_id in (
+                                          select m.scope_notebook_id from records m
+                                          where m.entity = 'notebookMember' and m.member_user_id = ? and not m.deleted)
+                                      or r.note_id in (
+                                          select nm.note_id from records nm
+                                          where nm.entity = 'noteMember' and nm.member_user_id = ? and not nm.deleted))))
                         """)
-                .params(sha256, sha256, userId, sha256, sha256, userId)
+                .params(sha256, sha256, userId, sha256, sha256, userId, userId)
                 .query(Boolean.class)
                 .single();
     }

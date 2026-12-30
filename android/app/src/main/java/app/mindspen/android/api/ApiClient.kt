@@ -131,7 +131,8 @@ class ApiClient(private val http: OkHttpClient, private val session: SessionStor
     }
 
     override suspend fun changes(cursor: Long, notebookId: String?, countRemaining: Boolean): JsonObject {
-        val query = "?cursor=$cursor" + (notebookId?.let { "&notebookId=$it" } ?: "") + (if (countRemaining) "&countRemaining=true" else "")
+        // noteSharing — ta wersja zna notatki udostępnione pojedynczo (rekordy noteMember)
+        val query = "?noteSharing=true&cursor=$cursor" + (notebookId?.let { "&notebookId=$it" } ?: "") + (if (countRemaining) "&countRemaining=true" else "")
         return authed("GET", "/sync/changes$query", null)
     }
 
@@ -184,6 +185,23 @@ class ApiClient(private val http: OkHttpClient, private val session: SessionStor
     /** Usunięcie członka (właściciel) albo opuszczenie notatnika (sam członek). */
     suspend fun removeMember(notebookId: String, userId: String) {
         authed("DELETE", "/notebooks/$notebookId/members/$userId", null)
+    }
+
+    /** Osoby z dostępem do jednej notatki (właściciel pierwszy). */
+    suspend fun noteMembers(noteId: String): List<MemberDto> =
+        AppJson.decodeFromJsonElement(ListSerializer(MemberDto.serializer()), authedElement("GET", "/notes/$noteId/members", null))
+
+    suspend fun addNoteMember(noteId: String, email: String, role: String) {
+        authed("POST", "/notes/$noteId/members", JsonObject(mapOf("email" to JsonPrimitive(email.trim()), "role" to JsonPrimitive(role))))
+    }
+
+    suspend fun changeNoteMemberRole(noteId: String, userId: String, role: String) {
+        authed("PATCH", "/notes/$noteId/members/$userId", JsonObject(mapOf("role" to JsonPrimitive(role))))
+    }
+
+    /** Odebranie dostępu (właściciel) albo rezygnacja z notatki (sama ta osoba). */
+    suspend fun removeNoteMember(noteId: String, userId: String) {
+        authed("DELETE", "/notes/$noteId/members/$userId", null)
     }
 
     suspend fun invites(): List<InviteDto> =

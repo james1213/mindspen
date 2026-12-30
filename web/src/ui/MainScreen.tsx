@@ -21,7 +21,7 @@ const FILTER_KEY = 'mindspen.filter';
 function savedFilter(): NoteFilter {
   try {
     const f = JSON.parse(localStorage.getItem(FILTER_KEY) ?? '') as NoteFilter;
-    return f && ['all', 'notebook', 'trash'].includes(f.kind) ? f : { kind: 'all' };
+    return f && ['all', 'shared', 'notebook', 'trash'].includes(f.kind) ? f : { kind: 'all' };
   } catch {
     return { kind: 'all' };
   }
@@ -52,7 +52,7 @@ export function MainScreen({ url }: { url: URL }) {
         const nb = (await repo.notebooks()).find((n) => n.notebook.id === f.id);
         if (nb && nb.role !== 'viewer') notebookId = nb.notebook.id;
       }
-      if (f.kind === 'trash') setFilter({ kind: 'all' });
+      if (f.kind === 'trash' || f.kind === 'shared') setFilter({ kind: 'all' }); // nowa notatka nie byłaby tam widoczna
       const id = await repo.createNote(text, undefined, notebookId);
       createdHere.add(id);
       navigate(`/n/${id}`);

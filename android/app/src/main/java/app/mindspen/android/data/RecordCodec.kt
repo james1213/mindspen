@@ -16,6 +16,7 @@ object RecordCodec {
         "tag" -> TagRecord.serializer()
         "noteTag" -> NoteTagRecord.serializer()
         "attachment" -> AttachmentRecord.serializer()
+        "noteMember" -> NoteMemberRecord.serializer()
         else -> throw IllegalArgumentException("Nieznana encja: $entity")
     } as KSerializer<Any>
 

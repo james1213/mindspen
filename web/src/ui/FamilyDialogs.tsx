@@ -1,11 +1,13 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import {
-  addMember, cancelInvite, changeMemberRole, createInvite, listInvites, listMembers, removeMember,
+  addMember, addNoteMember, cancelInvite, changeMemberRole, changeNoteMemberRole, createInvite, listInvites, listMembers,
+  listNoteMembers, removeMember, removeNoteMember,
   type Invite, type Member, type ShareRole,
 } from '../api/family';
 import { repo, scheduler, session } from '../container';
 import { plural } from '../core/plural';
-import { TRASH_DAYS, type NotebookItem } from '../data/notesRepo';
+import { TRASH_DAYS, type NoteAccess, type NotebookItem } from '../data/notesRepo';
+import type { NoteRecord } from '../data/records';
 import { ApiError } from '../sync/syncEngine';
 import { CloseIcon } from './icons';
 import { Modal } from './Modal';
@@ -16,7 +18,7 @@ const ROLE_LABEL: Record<string, string> = { owner: 'właściciel', editor: 'mo�
 function message(e: unknown, notFound = 'Nie znaleziono.'): string {
   if (e instanceof ApiError) {
     if (e.status === 404) return notFound;
-    if (e.code === 'member_exists') return 'Ta osoba ma już dostęp do notatnika.';
+    if (e.code === 'member_exists') return 'Ta osoba ma już dostęp.';
     if (e.status === 403) return 'Nie masz do tego uprawnień.';
     if (e.code === 'validation_failed') return 'Sprawdź wpisany adres e-mail.';
     return e.message;
@@ -222,32 +224,99 @@ export function DeleteNotebooksDialog({ items, onDone, onClose }: {
 
 /** Udostępnianie notatnika: lista osób, role, dodawanie po adresie e-mail. */
 export function ShareDialog({ item, onClose }: { item: NotebookItem; onClose: () => void }) {
+  const id = item.notebook.id;
+  return (
+    <SharePeople title={`Udostępnij „${item.name}”`} owner={item.role === 'owner'} synced={item.synced} onClose={onClose}
+      missing="Notatnik nie dotarł jeszcze na serwer — sprawdź połączenie i spróbuj za chwilę."
+      list={() => listMembers(id)} add={(email, role) => addMember(id, email, role)}
+      change={(userId, role) => changeMemberRole(id, userId, role)} remove={(userId) => removeMember(id, userId)}
+      transfer="przekaż notatnik (zostanie właścicielem)">
+      {item.role !== 'owner' && <p className="muted">Osoby może dodawać tylko właściciel notatnika.</p>}
+    </SharePeople>
+  );
+}
+
+/** Udostępnianie jednej notatki. Osoba, której ją udostępniono, widzi tu, kto ma dostęp, i może z niej zrezygnować. */
+export function ShareNoteDialog({ note, title, access, notebook, onLeft, onClose }: {
+  note: NoteRecord;
+  title: string;
+  access: NoteAccess;
+  notebook: NotebookItem | undefined;
+  /** Zrezygnowano z notatki — zniknie z tego konta. */
+  onLeft: () => void;
+  onClose: () => void;
+}) {
+  const [error, setError] = useState<string | null>(null);
+  const leave = async () => {
+    const me = session.user?.id;
+    if (!me) return;
+    try {
+      await removeNoteMember(note.id, me);
+      scheduler.request(0); // serwer odebrał dostęp — synchronizacja usunie notatkę z tego urządzenia
+      onLeft();
+    } catch (e) {
+      setError(message(e));
+    }
+  };
+  return (
+    <SharePeople title={access.share ? `Udostępnij notatkę „${title}”` : `Kto ma dostęp do „${title}”`} owner={access.share}
+      synced={note.version > 0} onClose={onClose}
+      missing="Nie ma tej notatki na serwerze. Sprawdź połączenie i czy serwer jest zaktualizowany, potem spróbuj ponownie."
+      list={() => listNoteMembers(note.id)} add={(email, role) => addNoteMember(note.id, email, role)}
+      change={(userId, role) => changeNoteMemberRole(note.id, userId, role as ShareRole)}
+      remove={(userId) => removeNoteMember(note.id, userId)}>
+      {notebook?.shared && <p className="muted">Notatkę widzą też wszyscy, którym udostępniono notatnik „{notebook.name}”.</p>}
+      {access.share && <p className="muted">Osoba, którą dodasz, zobaczy tylko tę notatkę, bez reszty notatnika. Nie może jej przenieść ani usunąć.</p>}
+      {!access.share && !access.sharedWithMe && <p className="muted">Udostępniać może tylko właściciel notatnika.</p>}
+      {access.sharedWithMe && (
+        <button type="button" className="text-button danger" onClick={() => void leave()}>Usuń z moich notatek</button>
+      )}
+      {error && <p className="error">{error}</p>}
+    </SharePeople>
+  );
+}
+
+/** Lista osób z dostępem i formularz dodawania — wspólne dla notatnika i notatki. */
+function SharePeople({ title, owner, synced, missing, list, add: addPerson, change, remove, transfer, children, onClose }: {
+  title: string;
+  /** Czy wolno mi zarządzać dostępem. */
+  owner: boolean;
+  synced: boolean;
+  /** Komunikat, gdy serwer tego nie zna. */
+  missing: string;
+  list: () => Promise<Member[]>;
+  add: (email: string, role: ShareRole) => Promise<Member>;
+  change: (userId: string, role: ShareRole | 'owner') => Promise<Member>;
+  remove: (userId: string) => Promise<void>;
+  /** Opis przekazania własności; brak — nie da się przekazać. */
+  transfer?: string;
+  children?: ReactNode;
+  onClose: () => void;
+}) {
   const [members, setMembers] = useState<Member[] | null>(null);
   const [email, setEmail] = useState('');
   const [role, setRole] = useState<ShareRole>('editor');
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const id = item.notebook.id;
-  const owner = item.role === 'owner';
   const admin = session.user?.role === 'admin';
 
   const load = async () => {
     try {
-      // Nowy notatnik musi najpierw trafić na serwer
-      if (!item.synced) await scheduler.now();
-      setMembers(await listMembers(id));
+      // Nowy notatnik albo notatka musi najpierw trafić na serwer
+      if (!synced) await scheduler.now();
+      setMembers(await list());
     } catch (e) {
-      setError(message(e, 'Notatnik nie dotarł jeszcze na serwer — sprawdź połączenie i spróbuj za chwilę.'));
+      setError(message(e, missing));
     }
   };
-  useEffect(() => void load(), [id]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => void load(), []); // eslint-disable-line react-hooks/exhaustive-deps
 
   const add = async (e: FormEvent) => {
     e.preventDefault();
     setBusy(true);
     setError(null);
     try {
-      await addMember(id, email, role);
+      await addPerson(email, role);
       setEmail('');
       await load();
       scheduler.request(0);
@@ -262,8 +331,8 @@ export function ShareDialog({ item, onClose }: { item: NotebookItem; onClose: ()
   const update = async (m: Member, value: string) => {
     setError(null);
     try {
-      if (value === 'remove') await removeMember(id, m.userId);
-      else await changeMemberRole(id, m.userId, value as ShareRole | 'owner');
+      if (value === 'remove') await remove(m.userId);
+      else await change(m.userId, value as ShareRole | 'owner');
       await load();
       scheduler.request(0);
     } catch (err) {
@@ -272,7 +341,7 @@ export function ShareDialog({ item, onClose }: { item: NotebookItem; onClose: ()
   };
 
   return (
-    <Modal title={`Udostępnij „${item.name}”`} onClose={onClose} wide>
+    <Modal title={title} onClose={onClose} wide>
       <div className="modal-body">
         <ul className="member-list">
           {members === null && !error && <li className="muted">Wczytywanie…</li>}
@@ -283,7 +352,7 @@ export function ShareDialog({ item, onClose }: { item: NotebookItem; onClose: ()
                 <select aria-label={`Uprawnienia: ${m.displayName}`} value={m.role} onChange={(e) => void update(m, e.target.value)}>
                   <option value="editor">może edytować</option>
                   <option value="viewer">tylko czyta</option>
-                  <option value="owner">przekaż notatnik (zostanie właścicielem)</option>
+                  {transfer && <option value="owner">{transfer}</option>}
                   <option value="remove">usuń dostęp</option>
                 </select>
               ) : (
@@ -292,7 +361,7 @@ export function ShareDialog({ item, onClose }: { item: NotebookItem; onClose: ()
             </li>
           ))}
         </ul>
-        {owner ? (
+        {owner && (
           <form className="share-form" onSubmit={add}>
             <input type="email" required placeholder="Adres e-mail osoby z kontem w Mind's Pen" aria-label="Adres e-mail"
               value={email} onChange={(e) => setEmail(e.target.value)} />
@@ -302,9 +371,8 @@ export function ShareDialog({ item, onClose }: { item: NotebookItem; onClose: ()
             </select>
             <button type="submit" className="primary" disabled={busy}>Dodaj</button>
           </form>
-        ) : (
-          <p className="muted">Osoby może dodawać tylko właściciel notatnika.</p>
         )}
+        {children}
         {error && <p className="error">{error}</p>}
       </div>
     </Modal>

@@ -33,7 +33,7 @@ class LocalStore(
 
         private val TABLES = listOf(
             "notebooks" to "notebook", "members" to "notebookMember", "notes" to "note", "blocks" to "block",
-            "tags" to "tag", "note_tags" to "noteTag", "attachments" to "attachment",
+            "tags" to "tag", "note_tags" to "noteTag", "attachments" to "attachment", "note_members" to "noteMember",
         )
 
         /** Pola dozwolone w łatkach (schematy *Patch w openapi.yaml). */
@@ -65,6 +65,7 @@ class LocalStore(
         "tag" -> db.tags().get(id)
         "noteTag" -> db.noteTags().get(id)
         "attachment" -> db.attachments().get(id)
+        "noteMember" -> db.noteMembers().get(id)
         else -> null
     }?.let { RecordCodec.encode(entity, it) }
 
@@ -93,6 +94,7 @@ class LocalStore(
                 chunk.filterIsInstance<TagRecord>().takeIf { it.isNotEmpty() }?.let { db.tags().upsertAll(it) }
                 chunk.filterIsInstance<NoteTagRecord>().takeIf { it.isNotEmpty() }?.let { db.noteTags().upsertAll(it) }
                 chunk.filterIsInstance<AttachmentRecord>().takeIf { it.isNotEmpty() }?.let { db.attachments().upsertAll(it) }
+                chunk.filterIsInstance<NoteMemberRecord>().takeIf { it.isNotEmpty() }?.let { db.noteMembers().upsertAll(it) }
 
                 val stale = before.filter { (id, entry) -> after[id] != entry }.keys.toList()
                 val fresh = after.filter { (id, entry) -> before[id] != entry }.values.toList()
@@ -126,6 +128,7 @@ class LocalStore(
             "tag" -> db.tags().delete(id)
             "noteTag" -> db.noteTags().delete(id)
             "attachment" -> db.attachments().delete(id)
+            "noteMember" -> db.noteMembers().delete(id)
         }
         db.outbox().deleteFor(entity, id)
     }
@@ -139,6 +142,7 @@ class LocalStore(
             db.search().deleteNotes(ids)
             db.blocks().deleteForNotes(ids)
             db.attachments().deleteForNotes(ids)
+            db.noteMembers().deleteForNotes(ids)
             db.notes().deleteAll(ids)
         }
     }

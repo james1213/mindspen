@@ -1,6 +1,6 @@
 import Dexie, { type EntityTable, type Table } from 'dexie';
 import type {
-  AttachmentRecord, BlockRecord, Entity, NoteRecord, NoteTagRecord, NotebookMemberRecord, NotebookRecord,
+  AttachmentRecord, BlockRecord, Entity, NoteMemberRecord, NoteRecord, NoteTagRecord, NotebookMemberRecord, NotebookRecord,
   OutboxEntry, TagRecord,
 } from './records';
 
@@ -38,6 +38,7 @@ export class AppDb extends Dexie {
   tags!: EntityTable<TagRecord, 'id'>;
   noteTags!: EntityTable<NoteTagRecord, 'id'>;
   attachments!: EntityTable<AttachmentRecord, 'id'>;
+  noteMembers!: EntityTable<NoteMemberRecord, 'id'>;
   outbox!: EntityTable<OutboxEntry, 'opId'>;
   search!: EntityTable<SearchEntry, 'blockId'>;
   meta!: EntityTable<MetaEntry, 'key'>;
@@ -60,6 +61,8 @@ export class AppDb extends Dexie {
     });
     // 0.2: zdjęcia i załączniki
     this.version(2).stores({ files: 'sha256', uploads: 'sha256' });
+    // 0.9.15: udostępnianie pojedynczych notatek
+    this.version(3).stores({ noteMembers: 'id, noteId, userId' });
   }
 
   /** Tabela dla rodzaju rekordu. */
@@ -72,6 +75,7 @@ export class AppDb extends Dexie {
       tag: this.tags,
       noteTag: this.noteTags,
       attachment: this.attachments,
+      noteMember: this.noteMembers,
     };
     return map[entity] as unknown as Table<Record<string, unknown>, string>;
   }
@@ -79,7 +83,7 @@ export class AppDb extends Dexie {
   /** Wszystkie tabele z danymi synchronizacji (do transakcji). */
   get syncTables(): Table[] {
     return [
-      this.notebooks, this.members, this.notes, this.blocks, this.tags, this.noteTags, this.attachments,
+      this.notebooks, this.members, this.notes, this.blocks, this.tags, this.noteTags, this.attachments, this.noteMembers,
       this.outbox, this.search, this.meta, this.uploads,
     ];
   }

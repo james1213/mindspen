@@ -34,14 +34,26 @@ public interface RecordStore {
     /** Żywe rekordy notebookMember danego użytkownika. */
     List<StoredRecord> membershipsOf(UUID userId);
 
+    /** Rola nadana na pojedynczą notatkę (z żywego rekordu noteMember). */
+    Optional<String> noteRole(UUID noteId, UUID userId);
+
+    /** Użytkownicy z dostępem nadanym na tę notatkę. */
+    Set<UUID> noteMemberIds(UUID noteId);
+
+    /** Żywe rekordy noteMember danego użytkownika. */
+    List<StoredRecord> noteMembershipsOf(UUID userId);
+
+    /** Nadaje nowy seq (bez nowej wersji) notatce, jej treści i członkom — kto właśnie dostał dostęp, pobierze je w zwykłym pull. */
+    void resendNote(UUID noteId);
+
     /**
-     * Żywe rekordy podrzędne: notatka → block, attachment, noteTag; tag → noteTag;
+     * Żywe rekordy podrzędne: notatka → block, attachment, noteTag, noteMember; tag → noteTag;
      * notatnik → notebookMember.
      */
     List<StoredRecord> liveChildren(EntityType parentEntity, UUID parentId);
 
     /**
-     * Przenosi żywe bloki i załączniki notatki do notatnika: nowy seq (kolejno po encji i id), bez nowej wersji.
+     * Przenosi żywe bloki, załączniki i członków notatki do notatnika: nowy seq (kolejno po encji i id), bez nowej wersji.
      * Zbiorczo — przy usuwaniu dużego notatnika to dziesiątki tysięcy rekordów.
      */
     void moveNoteContent(UUID noteId, UUID notebookId);

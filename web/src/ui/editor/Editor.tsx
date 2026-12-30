@@ -3,9 +3,11 @@ import { useEffect, useRef, useState, useSyncExternalStore, type DragEvent, type
 import { db, repo } from '../../container';
 import { openExternal } from '../../platform';
 import { useShortcuts, withShortcut } from '../../shortcuts';
-import type { NotebookItem } from '../../data/notesRepo';
+import type { NoteAccess, NotebookItem } from '../../data/notesRepo';
 import type { NoteRecord, ValueMarkType } from '../../data/records';
+import { ShareNoteDialog } from '../FamilyDialogs';
 import { Menu, Modal } from '../Modal';
+import { describeSharing, SharedBadge } from '../SharedBadge';
 import { importFile } from '../../data/attachments';
 import { addDraftSource } from '../../data/drafts';
 import type { BlockType, MarkType } from '../../data/records';
@@ -46,11 +48,11 @@ export function Editor({ noteId, isNew, onBack, onTrashed, onMessage, onDeleted 
   const [model, setModel] = useState<EditorModel | null>(null);
   const note = useLiveQuery(() => repo.note(noteId).then((n) => n ?? null), [noteId]);
   const notebooks = useLiveQuery(() => repo.notebooks(), []);
+  const access = useLiveQuery(() => repo.noteAccess(noteId).then((a) => a ?? null), [noteId]);
   const notebook = note && notebooks?.find((n) => n.notebook.id === note.notebookId);
   const trashed = !!note && note.trashedAt !== null;
-  // Rola znana dopiero po wczytaniu notatki i notatników; do tego czasu nie tworzymy modelu
-  const readOnly = note === undefined || notebooks === undefined ? undefined
-    : trashed || (notebook?.role ?? 'viewer') === 'viewer';
+  // Uprawnienia znane dopiero po wczytaniu notatki i notatników; do tego czasu nie tworzymy modelu
+  const readOnly = note === undefined || notebooks === undefined || access === undefined ? undefined : trashed || !access?.edit;
 
   useEffect(() => {
     if (readOnly === undefined) return;
@@ -64,14 +66,15 @@ export function Editor({ noteId, isNew, onBack, onTrashed, onMessage, onDeleted 
     };
   }, [noteId, isNew, readOnly]);
 
-  // Notatka usunięta na innym urządzeniu (albo odebrano dostęp) — wracamy do listy
+  // Notatka usunięta na innym urządzeniu, odebrany dostęp albo właściciel wyrzucił ją do kosza — wracamy do listy
+  const gone = note === null || (trashed && !!access?.sharedWithMe);
   useEffect(() => {
-    if (note === null) onBack();
-  }, [note, onBack]);
+    if (gone) onBack();
+  }, [gone, onBack]);
 
-  if (!model || model.noteId !== noteId || !note || model.readOnly !== readOnly) return <div className="editor" />;
+  if (!model || model.noteId !== noteId || !note || !access || model.readOnly !== readOnly) return <div className="editor" />;
   return (
-    <EditorBody model={model} note={note} notebook={notebook ?? undefined} notebooks={notebooks ?? []} trashed={trashed}
+    <EditorBody model={model} note={note} access={access} notebook={notebook ?? undefined} notebooks={notebooks ?? []} trashed={trashed}
       onBack={onBack} onTrashed={onTrashed} onMessage={onMessage} onDeleted={onDeleted} />
   );
 }
@@ -79,14 +82,16 @@ export function Editor({ noteId, isNew, onBack, onTrashed, onMessage, onDeleted 
 interface BodyProps extends Pick<Props, 'onBack' | 'onTrashed' | 'onMessage' | 'onDeleted'> {
   model: EditorModel;
   note: NoteRecord;
+  access: NoteAccess;
   notebook: NotebookItem | undefined;
   notebooks: NotebookItem[];
   trashed: boolean;
 }
 
-function EditorBody({ model, note, notebook, notebooks, trashed, onBack, onTrashed, onMessage, onDeleted }: BodyProps) {
+function EditorBody({ model, note, access, notebook, notebooks, trashed, onBack, onTrashed, onMessage, onDeleted }: BodyProps) {
   const readOnly = model.readOnly;
   const [moveOpen, setMoveOpen] = useState(false);
+  const [sharing, setSharing] = useState(false);
   const [link, setLink] = useState<{ id: string; start: number; end: number; href: string } | null>(null);
   const [drop, setDrop] = useState<DropTarget | null>(null);
   const [mode, setMode] = useEditorMode();
@@ -102,7 +107,6 @@ function EditorBody({ model, note, notebook, notebooks, trashed, onBack, onTrash
     else if (start < end) setLink({ id, start, end, href: existing?.href ?? '' });
     else onMessage('Zaznacz tekst, który ma stać się linkiem.');
   };
-  const editable = notebook?.role !== 'viewer';
   const targets = notebooks.filter((n) => n.role !== 'viewer' && n.notebook.id !== note.notebookId);
   useSyncExternalStore(model.subscribe, model.getSnapshot);
   const fileInput = useRef<HTMLInputElement>(null);
@@ -217,11 +221,12 @@ function EditorBody({ model, note, notebook, notebooks, trashed, onBack, onTrash
         <div className="spacer" />
         {notebook && (
           <div className="picker">
-            <button type="button" className="notebook-chip" disabled={readOnly || targets.length === 0}
-              title={readOnly ? notebook.name : 'Przenieś do innego notatnika'} aria-haspopup="menu"
+            <button type="button" className="notebook-chip" disabled={readOnly || !access.manage || targets.length === 0}
+              title={readOnly || !access.manage ? notebook.name : 'Przenieś do innego notatnika'} aria-haspopup="menu"
               onClick={() => setMoveOpen(!moveOpen)}>
-              {notebook.notebook.kind === 'inbox' ? <InboxIcon size={15} /> : notebook.shared ? <UsersIcon size={15} /> : <NotebookIcon size={15} />}
+              {notebook.notebook.kind === 'inbox' ? <InboxIcon size={15} /> : <NotebookIcon size={15} />}
               <span>{notebook.name}</span>
+              {notebook.shared && <SharedBadge label="Notatnik udostępniony" />}
             </button>
             <Menu open={moveOpen} onClose={() => setMoveOpen(false)} align="right">
               <div className="menu-title">Przenieś do:</div>
@@ -233,7 +238,13 @@ function EditorBody({ model, note, notebook, notebooks, trashed, onBack, onTrash
             </Menu>
           </div>
         )}
-        {!readOnly && (
+        {!trashed && (access.share || access.sharing) && (
+          <ToolButton label={access.sharing ? describeSharing(access.sharing) : 'Udostępnij notatkę'} active={!!access.sharing}
+            onClick={() => setSharing(true)}>
+            <UsersIcon />
+          </ToolButton>
+        )}
+        {!readOnly && access.manage && (
           <>
             <ToolButton label={model.pinned ? 'Odepnij' : 'Przypnij na górze listy'} active={model.pinned}
               onClick={() => model.togglePin()}>
@@ -250,8 +261,8 @@ function EditorBody({ model, note, notebook, notebooks, trashed, onBack, onTrash
       </header>
       {trashed && (
         <div className="banner">
-          <span>Notatka jest w koszu{editable ? ' — usunie się na zawsze po 30 dniach.' : '.'}</span>
-          {editable && (
+          <span>Notatka jest w koszu{access.manage ? ' — usunie się na zawsze po 30 dniach.' : '.'}</span>
+          {access.manage && (
             <>
               <button type="button" className="text-button" onClick={() => void repo.restoreFromTrash(note.id)}>
                 <RestoreIcon size={16} /> Przywróć
@@ -264,7 +275,10 @@ function EditorBody({ model, note, notebook, notebooks, trashed, onBack, onTrash
         </div>
       )}
       {!trashed && readOnly && (
-        <div className="banner">Tylko do odczytu — możesz czytać notatki z notatnika „{notebook?.name}”, ale nie zmieniać.</div>
+        <div className="banner">
+          {access.sharedWithMe ? `Tylko do odczytu — tę notatkę udostępnia Ci ${access.sharing!.ownerName}.`
+            : `Tylko do odczytu — możesz czytać notatki z notatnika „${notebook?.name}”, ale nie zmieniać.`}
+        </div>
       )}
       <div
         className={`editor-scroll${dragging ? ' dragging' : ''}`}
@@ -320,6 +334,14 @@ function EditorBody({ model, note, notebook, notebooks, trashed, onBack, onTrash
           <div className={`note-end${readOnly ? ' read-only' : ''}`} onClick={() => model.focusEnd()} />
         </article>
       </div>
+      {sharing && (
+        <ShareNoteDialog note={note} title={note.title || model.blocks.find((b) => b.text.trim())?.text.trim() || 'Bez tytułu'}
+          access={access} notebook={notebook} onClose={() => setSharing(false)}
+          onLeft={() => {
+            setSharing(false);
+            onBack();
+          }} />
+      )}
       {link && (
         <LinkDialog initial={link.href} onClose={() => setLink(null)}
           onSave={(href) => model.setLink(link.id, link.start, link.end, href)} />

@@ -37,11 +37,12 @@ public class SyncController {
                        @RequestParam(defaultValue = "0") long cursor,
                        @RequestParam(defaultValue = "500") int limit,
                        @RequestParam(required = false) UUID notebookId,
-                       @RequestParam(defaultValue = "false") boolean countRemaining) {
+                       @RequestParam(defaultValue = "false") boolean countRemaining,
+                       @RequestParam(defaultValue = "false") boolean noteSharing) {
         if (cursor < 0 || limit < 1 || limit > 1000) {
             throw ApiException.badRequest("validation_failed", "cursor >= 0, limit 1–1000");
         }
-        return sync.changes(Caller.from(jwt), cursor, limit, notebookId, countRemaining);
+        return sync.changes(Caller.from(jwt), cursor, limit, notebookId, countRemaining, noteSharing);
     }
 
     @PostMapping("/push")

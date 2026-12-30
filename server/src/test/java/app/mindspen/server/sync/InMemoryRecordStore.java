@@ -90,10 +90,39 @@ public class InMemoryRecordStore implements RecordStore {
                 .map(StoredRecord::copy).toList();
     }
 
+    private Stream<StoredRecord> liveNoteMembers() {
+        return live().filter(r -> r.entity == EntityType.NOTE_MEMBER);
+    }
+
+    @Override
+    public Optional<String> noteRole(UUID noteId, UUID userId) {
+        return liveNoteMembers().filter(r -> noteId.equals(r.noteId()) && userId.equals(r.uuid("userId"))).map(r -> r.string("role")).findFirst();
+    }
+
+    @Override
+    public Set<UUID> noteMemberIds(UUID noteId) {
+        return liveNoteMembers().filter(r -> noteId.equals(r.noteId())).map(r -> r.uuid("userId")).collect(Collectors.toSet());
+    }
+
+    @Override
+    public List<StoredRecord> noteMembershipsOf(UUID userId) {
+        return liveNoteMembers().filter(r -> userId.equals(r.uuid("userId"))).map(StoredRecord::copy).toList();
+    }
+
+    @Override
+    public void resendNote(UUID noteId) {
+        live().filter(r -> r.entity == EntityType.NOTE ? r.id.equals(noteId) : r.entity != EntityType.NOTE_TAG && noteId.equals(r.noteId()))
+                .map(StoredRecord::copy).sorted(BY_ENTITY_AND_ID).forEach(r -> {
+                    r.seq = nextSeq();
+                    update(r);
+                });
+    }
+
     @Override
     public List<StoredRecord> liveChildren(EntityType parentEntity, UUID parentId) {
         return live().filter(r -> switch (parentEntity) {
-            case NOTE -> (r.entity == EntityType.BLOCK || r.entity == EntityType.ATTACHMENT || r.entity == EntityType.NOTE_TAG)
+            case NOTE -> (r.entity == EntityType.BLOCK || r.entity == EntityType.ATTACHMENT || r.entity == EntityType.NOTE_TAG
+                    || r.entity == EntityType.NOTE_MEMBER)
                     && parentId.equals(r.noteId());
             case TAG -> r.entity == EntityType.NOTE_TAG && parentId.equals(r.uuid("tagId"));
             case NOTEBOOK -> r.entity == EntityType.NOTEBOOK_MEMBER && parentId.equals(r.uuid("notebookId"));

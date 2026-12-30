@@ -170,7 +170,7 @@ export const syncApi: SyncApi = {
     if (!res.ok) throw await toError(res);
   },
   async changes(cursor, notebookId, countRemaining) {
-    const r = await api.GET('/sync/changes', { params: { query: { cursor, limit: 500, notebookId, countRemaining } } });
+    const r = await api.GET('/sync/changes', { params: { query: { cursor, limit: 500, notebookId, countRemaining, noteSharing: true } } });
     return unwrap(r) as unknown as Awaited<ReturnType<SyncApi['changes']>>;
   },
 };

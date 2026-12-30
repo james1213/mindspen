@@ -36,9 +36,26 @@ data class NotebookItem(
     val canEdit get() = role != Role.VIEWER
 }
 
-/** Co pokazuje lista: wszystkie notatki, jeden notatnik albo kosz. */
+/** Co wolno mi zrobić z notatką: suma roli w notatniku i dostępu do samej notatki. */
+data class NoteAccess(
+    /** Zmieniać treść i tytuł. */
+    val edit: Boolean = false,
+    /** Przenosić, przypinać, wyrzucać do kosza (tylko przez notatnik). */
+    val manage: Boolean = false,
+    /** Udostępniać (właściciel notatnika). */
+    val share: Boolean = false,
+    /** Komu udostępniono samą notatkę. */
+    val sharedWith: List<String> = emptyList(),
+    /** Kto udostępnił ją mnie. */
+    val sharedBy: String? = null,
+    /** Widzę ją tylko dlatego, że ktoś mi ją udostępnił — jej notatnika nie znam. */
+    val sharedWithMe: Boolean = false,
+)
+
+/** Co pokazuje lista: wszystkie notatki, udostępnione mi pojedynczo, jeden notatnik albo kosz. */
 sealed interface NoteFilter {
     data object All : NoteFilter
+    data object Shared : NoteFilter
     data class Notebook(val id: String) : NoteFilter
     data object Trash : NoteFilter
 }
@@ -71,13 +88,16 @@ class NotesRepository(
 
     fun observeNotes(query: String, filter: NoteFilter = NoteFilter.All): Flow<List<NoteListItem>> {
         val words = searchWords(query)
+        val me = userId().orEmpty()
         return when (filter) {
             NoteFilter.Trash ->
-                if (words.isEmpty()) db.notes().observeTrash() else db.notes().observeSearch(noteSearchQuery(words, trash = true))
+                if (words.isEmpty()) db.notes().observeTrash(me) else db.notes().observeSearch(noteSearchQuery(words, me, trash = true))
+            NoteFilter.Shared ->
+                if (words.isEmpty()) db.notes().observeSharedWithMe(me) else db.notes().observeSearch(noteSearchQuery(words, me, sharedWithMe = true))
             else -> {
                 val notebookId = (filter as? NoteFilter.Notebook)?.id
-                val list = if (words.isEmpty()) db.notes().observeList(notebookId)
-                else db.notes().observeSearch(noteSearchQuery(words, notebookId))
+                val list = if (words.isEmpty()) db.notes().observeList(me, notebookId)
+                else db.notes().observeSearch(noteSearchQuery(words, me, notebookId))
                 // W jednym notatniku jego nazwa przy każdej notatce nic nie mówi
                 if (notebookId == null) list else list.map { items -> items.map { it.copy(notebookName = null) } }
             }
@@ -104,11 +124,24 @@ class NotesRepository(
             }.sortedWith(compareBy<NotebookItem> { !it.isInbox }.thenComparator { a, b -> collator.compare(a.name, b.name) })
         }
 
-    /** Notatka tylko do czytania: rola „viewer” w jej notatniku albo notatka w koszu. */
-    fun observeReadOnly(noteId: String): Flow<Boolean> =
-        combine(db.notes().observe(noteId), observeNotebooks()) { note, notebooks ->
-            note == null || note.trashedAt != null || notebooks.firstOrNull { it.notebook.id == note.notebookId }?.canEdit != true
+    /** Czy ktoś udostępnił mi pojedyncze notatki (widok „Udostępnione mi”). */
+    fun observeAnySharedWithMe(): Flow<Boolean> = db.notes().observeAnySharedWithMe(userId().orEmpty())
+
+    fun observeAccess(noteId: String): Flow<NoteAccess> =
+        combine(db.notes().observe(noteId), observeNotebooks(), db.noteMembers().observeForNote(noteId)) { note, notebooks, members ->
+            val role = notebooks.firstOrNull { it.notebook.id == note?.notebookId }?.role
+            val mine = members.firstOrNull { it.userId == userId() }
+            val manage = role == Role.OWNER || role == Role.EDITOR
+            NoteAccess(
+                edit = manage || mine?.role == "editor", manage = manage, share = role == Role.OWNER,
+                sharedWith = members.map { it.displayName }, sharedBy = mine?.ownerName,
+                sharedWithMe = role == null && mine != null,
+            )
         }
+
+    /** Notatka tylko do czytania: nie mam prawa jej zmieniać albo jest w koszu. */
+    fun observeReadOnly(noteId: String): Flow<Boolean> =
+        combine(db.notes().observe(noteId), observeAccess(noteId)) { note, access -> note == null || note.trashedAt != null || !access.edit }
 
     suspend fun createNotebook(name: String, icon: String? = null): String {
         val id = Ids.v7()

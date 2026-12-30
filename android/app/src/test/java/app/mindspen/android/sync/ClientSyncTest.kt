@@ -462,6 +462,101 @@ class ClientSyncTest {
         assertEquals(listOf(a), notes.observeNotes("babci").first().map { it.note.id })
     }
 
+    private val sharedNote = "0190a000-0000-7000-8002-0000000000f1"
+    private val foreignInbox = "0190a000-0000-7000-8001-0000000000f0"
+
+    private fun serverRecord(id: String, entity: String, vararg extra: Pair<String, Any?>) = obj(
+        "id" to id, "entity" to entity, "version" to 1, "createdAt" to "2026-12-01T00:00:00Z", "createdBy" to "anna",
+        "updatedAt" to "2026-12-01T00:00:00Z", "updatedBy" to "anna", "deleted" to false, *extra,
+    )
+
+    private fun member(role: String, vararg extra: Pair<String, Any?>) = JsonObject(
+        serverRecord("nm1", "noteMember", "noteId" to sharedNote, "userId" to me, "role" to role, "displayName" to "Ja", "ownerName" to "Anna") + obj(*extra),
+    )
+
+    /** Serwer wysyła dostęp, notatkę i jej linię — bez notatnika, do którego nie należę. */
+    private fun shareWithMe(role: String) {
+        server.serverWrite(member(role))
+        server.serverWrite(serverRecord(sharedNote, "note", "notebookId" to foreignInbox, "title" to "Przepis", "pinned" to false,
+            "trashedAt" to null, "editedAt" to "2026-12-01T00:00:00Z"))
+        server.serverWrite(serverRecord("nb1", "block", "noteId" to sharedNote, "position" to "a0", "type" to "paragraph", "text" to "Mąka",
+            "marks" to kotlinx.serialization.json.JsonArray(emptyList()), "contentVersion" to 1))
+    }
+
+    @Test
+    fun noteSharedWithMeIsListedAndFollowsItsRole() = runTest {
+        val own = notes.createNote("moja")
+        assertEquals(false, notes.observeAnySharedWithMe().first())
+        shareWithMe("viewer")
+        engine.sync()
+        assertEquals(setOf(own, sharedNote), notes.observeNotes("").first().map { it.note.id }.toSet())
+        val item = notes.observeNotes("", NoteFilter.Shared).first().single()
+        assertEquals(listOf("Przepis", "Anna"), listOf(item.heading, item.sharedBy))
+        assertEquals(true, notes.observeAnySharedWithMe().first())
+        assertEquals(listOf(sharedNote), notes.observeNotes("maka", NoteFilter.Shared).first().map { it.note.id })
+        assertEquals(listOf(sharedNote), notes.observeNotes("maka").first().map { it.note.id })
+        assertTrue(notes.observeReadOnly(sharedNote).first())
+
+        server.serverWrite(member("editor", "version" to 2))
+        engine.sync()
+        val access = notes.observeAccess(sharedNote).first()
+        assertEquals(listOf(true, false, false, true), listOf(access.edit, access.manage, access.share, access.sharedWithMe))
+        assertEquals(0, notes.moveManyToTrash(listOf(sharedNote))) // kosz to sprawa właściciela
+        notes.updateText(sharedNote, "nb1", "Mąka pszenna", emptyList())
+        engine.sync()
+        assertEquals("Mąka pszenna", server.records["block:nb1"]!!["text"]!!.jsonPrimitive.content)
+
+        // Właściciel wyrzucił ją do kosza: u mnie znika, także z kosza
+        server.serverWrite(JsonObject(server.records["note:$sharedNote"]!! + obj("trashedAt" to "2026-12-02T00:00:00Z", "version" to 9)))
+        engine.sync()
+        assertEquals(listOf(own), notes.observeNotes("").first().map { it.note.id })
+        assertTrue(notes.observeNotes("", NoteFilter.Trash).first().isEmpty())
+        assertTrue(notes.observeNotes("maka", NoteFilter.Trash).first().isEmpty())
+        assertEquals(0, notes.emptyTrash())
+    }
+
+    @Test
+    fun takingAccessBackRemovesTheNoteUnlessItIsInMyNotebook() = runTest {
+        shareWithMe("editor")
+        engine.sync()
+        server.serverWrite(member("editor", "version" to 2, "deleted" to true))
+        engine.sync()
+        assertTrue(notes.observeNotes("").first().isEmpty())
+        assertNull(db.blocks().get("nb1"))
+        assertNull(db.noteMembers().get("nm1"))
+
+        // Ta sama notatka widoczna przez notatnik zostaje, gdy znika sam osobny dostęp
+        server.serverWrite(serverRecord(foreignInbox, "notebook", "kind" to "regular", "name" to "Rodzina", "icon" to null, "ownerId" to "anna"))
+        server.serverWrite(serverRecord("m9", "notebookMember", "notebookId" to foreignInbox, "userId" to me, "role" to "editor", "displayName" to "Ja"))
+        shareWithMe("viewer")
+        engine.sync()
+        val access = notes.observeAccess(sharedNote).first()
+        assertEquals(listOf(true, true, false), listOf(access.edit, access.manage, access.sharedWithMe))
+        assertTrue(notes.observeNotes("", NoteFilter.Shared).first().isEmpty())
+        server.serverWrite(member("viewer", "version" to 3, "deleted" to true))
+        engine.sync()
+        assertEquals(listOf(sharedNote), notes.observeNotes("").first().map { it.note.id })
+    }
+
+    @Test
+    fun myNoteShowsWhoItIsSharedWith() = runTest {
+        server.serverWrite(serverRecord(inbox, "notebook", "kind" to "inbox", "name" to "Skrzynka", "icon" to null, "ownerId" to me))
+        val id = notes.createNote("Lista")
+        engine.sync()
+        listOf("Bartek", "Celina").forEachIndexed { i, name ->
+            server.serverWrite(serverRecord("x$i", "noteMember", "noteId" to id, "userId" to "u$i", "role" to "viewer", "displayName" to name, "ownerName" to "Ja"))
+        }
+        engine.sync()
+        val access = notes.observeAccess(id).first()
+        assertEquals(listOf("Bartek", "Celina"), access.sharedWith)
+        assertEquals(listOf(true, false), listOf(access.share, access.sharedWithMe))
+        val item = notes.observeNotes("").first().single()
+        assertEquals(setOf("Bartek", "Celina"), item.sharedWith!!.split(", ").toSet())
+        assertNull(item.sharedBy)
+        notes.moveToTrash(id)
+        assertEquals(listOf(id), notes.observeNotes("", NoteFilter.Trash).first().map { it.note.id })
+    }
+
     @Test
     fun severalNotebooksAreDeletedTogether() = runTest {
         val (a, b, stays) = listOf("A", "B", "C").map { notes.createNotebook(it) }

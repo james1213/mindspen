@@ -388,6 +388,91 @@ describe('notatniki i kosz (0.3)', () => {
     expect(await repo.list('babci', { kind: 'trash' })).toEqual([]);
   });
 
+  describe('udostępniona pojedyncza notatka', () => {
+    const OTHER = '01900000-0000-7000-8000-00000000000c';
+    const NOTE = '01900000-0000-7000-8000-0000000000f1';
+    const FOREIGN_INBOX = '01900000-0000-7000-8000-0000000000f0';
+    const member = (role: string, extra: Json = {}) => meta('nm1', 'noteMember', { noteId: NOTE, userId: ME, role, displayName: 'Ja', ownerName: 'Anna', ...extra });
+    /** Serwer wysyła dostęp, notatkę i jej linię — bez notatnika, do którego nie należę. */
+    const shareWithMe = (role: string) => {
+      server.serverWrite(member(role));
+      server.serverWrite(meta(NOTE, 'note', { notebookId: FOREIGN_INBOX, title: 'Przepis', pinned: false, trashedAt: null, editedAt: '2026-12-01T00:00:00.000Z', createdBy: OTHER }));
+      server.serverWrite(meta('nb1', 'block', { noteId: NOTE, position: 'a0', type: 'paragraph', text: 'Mąka', marks: [], contentVersion: 1 }));
+    };
+
+    it('widać ją na liście i w „Udostępnionych mi”, a uprawnienia wynikają z roli', async () => {
+      const own = await repo.createNote('moja');
+      expect(await repo.hasNotesSharedWithMe()).toBe(false);
+      shareWithMe('viewer');
+      await engine.sync();
+      expect((await repo.list('')).map((i) => i.note.id).sort()).toEqual([own, NOTE].sort());
+      const [item] = await repo.list('', { kind: 'shared' });
+      expect(item).toMatchObject({ title: 'Przepis', sharing: { mine: 'viewer', ownerName: 'Anna' } });
+      expect(await repo.hasNotesSharedWithMe()).toBe(true);
+      expect((await repo.list('maka')).map((i) => i.note.id)).toEqual([NOTE]);
+      expect(await repo.noteAccess(NOTE)).toMatchObject({ edit: false, manage: false, share: false, sharedWithMe: true });
+
+      server.serverWrite(member('editor', { version: 2 }));
+      await engine.sync();
+      expect(await repo.noteAccess(NOTE)).toMatchObject({ edit: true, manage: false, share: false, sharedWithMe: true });
+      expect(await repo.moveManyToTrash([NOTE])).toBe(0); // kosz to sprawa właściciela
+      await repo.updateText(NOTE, 'nb1', 'Mąka pszenna', []);
+      await engine.sync();
+      expect(server.records.get('nb1')?.text).toBe('Mąka pszenna');
+      expect(Object.keys((server.pushes.at(-1)!.find((c) => c.entity === 'note')!).patch as Json)).toEqual(['editedAt']);
+
+      // Właściciel wyrzucił ją do kosza: u mnie znika, także z kosza; po przywróceniu wraca
+      server.serverWrite({ ...server.records.get(NOTE)!, trashedAt: '2026-12-02T00:00:00.000Z', version: 9 });
+      await engine.sync();
+      expect((await repo.list('')).map((i) => i.note.id)).toEqual([own]);
+      expect(await repo.list('', { kind: 'trash' })).toEqual([]);
+      expect(await repo.emptyTrash()).toBe(0);
+    });
+
+    it('odebrany dostęp usuwa notatkę razem z niewysłanymi zmianami; ponowny — przywraca', async () => {
+      shareWithMe('editor');
+      await engine.sync();
+      await repo.updateText(NOTE, 'nb1', 'dopisane offline', []);
+      server.reject = (c) => (c.id === 'nb1' || c.id === NOTE ? 'forbidden' : undefined);
+      server.serverWrite(member('editor', { version: 2, deleted: true }));
+      await engine.sync();
+      expect(await repo.list('')).toEqual([]);
+      expect([await db.blocks.count(), await db.noteMembers.count(), await db.outbox.count()]).toEqual([0, 0, 0]);
+      server.reject = () => undefined;
+      server.serverWrite(member('viewer', { version: 3 }));
+      server.serverWrite({ ...server.records.get(NOTE)! });
+      server.serverWrite({ ...server.records.get('nb1')! });
+      await engine.sync();
+      expect((await repo.list('')).map((i) => i.title)).toEqual(['Przepis']);
+      expect(await blockTexts(NOTE)).toEqual(['Mąka']);
+    });
+
+    it('gdy widzę ją też przez notatnik, odebranie osobnego dostępu niczego nie usuwa', async () => {
+      server.serverWrite(meta(FOREIGN_INBOX, 'notebook', { kind: 'regular', name: 'Rodzina', icon: null, ownerId: OTHER }));
+      server.serverWrite(meta('m9', 'notebookMember', { notebookId: FOREIGN_INBOX, userId: ME, role: 'editor', displayName: 'Ja' }));
+      shareWithMe('viewer');
+      await engine.sync();
+      expect(await repo.noteAccess(NOTE)).toMatchObject({ edit: true, manage: true, share: false, sharedWithMe: false });
+      expect(await repo.list('', { kind: 'shared' })).toEqual([]);
+      server.serverWrite(member('viewer', { version: 2, deleted: true }));
+      await engine.sync();
+      expect((await repo.list('')).map((i) => i.note.id)).toEqual([NOTE]);
+    });
+
+    it('moja notatka pokazuje, komu ją udostępniam', async () => {
+      const id = await repo.createNote('Lista');
+      await engine.sync();
+      for (const [i, name] of ['Bartek', 'Celina'].entries()) {
+        server.serverWrite(meta(`x${i}`, 'noteMember', { noteId: id, userId: `u${i}`, role: 'viewer', displayName: name, ownerName: 'Ja' }));
+      }
+      await engine.sync();
+      expect(await repo.noteAccess(id)).toMatchObject({ share: true, sharedWithMe: false, sharing: { people: ['Bartek', 'Celina'] } });
+      expect((await repo.list(''))[0].sharing?.mine).toBeUndefined();
+      await repo.moveToTrash(id);
+      expect((await repo.list('', { kind: 'trash' })).map((i) => i.note.id)).toEqual([id]);
+    });
+  });
+
   it('zmiana zrobiona w trakcie wysyłki nie ginie przy zbiorczym zapisie odpowiedzi', async () => {
     const id = await repo.createNote('pierwsza');
     await repo.createNote('druga');
@@ -455,7 +540,7 @@ describe('notatniki i kosz (0.3)', () => {
     await engine.pull();
     const nb = (await repo.notebooks()).find((n) => n.notebook.id === nbId)!;
     expect(nb).toMatchObject({ role: 'viewer', shared: true });
-    expect(await repo.noteRole(noteId)).toBe('viewer');
+    expect(await repo.noteAccess(noteId)).toMatchObject({ edit: false, manage: false, share: false, sharedWithMe: false });
     expect(await repo.emptyTrash(30)).toBe(0);
   });
 });

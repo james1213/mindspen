@@ -29,6 +29,11 @@ AGP 9.5, `minSdk` 26 (Android 8), `compileSdk` 37.1, Compose BOM 2026.12. Implem
   przycisk z nazwą notatnika u góry edytora.
 - **Wspólne notatniki rodzinne** (0.3): dodawanie osób po adresie e-mail, role „może edytować” / „tylko czyta”,
   zmiana roli, usunięcie dostępu, przekazanie notatnika. Notatki „tylko czyta” otwierają się bez możliwości zmian.
+- **Udostępnianie jednej notatki** (0.9.15): ikona osób u góry edytora; zasady jak w przeglądarce (web/README.md). Odbiorca ma
+  ją w „Wszystkie notatki” i w ☰ → „Udostępnione mi”, rezygnuje przez ikonę osób → „Usuń z moich notatek”. Gdy straci dostęp
+  przy otwartej notatce, edytor się zamyka. Wymaga serwera 0.9.2.
+- **Ikona udostępnienia** (0.9.15): przy wspólnych notatnikach (menu ☰, nazwa pod tytułem, przycisk w edytorze) i przy
+  notatkach udostępnionych pojedynczo.
 - **Zaproszenia z aplikacji** (0.3, administrator): menu → Zaproszenia — link do wysłania („Wyślij…”) albo
   skopiowania, lista, anulowanie.
 - **Kosz** (0.3): przytrzymanie notatki → „Przywróć” / „Usuń na zawsze”, „Opróżnij kosz” (⋮); notatka z kosza

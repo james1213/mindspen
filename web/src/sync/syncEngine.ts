@@ -241,11 +241,11 @@ export class SyncEngine {
       await this.store.tx(async () => {
         let content: Json[] = [];
         for (const rec of page.records) {
-          if (rec.entity !== 'notebookMember') {
+          if (rec.entity !== 'notebookMember' && rec.entity !== 'noteMember') {
             content.push(rec);
             continue;
           }
-          // Zmiana członkostwa może usunąć lokalnie cały notatnik — kolejność względem reszty ma znaczenie
+          // Zmiana członkostwa może usunąć lokalnie cały notatnik albo notatkę — kolejność względem reszty ma znaczenie
           await this.applyPulled(content);
           content = [];
           // Nowe członkostwo w cudzym notatniku — trzeba pobrać jego dotychczasową zawartość. Własny, nowo utworzony
@@ -342,6 +342,13 @@ export class SyncEngine {
       await this.store.delete(entity, id);
       return;
     }
+    if (entity === 'noteMember' && record.userId === this.myUserId() && record.deleted === true) {
+      // Odebrano mi dostęp do notatki — znika stąd, chyba że widzę ją przez notatnik
+      await this.store.delete(entity, id);
+      const note = await this.store.get('note', record.noteId as string);
+      if (note && !(await this.db.notebooks.get(note.notebookId as string))) await this.store.deleteNoteLocally(record.noteId as string);
+      return;
+    }
     const pending = await this.store.pendingFor(entity, id);
     if (!rebase && pending.length === 0) {
       // Ta wersja już tu jest (np. własna zmiana, którą serwer odesłał w pull) — bez ponownego zapisu
@@ -369,7 +376,7 @@ export class SyncEngine {
   private async resetLocal() {
     await this.store.tx(async () => {
       const keep = new Set((await this.db.outbox.toArray()).map((e) => `${e.entity}:${e.recordId}`));
-      const entities: Entity[] = ['notebook', 'notebookMember', 'note', 'block', 'tag', 'noteTag', 'attachment'];
+      const entities: Entity[] = ['notebook', 'notebookMember', 'note', 'block', 'tag', 'noteTag', 'attachment', 'noteMember'];
       for (const entity of entities) {
         const table = this.db.table_(entity);
         const ids = (await table.toCollection().primaryKeys()).filter((id) => !keep.has(`${entity}:${id}`));

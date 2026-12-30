@@ -39,6 +39,33 @@ export interface NoteListItem {
   preview: string;
   /** Nazwa notatnika (pokazywana w widoku „Wszystkie notatki”, gdy to nie Skrzynka). */
   notebookName?: string;
+  /** Notatnik z `notebookName` jest udostępniony. */
+  notebookShared?: boolean;
+  /** Notatka udostępniona pojedynczo. */
+  sharing?: NoteSharing;
+}
+
+/** Kto ma dostęp do pojedynczej notatki (poza osobami z notatnika). */
+export interface NoteSharing {
+  /** Moja rola, gdy to mnie ktoś ją udostępnił. */
+  mine?: 'editor' | 'viewer';
+  /** Kto udostępnił. */
+  ownerName: string;
+  /** Komu. */
+  people: string[];
+}
+
+/** Co wolno mi zrobić z notatką: suma roli w notatniku i dostępu do samej notatki. */
+export interface NoteAccess {
+  /** Zmieniać treść i tytuł. */
+  edit: boolean;
+  /** Przenosić, przypinać, wyrzucać do kosza (tylko przez notatnik). */
+  manage: boolean;
+  /** Udostępniać (właściciel notatnika). */
+  share: boolean;
+  sharing?: NoteSharing;
+  /** Widzę ją tylko dlatego, że ktoś mi ją udostępnił — jej notatnika nie znam. */
+  sharedWithMe: boolean;
 }
 
 export type Role = 'owner' | 'editor' | 'viewer';
@@ -53,8 +80,8 @@ export interface NotebookItem {
   synced: boolean;
 }
 
-/** Co pokazuje lista: wszystkie notatki, jeden notatnik albo kosz. */
-export type NoteFilter = { kind: 'all' } | { kind: 'notebook'; id: string } | { kind: 'trash' };
+/** Co pokazuje lista: wszystkie notatki, udostępnione mi pojedynczo, jeden notatnik albo kosz. */
+export type NoteFilter = { kind: 'all' } | { kind: 'shared' } | { kind: 'notebook'; id: string } | { kind: 'trash' };
 
 /** Notatki dłużej w koszu klient usuwa na zawsze (api/README.md, rozdział 3). */
 export const TRASH_DAYS = 30;
@@ -134,11 +161,31 @@ export class NotesRepo {
       a.name.localeCompare(b.name, 'pl', { sensitivity: 'base' }));
   }
 
-  /** Moja rola w notatniku notatki (viewer — tylko czytanie). */
-  async noteRole(noteId: string): Promise<Role | undefined> {
-    const note = await this.db.notes.get(noteId);
+  /** Notatki udostępnione pojedynczo: komu i przez kogo. */
+  private async noteSharing(noteId?: string): Promise<Map<string, NoteSharing>> {
+    const me = this.userId();
+    const out = new Map<string, NoteSharing>();
+    const members = noteId ? this.db.noteMembers.where('noteId').equals(noteId) : this.db.noteMembers.toCollection();
+    for (const m of await members.filter((m) => !m.deleted).toArray()) {
+      const entry = out.get(m.noteId) ?? { ownerName: m.ownerName, people: [] };
+      entry.people.push(m.displayName);
+      if (m.userId === me) entry.mine = m.role;
+      out.set(m.noteId, entry);
+    }
+    return out;
+  }
+
+  /** Co wolno mi zrobić z notatką; undefined — nie ma takiej notatki. */
+  async noteAccess(noteId: string): Promise<NoteAccess | undefined> {
+    const note = await this.note(noteId);
     if (!note) return undefined;
-    return (await this.notebooks()).find((n) => n.notebook.id === note.notebookId)?.role ?? 'viewer';
+    const role = (await this.notebooks()).find((n) => n.notebook.id === note.notebookId)?.role;
+    const sharing = (await this.noteSharing(noteId)).get(noteId);
+    const manage = role === 'owner' || role === 'editor';
+    return {
+      edit: manage || sharing?.mine === 'editor', manage, share: role === 'owner', sharing,
+      sharedWithMe: role === undefined && sharing?.mine !== undefined,
+    };
   }
 
   async createNotebook(name: string, icon: string | null = null): Promise<string> {
@@ -201,6 +248,16 @@ export class NotesRepo {
 
   // ------------------------------------------------------------------ lista
 
+  /** Czy ktoś udostępnił mi pojedyncze notatki (widok „Udostępnione mi”). */
+  async hasNotesSharedWithMe(): Promise<boolean> {
+    const me = this.userId();
+    if (!me) return false;
+    const ids = (await this.db.noteMembers.where('userId').equals(me).filter((m) => !m.deleted).toArray()).map((m) => m.noteId);
+    const notes = (await this.db.notes.bulkGet(ids)).filter((n) => n && !n.deleted && n.trashedAt === null);
+    const known = new Set(await this.db.notebooks.toCollection().primaryKeys());
+    return notes.some((n) => !known.has(n!.notebookId));
+  }
+
   /**
    * Lista notatek z tytułem i podglądem; `query` — wyszukiwanie po prefiksach słów, bez polskich znaków.
    * Kosz: od ostatnio usuniętych.
@@ -209,9 +266,13 @@ export class NotesRepo {
     let notes: NoteRecord[];
     const q = words(query);
     const trash = filter.kind === 'trash';
+    const notebooks = new Map((await this.notebooks()).map((n) => [n.notebook.id, n]));
+    const sharing = await this.noteSharing();
+    const sharedWithMe = (n: NoteRecord) => sharing.get(n.id)?.mine !== undefined && !notebooks.has(n.notebookId);
     const visible = (n: NoteRecord) =>
-      !n.deleted && (trash ? n.trashedAt !== null : n.trashedAt === null) &&
-      (filter.kind !== 'notebook' || n.notebookId === filter.id);
+      !n.deleted && (trash ? n.trashedAt !== null && !sharedWithMe(n) : n.trashedAt === null) && // kosz to sprawa właściciela
+      (filter.kind !== 'notebook' || n.notebookId === filter.id) &&
+      (filter.kind !== 'shared' || sharedWithMe(n));
     if (q.length === 0) {
       notes = await this.db.notes.filter(visible).toArray();
     } else {
@@ -227,14 +288,16 @@ export class NotesRepo {
     }
     if (trash) notes.sort((a, b) => (a.trashedAt! < b.trashedAt! ? 1 : a.trashedAt! > b.trashedAt! ? -1 : 0));
     else notes.sort(byListOrder);
-    const names = new Map((await this.notebooks()).filter((n) => n.notebook.kind !== 'inbox').map((n) => [n.notebook.id, n.name]));
-    const notebookName = (note: NoteRecord) => (filter.kind === 'notebook' ? undefined : names.get(note.notebookId));
+    const notebookOf = (note: NoteRecord) => {
+      const nb = filter.kind === 'notebook' ? undefined : notebooks.get(note.notebookId);
+      return nb && nb.notebook.kind !== 'inbox' ? { notebookName: nb.name, notebookShared: nb.shared } : {};
+    };
     // Odczyt całej tabeli linii (tani `count`): lista na żywo (useLiveQuery) odświeża się po zmianie dowolnej linii,
     // także gdy podglądy biorą się z pamięci podręcznej
     await this.db.blocks.count();
     return Promise.all(notes.map(async (note) => {
       const { title, preview } = await this.summary(note);
-      return { note, title, preview, notebookName: notebookName(note) };
+      return { note, title, preview, ...notebookOf(note), sharing: sharing.get(note.id) };
     }));
   }
 

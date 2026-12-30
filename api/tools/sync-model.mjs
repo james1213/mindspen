@@ -13,6 +13,7 @@ export const ENTITY_FIELDS = {
   tag: ['ownerId', 'name'],
   noteTag: ['ownerId', 'noteId', 'tagId'],
   attachment: ['noteId', 'sha256', 'mimeType', 'fileName', 'size', 'width', 'height', 'thumbnailSha256'],
+  noteMember: ['noteId', 'userId', 'role', 'displayName', 'ownerName'],
 };
 const META_FIELDS = ['version', 'seq', 'createdAt', 'createdBy', 'updatedAt', 'updatedBy', 'deleted'];
 
@@ -37,6 +38,9 @@ const IMMUTABLE = {
   noteTag: ['noteId', 'tagId'],
   attachment: ['noteId', 'sha256', 'mimeType', 'fileName', 'size', 'width', 'height', 'thumbnailSha256'],
 };
+
+// Pola notatki, które może zmieniać osoba z dostępem tylko do niej (rola „editor”). Notatnik, kosz i przypięcie są właściciela.
+const SHARED_NOTE_FIELDS = ['title', 'editedAt'];
 
 const CONTENT_FIELDS = ['text', 'marks'];
 
@@ -80,6 +84,8 @@ const REQUIRED_ON_CREATE = {
 
 export const notebookMemberId = (notebookId, userId) =>
   nameUuid(`notebook-member:${notebookId.toLowerCase()}:${userId.toLowerCase()}`);
+
+export const noteMemberId = (noteId, userId) => nameUuid(`note-member:${noteId.toLowerCase()}:${userId.toLowerCase()}`);
 
 const clone = (x) => structuredClone(x);
 const deepEqual = (a, b) => JSON.stringify(a) === JSON.stringify(b);
@@ -130,20 +136,35 @@ export class SyncServer {
       case 'notebookMember': return rec.notebookId;
       case 'note': return rec.notebookId;
       case 'block':
-      case 'attachment': return this.get('note', rec.noteId)?.notebookId ?? undefined;
+      case 'attachment':
+      case 'noteMember': return this.get('note', rec.noteId)?.notebookId ?? undefined;
       default: return null;
     }
+  }
+
+  /** Rola nadana na pojedynczą notatkę (rekord noteMember). */
+  noteRole(userId, noteId) {
+    for (const r of this.records.values()) {
+      if (r.entity === 'noteMember' && !r.deleted && r.noteId === noteId && r.userId === userId) return r.role;
+    }
+    return null;
   }
 
   canRead(userId, entity, rec) {
     const nb = this.notebookOf(entity, rec);
     if (nb === null) return rec.ownerId === userId;
+    if (['note', 'block', 'attachment'].includes(entity) && this.noteRole(userId, rec.noteId ?? rec.id) !== null) return true;
     return nb !== undefined && this.role(userId, nb) !== null;
   }
 
   canEditIn(userId, notebookId) {
     const role = this.role(userId, notebookId);
     return role === 'owner' || role === 'editor';
+  }
+
+  /** Pisanie w notatce: przez rolę w notatniku albo na samą notatkę. */
+  canEditNote(userId, note) {
+    return this.canEditIn(userId, note.notebookId) || this.noteRole(userId, note.id) === 'editor';
   }
 
   // ------------------------------------------------------------------ zapis
@@ -189,26 +210,27 @@ export class SyncServer {
    */
   afterNoteMove(note, oldNotebookId) {
     const children = [...this.records.values()]
-      .filter((r) => ['block', 'attachment'].includes(r.entity) && !r.deleted && r.noteId === note.id)
+      .filter((r) => ['block', 'attachment', 'noteMember'].includes(r.entity) && !r.deleted && r.noteId === note.id)
       .sort((a, b) => (a.entity + a.id < b.entity + b.id ? -1 : 1));
     for (const c of children) c.seq = this.nextSeq();
-    const keep = this.members(note.notebookId);
+    // Osoby z dostępem do samej notatki zachowują go bez względu na notatnik
+    const keep = new Set([...this.members(note.notebookId), ...children.filter((c) => c.entity === 'noteMember').map((c) => c.userId)]);
     const lost = [...this.members(oldNotebookId)].filter((u) => !keep.has(u)).sort();
     for (const userId of lost) {
-      for (const r of [note, ...children]) {
+      for (const r of [note, ...children.filter((c) => c.entity !== 'noteMember')]) {
         this.revocations.push({ seq: this.nextSeq(), userId, entity: r.entity, id: r.id });
       }
     }
   }
 
-  /** Trwałe usunięcie z kaskadą: notatka -> bloki, załączniki, noteTag; tag -> noteTag; notatnik -> członkostwa. */
+  /** Trwałe usunięcie z kaskadą: notatka -> bloki, załączniki, noteTag, noteMember; tag -> noteTag; notatnik -> członkostwa. */
   markDeleted(entity, rec, userId) {
     rec.deleted = true;
     this.touch(rec, userId);
     const children = [];
     for (const r of this.records.values()) {
       if (r.deleted) continue;
-      if (entity === 'note' && ['block', 'attachment', 'noteTag'].includes(r.entity) && r.noteId === rec.id) children.push(r);
+      if (entity === 'note' && ['block', 'attachment', 'noteTag', 'noteMember'].includes(r.entity) && r.noteId === rec.id) children.push(r);
       if (entity === 'tag' && r.entity === 'noteTag' && r.tagId === rec.id) children.push(r);
       if (entity === 'notebook' && r.entity === 'notebookMember' && r.notebookId === rec.id) children.push(r);
     }
@@ -348,7 +370,7 @@ export class SyncServer {
         const note = this.get('note', fields.noteId);
         if (!note) return reject('parent_not_found');
         if (note.deleted) return reject('parent_deleted');
-        if (!this.canEditIn(userId, note.notebookId)) return reject('forbidden');
+        if (!this.canEditNote(userId, note)) return reject('forbidden');
         return ok(this.insert(entity, fields, userId, createdAt));
       }
       case 'tag':
@@ -375,7 +397,10 @@ export class SyncServer {
         if (rec.kind === 'inbox' && patch.deleted === true) return 'forbidden';
         return null;
       case 'note': {
-        if (!this.canEditIn(userId, rec.notebookId)) return 'forbidden';
+        if (!this.canEditIn(userId, rec.notebookId)) {
+          const allowed = this.noteRole(userId, rec.id) === 'editor' && Object.keys(patch).every((f) => SHARED_NOTE_FIELDS.includes(f));
+          return allowed ? null : 'forbidden';
+        }
         if ('notebookId' in patch && patch.notebookId !== rec.notebookId) {
           const target = this.get('notebook', patch.notebookId);
           if (!target) return 'parent_not_found';
@@ -387,7 +412,7 @@ export class SyncServer {
       case 'block':
       case 'attachment': {
         const note = this.get('note', rec.noteId);
-        if (!note || !this.canEditIn(userId, note.notebookId)) return 'forbidden';
+        if (!note || !this.canEditNote(userId, note)) return 'forbidden';
         if (note.deleted) return 'parent_deleted';
         return null;
       }

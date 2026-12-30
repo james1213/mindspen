@@ -24,6 +24,7 @@ import { ImportDialog } from './ImportDialog';
 import { ChangePasswordDialog, UsersDialog } from './PasswordDialogs';
 import { SendProgress, worthShowingProgress } from './SendProgress';
 import { ScrollTopButton } from './ScrollTopButton';
+import { describeSharing, SharedBadge } from './SharedBadge';
 import { ShortcutsDialog } from './ShortcutsDialog';
 import { ThemeDialog } from './ThemeDialog';
 
@@ -67,6 +68,7 @@ export function NotesList({ filter, onFilter, selectedId, onOpen, onNew }: Props
   const notebooks = useLiveQuery(() => repo.notebooks(), []);
   const current = filter.kind === 'notebook' ? notebooks?.find((n) => n.notebook.id === filter.id) : undefined;
   const trash = filter.kind === 'trash';
+  const sharedWithMe = useLiveQuery(() => repo.hasNotesSharedWithMe(), []) ?? false;
 
   // Notatnik usunięty (albo odebrany dostęp) — wracamy do wszystkich notatek. Tylko gdy był na liście i zniknął:
   // świeżo utworzony notatnik pojawia się na liście chwilę po przełączeniu filtra.
@@ -96,10 +98,11 @@ export function NotesList({ filter, onFilter, selectedId, onOpen, onNew }: Props
   // Zaznaczanie wielu notatek; null — zwykła lista. Liczą się tylko zaznaczone notatki widoczne na liście,
   // żeby po zmianie wyszukiwania nie usunąć czegoś, czego nie widać
   const [marked, setMarked] = useState<ReadonlySet<string> | null>(null);
-  const readOnly = useMemo(() => new Set(notebooks?.filter((n) => n.role === 'viewer').map((n) => n.notebook.id)), [notebooks]);
+  // Do kosza wyrzuca się przez notatnik — notatki udostępnione mi pojedynczo i z notatników tylko do czytania zostają
+  const editable = useMemo(() => new Set(notebooks?.filter((n) => n.role !== 'viewer').map((n) => n.notebook.id)), [notebooks]);
   const selectable = useMemo(
-    () => (marked ? (items ?? []).filter((i) => !readOnly.has(i.note.notebookId)).map((i) => i.note.id) : []),
-    [marked !== null, items, readOnly],
+    () => (marked ? (items ?? []).filter((i) => editable.has(i.note.notebookId)).map((i) => i.note.id) : []),
+    [marked !== null, items, editable],
   );
   const markedIds = marked ? selectable.filter((id) => marked.has(id)) : [];
   const allMarked = markedIds.length > 0 && markedIds.length === selectable.length;
@@ -135,11 +138,12 @@ export function NotesList({ filter, onFilter, selectedId, onOpen, onNew }: Props
     anchor.current = null;
     setMarked(new Set());
   };
-  const canMark = !trash && current?.role !== 'viewer' && (items?.length ?? 0) > 0;
+  const canMark = !trash && filter.kind !== 'shared' && current?.role !== 'viewer' && (items?.length ?? 0) > 0;
 
   const emptyText = query ? 'Nic nie znaleziono.'
     : trash ? 'Kosz jest pusty. Notatki trafiają tu po usunięciu i znikają po 30 dniach.'
-      : 'Nie ma tu jeszcze notatek. Zacznij od „Nowa notatka”.';
+      : filter.kind === 'shared' ? 'Nikt nie udostępnił Ci teraz żadnej pojedynczej notatki.'
+        : 'Nie ma tu jeszcze notatek. Zacznij od „Nowa notatka”.';
 
   return (
     <nav className="sidebar" aria-label="Notatki">
@@ -155,7 +159,7 @@ export function NotesList({ filter, onFilter, selectedId, onOpen, onNew }: Props
           </div>
         ) : (
           <div className="notebook-bar">
-            <NotebookPicker filter={filter} notebooks={notebooks ?? []} onFilter={onFilter}
+            <NotebookPicker filter={filter} notebooks={notebooks ?? []} sharedWithMe={sharedWithMe} onFilter={onFilter}
               onCreate={() => setDialog({ kind: 'create' })} onDialog={setDialog}
               onDeleteMany={own.length > 1 ? () => setDialog({ kind: 'deleteMany' }) : undefined} />
             {(canMark || (current && current.notebook.kind !== 'inbox')) && (
@@ -186,7 +190,7 @@ export function NotesList({ filter, onFilter, selectedId, onOpen, onNew }: Props
       <ul className="note-list" ref={listRef}>
         {items?.map((item) => (
           <NoteRow key={item.note.id} item={item} selected={item.note.id === selectedId} trash={trash} onOpen={onOpen}
-            mark={!marked ? 'none' : readOnly.has(item.note.notebookId) ? 'locked' : marked.has(item.note.id) ? 'on' : 'off'}
+            mark={!marked ? 'none' : !editable.has(item.note.notebookId) ? 'locked' : marked.has(item.note.id) ? 'on' : 'off'}
             onToggle={toggle} />
         ))}
         {items && items.length === 0 && <li className="empty-list">{emptyText}</li>}
@@ -304,22 +308,27 @@ const NoteRow = memo(function NoteRow({ item, selected, trash, mark, onOpen, onT
   onToggle: (noteId: string, range: boolean) => void;
   onOpen: (noteId: string) => void;
 }) {
-  const { note, title, preview, notebookName } = item;
+  const { note, title, preview, notebookName, notebookShared, sharing } = item;
   const marking = mark !== 'none';
   return (
     <li>
       <button type="button" className={`note-item${(marking ? mark === 'on' : selected) ? ' selected' : ''}${marking ? ' marking' : ''}`}
         role={marking ? 'checkbox' : undefined} aria-checked={marking ? mark === 'on' : undefined} disabled={mark === 'locked'}
-        title={mark === 'locked' ? 'Tę notatkę możesz tylko czytać' : undefined}
+        title={mark === 'locked' ? 'Tej notatki nie możesz wyrzucić do kosza' : undefined}
         onClick={(e) => (marking ? onToggle(note.id, e.shiftKey) : onOpen(note.id))}>
         {marking && <span className="mark">{mark === 'on' && <CheckIcon size={14} />}</span>}
         <span className="note-title">
           {note.pinned && !trash && <span className="pin" title="Przypięta"><PinIcon size={14} /></span>}
-          {title || <span className="untitled">Bez tytułu</span>}
+          {title ? <span className="note-title-text">{title}</span> : <span className="untitled">Bez tytułu</span>}
+          {sharing && <SharedBadge label={describeSharing(sharing)} />}
         </span>
         <span className="note-meta">
           <span className="note-date">{shortDate(trash ? note.trashedAt! : note.editedAt)}</span>
-          {notebookName && <span className="note-notebook">{notebookName}</span>}
+          {notebookName && (
+            <span className="note-notebook" title={notebookShared ? `Notatnik „${notebookName}” jest udostępniony` : undefined}>
+              {notebookShared && <UsersIcon size={12} />}<span>{notebookName}</span>
+            </span>
+          )}
           {preview && <span className="note-preview">{preview}</span>}
         </span>
       </button>
@@ -328,13 +337,17 @@ const NoteRow = memo(function NoteRow({ item, selected, trash, mark, onOpen, onT
 }, (a, b) =>
   a.selected === b.selected && a.trash === b.trash && a.mark === b.mark && a.onOpen === b.onOpen && a.onToggle === b.onToggle && a.item.title === b.item.title &&
   a.item.preview === b.item.preview && a.item.notebookName === b.item.notebookName &&
+  a.item.notebookShared === b.item.notebookShared &&
+  (a.item.sharing && describeSharing(a.item.sharing)) === (b.item.sharing && describeSharing(b.item.sharing)) &&
   a.item.note.pinned === b.item.note.pinned && a.item.note.editedAt === b.item.note.editedAt &&
   a.item.note.trashedAt === b.item.note.trashedAt);
 
 /** Wybór: Wszystkie notatki / notatnik / Kosz, plus „Nowy notatnik”. */
-function NotebookPicker({ filter, notebooks, onFilter, onCreate, onDialog, onDeleteMany }: {
+function NotebookPicker({ filter, notebooks, sharedWithMe, onFilter, onCreate, onDialog, onDeleteMany }: {
   filter: NoteFilter;
   notebooks: NotebookItem[];
+  /** Czy pokazać „Udostępnione mi” (ktoś udostępnił mi pojedynczą notatkę). */
+  sharedWithMe: boolean;
   onFilter: (f: NoteFilter) => void;
   onCreate: () => void;
   onDialog: (d: Dialog) => void;
@@ -347,19 +360,26 @@ function NotebookPicker({ filter, notebooks, onFilter, onCreate, onDialog, onDel
     setOpen(false);
     setExpanded(null);
   };
-  const label = filter.kind === 'all' ? 'Wszystkie notatki' : filter.kind === 'trash' ? 'Kosz'
-    : notebooks.find((n) => n.notebook.id === filter.id)?.name ?? 'Notatnik';
+  const current = filter.kind === 'notebook' ? notebooks.find((n) => n.notebook.id === filter.id) : undefined;
+  const label = filter.kind === 'all' ? 'Wszystkie notatki' : filter.kind === 'trash' ? 'Kosz' : filter.kind === 'shared' ? 'Udostępnione mi'
+    : current?.name ?? 'Notatnik';
   const is = (f: NoteFilter) => JSON.stringify(f) === JSON.stringify(filter);
   return (
     <div className="picker">
       <button type="button" className="picker-button" aria-haspopup="menu" aria-expanded={open} onClick={() => (open ? close() : setOpen(true))}>
-        <span>{label}</span><ChevronDownIcon size={16} />
+        <span>{label}</span>{current?.shared && <SharedBadge label="Notatnik udostępniony" />}<ChevronDownIcon size={16} />
       </button>
       <Menu open={open} onClose={close}>
         <button type="button" role="menuitem" className={is({ kind: 'all' }) ? 'current' : ''}
           onClick={() => onFilter({ kind: 'all' })}>
           <NotebookIcon size={16} /> Wszystkie notatki
         </button>
+        {(sharedWithMe || filter.kind === 'shared') && (
+          <button type="button" role="menuitem" className={is({ kind: 'shared' }) ? 'current' : ''}
+            onClick={() => onFilter({ kind: 'shared' })}>
+            <UsersIcon size={16} /> Udostępnione mi
+          </button>
+        )}
         <div className="menu-sep" />
         {notebooks.map((n) => {
           const id = n.notebook.id;
@@ -368,8 +388,9 @@ function NotebookPicker({ filter, notebooks, onFilter, onCreate, onDialog, onDel
               <div className="menu-row">
                 <button type="button" role="menuitem" className={is({ kind: 'notebook', id }) ? 'current' : ''}
                   onClick={() => onFilter({ kind: 'notebook', id })}>
-                  {n.notebook.kind === 'inbox' ? <InboxIcon size={16} /> : n.shared ? <UsersIcon size={16} /> : <NotebookIcon size={16} />}
+                  {n.notebook.kind === 'inbox' ? <InboxIcon size={16} /> : <NotebookIcon size={16} />}
                   <span className="menu-label">{n.name}</span>
+                  {n.shared && <SharedBadge label="Notatnik udostępniony" />}
                   {n.role === 'viewer' && <span className="muted">tylko czyta</span>}
                 </button>
                 {n.notebook.kind !== 'inbox' && (

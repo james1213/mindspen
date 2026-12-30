@@ -39,7 +39,7 @@ Generowanie kodu z `openapi.yaml`:
 
 - Identyfikatory rekordów tworzy **klient**, jako **UUIDv7** (zawierają czas, więc dobrze się indeksują).
   Dzięki temu notatkę można utworzyć offline.
-- Dwa rodzaje identyfikatorów są **wyliczane deterministycznie** jako UUIDv3 = MD5 z bajtów UTF-8 nazwy,
+- Niektóre identyfikatory są **wyliczane deterministycznie** jako UUIDv3 = MD5 z bajtów UTF-8 nazwy,
   bez przestrzeni nazw — dokładnie tak, jak robi to Java `UUID.nameUUIDFromBytes(name.getBytes(UTF_8))`:
 
   | Do czego | Nazwa |
@@ -47,6 +47,7 @@ Generowanie kodu z `openapi.yaml`:
   | Kopia konfliktowa bloku | `conflict-copy:<opId>` |
   | Powiązanie notatka–tag | `note-tag:<noteId>:<tagId>` |
   | Członkostwo w notatniku (tworzy serwer) | `notebook-member:<notebookId>:<userId>` |
+  | Dostęp do pojedynczej notatki (tworzy serwer) | `note-member:<noteId>:<userId>` |
 
   UUID w nazwach zapisujemy małymi literami. Wektory testowe: [`fixtures/derived-ids.json`](fixtures/derived-ids.json).
   Dzięki temu dwa urządzenia, które offline otagują tę samą notatkę tym samym tagiem, utworzą
@@ -162,7 +163,7 @@ zmian (np. jedna osoba odhacza pozycję listy, druga poprawia jej tekst).
 
 ## 5. Uprawnienia
 
-Uprawnienia są nadawane **na poziomie notatnika**:
+Uprawnienia są nadawane **na poziomie notatnika**, a dodatkowo można udostępnić **pojedynczą notatkę** (niżej):
 
 | Rola | Może |
 |---|---|
@@ -180,6 +181,16 @@ Uprawnienia są nadawane **na poziomie notatnika**:
 - Właściciel może **przekazać notatnik** innemu członkowi (`PATCH …/members/{userId}` z rolą `owner`): ta osoba
   zostaje właścicielem, dotychczasowy właściciel — edytorem, a `notebook.ownerId` się zmienia.
 - Rejestracja jest **tylko na zaproszenie** (link generuje administrator).
+
+**Pojedyncza notatka** (`/notes/{id}/members`, rekordy `noteMember`): właściciel notatnika — także Skrzynki, której samej
+udostępnić się nie da — daje dostęp do jednej notatki, z jej liniami i załącznikami.
+
+- `viewer` czyta. `editor` zmienia też linie, załączniki i tytuł, ale nie może notatki przenieść, przypiąć, wyrzucić do kosza
+  ani usunąć: w łatce notatki wolno mu wysłać tylko `title` i `editedAt` (inne pola → `rejected/forbidden`).
+- Osoba z dostępem nie widzi notatnika, w którym notatka leży. Klient pokazuje ją w „Wszystkich notatkach” i „Udostępnionych mi”;
+  notatki w koszu właściciela nie pokazuje wcale.
+- Dostęp jest przypisany do notatki: przeniesienie jej do innego notatnika niczego nie zmienia. Trwałe usunięcie notatki usuwa też dostęp.
+- Osoba może sama zrezygnować z notatki. Gdy ma dostęp i do notatnika, i do notatki, liczy się szerszy.
 
 ## 6. Synchronizacja
 
@@ -250,6 +261,11 @@ Użytkownik łączy teksty i usuwa kopię albo czyści `conflictOf`.
 - Użytkownik zawsze dostaje **własne** rekordy `notebookMember`, także usunięte. Gdy pojawi się
   nowe członkostwo — klient pobiera zaległe dane notatnika: `GET /sync/changes?cursor=0&notebookId=X`.
   Gdy członkostwo zniknie (`deleted: true`) — klient kasuje lokalnie cały notatnik.
+- **Udostępnione notatki** dostaje tylko klient, który wysyła `noteSharing=true` (starsze wersje nie znają rekordów
+  `noteMember`). Nadanie dostępu daje notatce, jej liniom i załącznikom nowy `seq` bez nowej wersji, więc przychodzą w zwykłym
+  pobieraniu. Tak samo dzieje się z zaległymi udostępnieniami przy pierwszym żądaniu urządzenia z tym parametrem i po
+  usunięciu z notatnika osoby, która ma osobny dostęp do którejś z jego notatek. Własny `noteMember` z `deleted: true` —
+  klient usuwa notatkę u siebie, chyba że widzi ją przez notatnik.
 - Serwer trzyma *tombstones* przez 90 dni. Kursor starszy niż najstarszy zachowany wpis → **`410 Gone`**:
   klient czyści lokalną bazę (zachowując niewysłane zmiany) i synchronizuje od `cursor=0`. Tak samo dzieje się po
   przywróceniu serwera z kopii zapasowej (`deploy/after-restore.sql`).

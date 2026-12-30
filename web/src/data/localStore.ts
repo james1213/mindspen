@@ -2,7 +2,7 @@ import Dexie from 'dexie';
 import { uuidv7 } from '../core/ids';
 import { words } from '../core/textFold';
 import type { AppDb, SearchEntry } from './db';
-import { PATCH_FIELDS, withDefaults, type AnyRecord, type Entity, type OutboxEntry, type Patch } from './records';
+import { PATCH_FIELDS, withDefaults, type AnyRecord, type EditableEntity, type Entity, type OutboxEntry, type Patch } from './records';
 
 type Json = Record<string, unknown>;
 
@@ -141,6 +141,7 @@ export class LocalStore {
       for (const id of await this.db.attachments.where('noteId').equals(noteId).primaryKeys()) {
         await this.delete('attachment', id);
       }
+      for (const id of await this.db.noteMembers.where('noteId').equals(noteId).primaryKeys()) await this.delete('noteMember', id);
       await this.delete('note', noteId);
     });
   }
@@ -158,7 +159,7 @@ export class LocalStore {
   // ------------------------------------------------------------------ zmiany użytkownika
 
   /** Tworzy rekord lokalnie i dodaje go do outboxa (baseVersion = 0). */
-  async create<T extends AnyRecord>(entity: Exclude<Entity, 'notebookMember'>, fields: Json): Promise<T> {
+  async create<T extends AnyRecord>(entity: EditableEntity, fields: Json): Promise<T> {
     return this.tx(async () => {
       const now = this.now();
       const me = this.userId();
@@ -177,7 +178,7 @@ export class LocalStore {
    * Wiele nowych rekordów naraz (import): jeden zapis zbiorczy na tabelę, indeks wyszukiwania i outbox
    * w jednej transakcji — wielokrotnie szybciej niż `create` po kolei. Rekordy muszą być nowe (bez wpisów w outboxie).
    */
-  async createMany(items: { entity: Exclude<Entity, 'notebookMember'>; fields: Json }[]): Promise<void> {
+  async createMany(items: { entity: EditableEntity; fields: Json }[]): Promise<void> {
     if (items.length === 0) return;
     await this.tx(async () => {
       const now = this.now();
@@ -214,7 +215,7 @@ export class LocalStore {
    * np. usunięcie notatnika dopiero po przeniesieniu jego notatek).
    */
   async update(
-    entity: Exclude<Entity, 'notebookMember'>, id: string, patch: Patch, separate = false,
+    entity: EditableEntity, id: string, patch: Patch, separate = false,
   ): Promise<Json | undefined> {
     return this.tx(async () => {
       const current = await this.get(entity, id);
@@ -273,7 +274,7 @@ export class LocalStore {
    * Ponowne utworzenie rekordu odrzuconego przez serwer (np. w notatniku bez uprawnień):
    * nakłada `overrides` i wysyła całość jeszcze raz jako nowy rekord.
    */
-  async requeueCreate(entity: Exclude<Entity, 'notebookMember'>, id: string, overrides: Patch): Promise<boolean> {
+  async requeueCreate(entity: EditableEntity, id: string, overrides: Patch): Promise<boolean> {
     return this.tx(async () => {
       const current = await this.get(entity, id);
       if (!current) return false;

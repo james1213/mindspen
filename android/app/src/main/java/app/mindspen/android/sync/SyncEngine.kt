@@ -313,11 +313,11 @@ class SyncEngine(
                 val content = mutableListOf<JsonObject>()
                 for (r in page["records"]!!.jsonArray) {
                     val rec = r.jsonObject
-                    if (rec.entity() != "notebookMember") {
+                    if (rec.entity() != "notebookMember" && rec.entity() != "noteMember") {
                         content += rec
                         continue
                     }
-                    // Zmiana członkostwa może usunąć lokalnie cały notatnik — kolejność względem reszty ma znaczenie
+                    // Zmiana członkostwa może usunąć lokalnie cały notatnik albo notatkę — kolejność względem reszty ma znaczenie
                     applyPulled(content)
                     content.clear()
                     // Własny, nowo utworzony notatnik (rola owner) mamy w całości lokalnie — nie trzeba go pobierać od zera
@@ -415,6 +415,14 @@ class SyncEngine(
         ) {
             store.deleteNotebookLocally(record["notebookId"]!!.jsonPrimitive.content)
             store.delete(entity, id)
+            return
+        }
+        if (entity == "noteMember" && record["userId"]!!.jsonPrimitive.content == myUserId() && record["deleted"]!!.jsonPrimitive.boolean) {
+            // Odebrano mi dostęp do notatki — znika stąd, chyba że widzę ją przez notatnik
+            store.delete(entity, id)
+            val noteId = record["noteId"]!!.jsonPrimitive.content
+            val note = db.notes().get(noteId)
+            if (note != null && db.notebooks().get(note.notebookId) == null) store.deleteNoteLocally(noteId)
             return
         }
         val pending = db.outbox().allPendingFor(entity, id)

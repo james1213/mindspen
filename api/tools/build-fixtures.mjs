@@ -6,7 +6,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { keyBetween, OrderKeyError } from './fractional-index.mjs';
 import { conflictCopyId, nameUuid, noteTagId } from './derived-ids.mjs';
-import { makeRecord, notebookMemberId, SyncServer } from './sync-model.mjs';
+import { makeRecord, notebookMemberId, noteMemberId, SyncServer } from './sync-model.mjs';
 
 const FIXTURES = join(dirname(fileURLToPath(import.meta.url)), '..', 'fixtures');
 const CHECK = process.argv.includes('--check');
@@ -96,6 +96,7 @@ function derivedIdsFixture() {
     conflictCopy: [{ opId: op1, name: `conflict-copy:${op1}`, expected: conflictCopyId(op1) }],
     noteTag: [{ noteId: note, tagId: tag, name: `note-tag:${note}:${tag}`, expected: noteTagId(note, tag) }],
     notebookMember: [{ notebookId: nb, userId: user, name: `notebook-member:${nb}:${user}`, expected: notebookMemberId(nb, user) }],
+    noteMember: [{ noteId: note, userId: user, name: `note-member:${note}:${user}`, expected: noteMemberId(note, user) }],
   };
 }
 
@@ -155,6 +156,14 @@ function baseWorld() {
   ];
   return { now: NOW, seq, users: USERS, records };
 }
+
+/** Świat z notatką „Zakupy” udostępnioną dodatkowo Dawidowi, który nie należy do notatnika „Rodzina”. */
+const sharedWithDawid = (role) => (world) => {
+  world.records.push(makeRecord('noteMember', {
+    id: noteMemberId(SHOPPING, DAWID), noteId: SHOPPING, userId: DAWID, role, displayName: 'Dawid', ownerName: 'Anna',
+    version: 1, seq: ++world.seq, createdAt: T0, createdBy: ANNA, updatedAt: T0, updatedBy: ANNA, deleted: false,
+  }));
+};
 
 const change = (n, entity, id, baseVersion, patch) => ({ opId: op(n), entity, id, baseVersion, patch });
 const push = (userId, ...changes) => ({ userId, changes });
@@ -378,10 +387,58 @@ const SCENARIOS = [
       push(ANNA, change(2, 'note', SHOPPING, 1, { trashedAt: '2026-12-08T11:00:00Z', deleted: true })),
     ],
   },
+  {
+    name: '32-shared-note-editor',
+    description: 'Dawid ma dostęp tylko do jednej notatki (rola editor): zmienia jej tytuł i treść, dodaje linię i swój tag.',
+    given: sharedWithDawid('editor'),
+    when: [push(DAWID,
+      change(1, 'note', SHOPPING, 1, { title: 'Zakupy na sobotę', editedAt: '2026-12-08T11:00:00Z' }),
+      change(2, 'block', B_MILK, 1, { text: 'Mleko owsiane', marks: [] }),
+      change(3, 'block', uid('8003', 10), 0, { noteId: SHOPPING, position: 'a3', type: 'checkbox', text: 'Jajka', marks: [] }),
+      change(4, 'tag', uid('8004', 1), 0, { name: 'sklep' }),
+      change(5, 'noteTag', noteTagId(SHOPPING, uid('8004', 1)), 0, { noteId: SHOPPING, tagId: uid('8004', 1) }),
+    )],
+  },
+  {
+    name: '33-shared-note-editor-limits',
+    description: 'Dawid (editor jednej notatki) nie może jej przenieść, przypiąć, wyrzucić ani usunąć, ani nic dodać w notatniku.',
+    given: sharedWithDawid('editor'),
+    when: [push(DAWID,
+      change(1, 'note', SHOPPING, 1, { notebookId: INBOX_DAWID }),
+      change(2, 'note', SHOPPING, 1, { pinned: true }),
+      change(3, 'note', SHOPPING, 1, { trashedAt: '2026-12-08T11:00:00Z' }),
+      change(4, 'note', SHOPPING, 1, { trashedAt: '2026-12-08T11:00:00Z', deleted: true }),
+      change(5, 'note', uid('8002', 2), 0, { notebookId: FAMILY }),
+      change(6, 'noteMember', noteMemberId(SHOPPING, DAWID), 1, { role: 'editor' }),
+    )],
+  },
+  {
+    name: '34-shared-note-viewer',
+    description: 'Dawid może tylko czytać udostępnioną notatkę: zmiany są odrzucane, a rekord wraca, bo wolno mu go czytać.',
+    given: sharedWithDawid('viewer'),
+    when: [push(DAWID,
+      change(1, 'block', B_MILK, 1, { text: 'Piwo', marks: [] }),
+      change(2, 'note', SHOPPING, 1, { title: 'Moje' }),
+      change(3, 'block', uid('8003', 10), 0, { noteId: SHOPPING, position: 'a3', text: 'Chipsy', marks: [] }),
+    )],
+  },
+  {
+    name: '35-move-shared-note-keeps-access',
+    description: 'Anna przenosi notatkę do swojej Skrzynki: Bartek i Celina tracą dostęp, Dawid (dostęp do samej notatki) — nie.',
+    given: sharedWithDawid('editor'),
+    when: [push(ANNA, change(1, 'note', SHOPPING, 1, { notebookId: INBOX_ANNA }))],
+  },
+  {
+    name: '36-delete-shared-note-cascades-members',
+    description: 'Trwałe usunięcie notatki usuwa też dostęp Dawida.',
+    given: sharedWithDawid('viewer'),
+    when: [push(ANNA, change(1, 'note', SHOPPING, 1, { trashedAt: '2026-12-08T11:00:00Z', deleted: true }))],
+  },
 ];
 
-function buildScenario({ name, description, when }) {
+function buildScenario({ name, description, when, given: extend = () => {} }) {
   const given = baseWorld();
+  extend(given);
   const server = new SyncServer({
     now: given.now, seq: given.seq, records: given.records,
     users: Object.fromEntries(given.users.map((u) => [u.id, u.displayName])),

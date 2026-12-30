@@ -54,6 +54,12 @@ data class NoteListItem(
     val files: Int = 0,
     /** Nazwa notatnika (bez Skrzynki) — pokazywana w widoku „Wszystkie notatki”. */
     val notebookName: String? = null,
+    /** Notatnik jest udostępniony. */
+    val notebookShared: Boolean = false,
+    /** Komu udostępniono samą notatkę (imiona po przecinku); null — nikomu. */
+    val sharedWith: String? = null,
+    /** Kto udostępnił ją mnie; null — nikt (np. to moja notatka). */
+    val sharedBy: String? = null,
 )
 
 /** Kolumny listy notatek: tytuł, podgląd, liczba zdjęć i plików, nazwa notatnika (wspólne dla wszystkich widoków). */
@@ -69,20 +75,32 @@ private const val NOTE_LIST_COLUMNS = """
         END AS snippet,
         (SELECT COUNT(*) FROM blocks b WHERE b.noteId = n.id AND b.deleted = 0 AND b.type = 'image') AS images,
         (SELECT COUNT(*) FROM blocks b WHERE b.noteId = n.id AND b.deleted = 0 AND b.type = 'file') AS files,
-        (SELECT CASE WHEN nb.kind = 'inbox' THEN NULL ELSE nb.name END FROM notebooks nb WHERE nb.id = n.notebookId) AS notebookName
+        (SELECT CASE WHEN nb.kind = 'inbox' THEN NULL ELSE nb.name END FROM notebooks nb WHERE nb.id = n.notebookId) AS notebookName,
+        (SELECT COUNT(*) > 1 FROM members nm WHERE nm.notebookId = n.notebookId AND nm.deleted = 0) AS notebookShared,
+        (SELECT GROUP_CONCAT(s.displayName, ', ') FROM note_members s WHERE s.noteId = n.id AND s.deleted = 0) AS sharedWith,
+        (SELECT s.ownerName FROM note_members s WHERE s.noteId = n.id AND s.deleted = 0 AND s.userId = :me) AS sharedBy
     FROM notes n
+"""
+
+/** Notatka, którą widzę tylko dlatego, że ktoś mi ją udostępnił — jej notatnika nie znam. */
+private const val SHARED_WITH_ME = """
+    (n.notebookId NOT IN (SELECT id FROM notebooks) AND n.id IN (SELECT noteId FROM note_members WHERE userId = :me AND deleted = 0))
 """
 
 /**
  * Notatki, w których jest każde z [words] (początki słów, po ujednoliceniu) — także gdy są w różnych liniach albo
  * w tytule. Wpis indeksu to jedna linia, a FTS szuka wszystkich słów w jednym wpisie, więc każde słowo ma osobny
- * warunek. Kolejność jak na zwykłej liście i w koszu.
+ * warunek. Kolejność jak na zwykłej liście i w koszu. [me] — zalogowana osoba.
  */
-fun noteSearchQuery(words: List<String>, notebookId: String? = null, trash: Boolean = false): SupportSQLiteQuery {
-    val args = mutableListOf<Any>()
+fun noteSearchQuery(
+    words: List<String>, me: String, notebookId: String? = null, trash: Boolean = false, sharedWithMe: Boolean = false,
+): SupportSQLiteQuery {
+    val args = mutableListOf<Any>(me) // :me — zawsze pierwszy parametr zapytania
     val sql = buildString {
         append(NOTE_LIST_COLUMNS)
         append(" WHERE n.deleted = 0 AND n.trashedAt IS ${if (trash) "NOT NULL" else "NULL"}")
+        if (sharedWithMe) append(" AND $SHARED_WITH_ME")
+        if (trash) append(" AND NOT $SHARED_WITH_ME")
         if (notebookId != null) {
             append(" AND n.notebookId = ?")
             args += notebookId
@@ -136,6 +154,24 @@ interface MemberDao {
 }
 
 @Dao
+interface NoteMemberDao {
+    @Query("SELECT * FROM note_members WHERE id = :id")
+    suspend fun get(id: String): NoteMemberRecord?
+
+    @Upsert
+    suspend fun upsertAll(records: List<NoteMemberRecord>)
+
+    @Query("DELETE FROM note_members WHERE id = :id")
+    suspend fun delete(id: String)
+
+    @Query("DELETE FROM note_members WHERE noteId IN (:noteIds)")
+    suspend fun deleteForNotes(noteIds: List<String>)
+
+    @Query("SELECT * FROM note_members WHERE noteId = :noteId AND deleted = 0 ORDER BY displayName")
+    fun observeForNote(noteId: String): Flow<List<NoteMemberRecord>>
+}
+
+@Dao
 interface NoteDao {
     @Query("SELECT * FROM notes WHERE id = :id")
     suspend fun get(id: String): NoteRecord?
@@ -165,20 +201,29 @@ interface NoteDao {
         ORDER BY n.pinned DESC, n.editedAt DESC
         """
     )
-    fun observeList(notebookId: String? = null): Flow<List<NoteListItem>>
+    fun observeList(me: String, notebookId: String? = null): Flow<List<NoteListItem>>
+
+    /** Notatki udostępnione mi pojedynczo. */
+    @Query(
+        NOTE_LIST_COLUMNS + " WHERE n.deleted = 0 AND n.trashedAt IS NULL AND " + SHARED_WITH_ME + " ORDER BY n.pinned DESC, n.editedAt DESC"
+    )
+    fun observeSharedWithMe(me: String): Flow<List<NoteListItem>>
+
+    @Query("SELECT EXISTS(SELECT 1 FROM notes n WHERE n.deleted = 0 AND n.trashedAt IS NULL AND " + SHARED_WITH_ME + ")")
+    fun observeAnySharedWithMe(me: String): Flow<Boolean>
 
     /** Wyszukiwanie: zapytanie z [noteSearchQuery]. Indeks `search` zmienia się zawsze razem z notatkami i liniami. */
-    @RawQuery(observedEntities = [NoteRecord::class, BlockRecord::class, NotebookRecord::class])
+    @RawQuery(observedEntities = [NoteRecord::class, BlockRecord::class, NotebookRecord::class, NoteMemberRecord::class])
     fun observeSearch(query: SupportSQLiteQuery): Flow<List<NoteListItem>>
 
-    /** Kosz: od ostatnio usuniętych. */
+    /** Kosz: od ostatnio usuniętych (bez cudzych notatek — ich kosz to sprawa właściciela). */
     @Query(
         NOTE_LIST_COLUMNS + """
-        WHERE n.deleted = 0 AND n.trashedAt IS NOT NULL
+        WHERE n.deleted = 0 AND n.trashedAt IS NOT NULL AND NOT """ + SHARED_WITH_ME + """
         ORDER BY n.trashedAt DESC
         """
     )
-    fun observeTrash(): Flow<List<NoteListItem>>
+    fun observeTrash(me: String): Flow<List<NoteListItem>>
 
     @Query("SELECT * FROM notes WHERE deleted = 0 AND trashedAt IS NOT NULL")
     suspend fun trashed(): List<NoteRecord>
@@ -391,18 +436,21 @@ interface MetaDao {
 @Database(
     entities = [
         NotebookRecord::class, NotebookMemberRecord::class, NoteRecord::class, BlockRecord::class,
-        SearchEntry::class, TagRecord::class, NoteTagRecord::class, AttachmentRecord::class,
+        SearchEntry::class, TagRecord::class, NoteTagRecord::class, AttachmentRecord::class, NoteMemberRecord::class,
         OutboxEntry::class, SyncMeta::class, PendingUpload::class,
     ],
-    version = 4,
+    version = 5,
     exportSchema = true,
-    // 0.2: tabela uploads (pliki czekające na wysyłkę); 0.4: tytuł notatki (notes.title)
-    autoMigrations = [AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3), AutoMigration(from = 3, to = 4)],
+    // 0.2: tabela uploads (pliki czekające na wysyłkę); 0.4: tytuł notatki (notes.title);
+    // 0.9.15: tabela note_members (udostępnianie pojedynczych notatek)
+    autoMigrations = [AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3), AutoMigration(from = 3, to = 4),
+        AutoMigration(from = 4, to = 5)],
 )
 @TypeConverters(Converters::class)
 abstract class AppDatabase : RoomDatabase() {
     abstract fun notebooks(): NotebookDao
     abstract fun members(): MemberDao
+    abstract fun noteMembers(): NoteMemberDao
     abstract fun notes(): NoteDao
     abstract fun blocks(): BlockDao
     abstract fun search(): SearchDao

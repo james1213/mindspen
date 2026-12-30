@@ -51,6 +51,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role as SemanticsRole
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
@@ -59,6 +60,8 @@ import app.mindspen.android.api.ApiException
 import app.mindspen.android.api.InviteDto
 import app.mindspen.android.api.MemberDto
 import app.mindspen.android.core.plural
+import app.mindspen.android.data.NoteAccess
+import app.mindspen.android.data.NoteRecord
 import app.mindspen.android.data.NotebookItem
 import app.mindspen.android.data.NotesRepository
 import app.mindspen.android.data.Role
@@ -71,13 +74,20 @@ private val ROLE_LABEL = mapOf("owner" to "właściciel", "editor" to "może edy
 
 fun notebookIcon(item: NotebookItem): ImageVector = when {
     item.isInbox -> Icons.Outlined.Inbox
-    item.shared -> Icons.Outlined.Group
     else -> Icons.Outlined.Folder
 }
 
+/** Ikona udostępnienia — ta sama przy notatnikach i notatkach. [label] czyta czytnik ekranu: komu albo przez kogo. */
+@Composable
+fun SharedBadge(label: String, modifier: Modifier = Modifier, size: Dp = 16.dp) =
+    Icon(Icons.Outlined.Group, label, modifier.size(size), tint = MaterialTheme.colorScheme.primary)
+
+fun describeSharing(sharedWith: String?, sharedBy: String?): String? =
+    sharedBy?.let { "Udostępnia: $it" } ?: sharedWith?.let { "Udostępniona: $it" }
+
 private fun message(e: Throwable, notFound: String = "Nie znaleziono."): String = when {
     e is ApiException && e.status == 404 -> notFound
-    e is ApiException && e.code == "member_exists" -> "Ta osoba ma już dostęp do notatnika."
+    e is ApiException && e.code == "member_exists" -> "Ta osoba ma już dostęp."
     e is ApiException && e.status == 403 -> "Nie masz do tego uprawnień."
     e is ApiException && e.code == "validation_failed" -> "Sprawdź wpisany adres e-mail."
     e is ApiException -> e.message ?: "Błąd serwera"
@@ -274,9 +284,78 @@ fun DeleteNotebookDialog(
 /** Udostępnianie notatnika: lista osób, role, dodawanie po adresie e-mail. */
 @Composable
 fun ShareDialog(container: AppContainer, item: NotebookItem, onDismiss: () -> Unit) {
-    val scope = rememberCoroutineScope()
     val id = item.notebook.id
     val owner = item.role == Role.OWNER
+    SharePeopleDialog(
+        container, title = "Udostępnij „${item.name}”", owner = owner, synced = item.synced, canTransfer = true, onDismiss = onDismiss,
+        missing = "Notatnik nie dotarł jeszcze na serwer — sprawdź połączenie i spróbuj za chwilę.",
+        list = { container.api.members(id) }, add = { email, role -> container.api.addMember(id, email, role) },
+        change = { userId, role -> container.api.changeMemberRole(id, userId, role) }, remove = { container.api.removeMember(id, it) },
+    ) {
+        if (!owner) Text("Osoby może dodawać tylko właściciel notatnika.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+/** Udostępnianie jednej notatki. Osoba, której ją udostępniono, widzi tu, kto ma dostęp, i może z niej zrezygnować. */
+@Composable
+fun ShareNoteDialog(
+    container: AppContainer, note: NoteRecord, title: String, access: NoteAccess, notebook: NotebookItem?,
+    /** Zrezygnowano z notatki — zniknie z tego konta. */
+    onLeft: () -> Unit, onDismiss: () -> Unit,
+) {
+    val scope = rememberCoroutineScope()
+    val id = note.id
+    var error by remember { mutableStateOf<String?>(null) }
+    SharePeopleDialog(
+        container, title = if (access.share) "Udostępnij notatkę „$title”" else "Kto ma dostęp do „$title”", owner = access.share,
+        synced = note.version > 0, canTransfer = false, onDismiss = onDismiss,
+        missing = "Nie ma tej notatki na serwerze. Sprawdź połączenie i czy serwer jest zaktualizowany, potem spróbuj ponownie.",
+        list = { container.api.noteMembers(id) }, add = { email, role -> container.api.addNoteMember(id, email, role) },
+        change = { userId, role -> container.api.changeNoteMemberRole(id, userId, role) }, remove = { container.api.removeNoteMember(id, it) },
+    ) {
+        val hint = when {
+            access.share -> "Osoba, którą dodasz, zobaczy tylko tę notatkę, bez reszty notatnika. Nie może jej przenieść ani usunąć."
+            !access.sharedWithMe -> "Udostępniać może tylko właściciel notatnika."
+            else -> null
+        }
+        if (notebook?.shared == true) {
+            Text("Notatkę widzą też wszyscy, którym udostępniono notatnik „${notebook.name}”.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        hint?.let { Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+        if (access.sharedWithMe) {
+            TextButton(onClick = {
+                val me = container.session.current()?.userId ?: return@TextButton
+                scope.launch {
+                    try {
+                        container.api.removeNoteMember(id, me)
+                        container.scheduler.syncNow() // serwer odebrał dostęp — synchronizacja usunie notatkę z telefonu
+                        onLeft()
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        error = message(e)
+                    }
+                }
+            }) { Text("Usuń z moich notatek", color = MaterialTheme.colorScheme.error) }
+        }
+        error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+    }
+}
+
+/** Lista osób z dostępem i formularz dodawania — wspólne dla notatnika i notatki. */
+@Composable
+private fun SharePeopleDialog(
+    container: AppContainer, title: String,
+    /** Czy wolno mi zarządzać dostępem. */
+    owner: Boolean,
+    synced: Boolean, canTransfer: Boolean,
+    /** Komunikat, gdy serwer tego nie zna. */
+    missing: String,
+    list: suspend () -> List<MemberDto>, add: suspend (email: String, role: String) -> Unit,
+    change: suspend (userId: String, role: String) -> Unit, remove: suspend (userId: String) -> Unit,
+    onDismiss: () -> Unit, footer: @Composable () -> Unit,
+) {
+    val scope = rememberCoroutineScope()
     val admin = container.session.current()?.role == "admin"
     var members by remember { mutableStateOf<List<MemberDto>?>(null) }
     var email by remember { mutableStateOf("") }
@@ -286,27 +365,26 @@ fun ShareDialog(container: AppContainer, item: NotebookItem, onDismiss: () -> Un
 
     suspend fun load() {
         try {
-            if (!item.synced) container.sync.sync() // nowy notatnik musi najpierw trafić na serwer
-            members = container.api.members(id)
+            if (!synced) container.sync.sync() // nowy notatnik albo notatka musi najpierw trafić na serwer
+            members = list()
         } catch (e: Exception) {
-            error = message(e, "Notatnik nie dotarł jeszcze na serwer — sprawdź połączenie i spróbuj za chwilę.")
+            error = message(e, missing)
         }
     }
-    LaunchedEffect(id) { load() }
+    LaunchedEffect(Unit) { load() }
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Udostępnij „${item.name}”") },
+        title = { Text(title, maxLines = 3, overflow = TextOverflow.Ellipsis) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 LazyColumn(Modifier.heightIn(max = 260.dp)) {
                     items(members.orEmpty(), key = { it.userId }) { m ->
-                        MemberRow(m, editable = owner && m.role != "owner") { value ->
+                        MemberRow(m, editable = owner && m.role != "owner", canTransfer = canTransfer) { value ->
                             scope.launch {
                                 error = null
                                 try {
-                                    if (value == "remove") container.api.removeMember(id, m.userId)
-                                    else container.api.changeMemberRole(id, m.userId, value)
+                                    if (value == "remove") remove(m.userId) else change(m.userId, value)
                                     load()
                                     container.scheduler.syncNow()
                                 } catch (e: Exception) {
@@ -333,7 +411,7 @@ fun ShareDialog(container: AppContainer, item: NotebookItem, onDismiss: () -> Un
                                 busy = true
                                 error = null
                                 try {
-                                    container.api.addMember(id, email, role)
+                                    add(email, role)
                                     email = ""
                                     load()
                                     container.scheduler.syncNow()
@@ -349,9 +427,8 @@ fun ShareDialog(container: AppContainer, item: NotebookItem, onDismiss: () -> Un
                             }
                         }) { Text("Dodaj") }
                     }
-                } else {
-                    Text("Osoby może dodawać tylko właściciel notatnika.", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
+                footer()
                 error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             }
         },
@@ -360,7 +437,7 @@ fun ShareDialog(container: AppContainer, item: NotebookItem, onDismiss: () -> Un
 }
 
 @Composable
-private fun MemberRow(m: MemberDto, editable: Boolean, onChange: (String) -> Unit) {
+private fun MemberRow(m: MemberDto, editable: Boolean, canTransfer: Boolean, onChange: (String) -> Unit) {
     var menu by remember { mutableStateOf(false) }
     Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
@@ -373,7 +450,7 @@ private fun MemberRow(m: MemberDto, editable: Boolean, onChange: (String) -> Uni
             DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                 DropdownMenuItem(text = { Text("może edytować") }, onClick = { menu = false; onChange("editor") })
                 DropdownMenuItem(text = { Text("tylko czyta") }, onClick = { menu = false; onChange("viewer") })
-                DropdownMenuItem(text = { Text("przekaż notatnik (zostanie właścicielem)") }, onClick = { menu = false; onChange("owner") })
+                if (canTransfer) DropdownMenuItem(text = { Text("przekaż notatnik (zostanie właścicielem)") }, onClick = { menu = false; onChange("owner") })
                 DropdownMenuItem(text = { Text("usuń dostęp", color = MaterialTheme.colorScheme.error) },
                     onClick = { menu = false; onChange("remove") })
             }

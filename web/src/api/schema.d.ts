@@ -361,6 +361,47 @@ export interface paths {
         patch: operations["updateNotebookMember"];
         trace?: never;
     };
+    "/notes/{noteId}/members": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                noteId: components["parameters"]["NoteId"];
+            };
+            cookie?: never;
+        };
+        /** Właściciel i osoby z dostępem do tej notatki (każdy, kto ją widzi) */
+        get: operations["listNoteMembers"];
+        put?: never;
+        /** Udostępnienie pojedynczej notatki innemu użytkownikowi (tylko właściciel notatnika, także Skrzynki) */
+        post: operations["addNoteMember"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/notes/{noteId}/members/{userId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                noteId: components["parameters"]["NoteId"];
+                userId: components["parameters"]["UserId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Usunięcie członka (właściciel) albo rezygnacja z notatki (sama ta osoba) */
+        delete: operations["removeNoteMember"];
+        options?: never;
+        head?: never;
+        /** Zmiana roli osoby z dostępem do notatki (tylko właściciel notatnika) */
+        patch: operations["updateNoteMember"];
+        trace?: never;
+    };
     "/sync/changes": {
         parameters: {
             query?: never;
@@ -592,6 +633,14 @@ export interface components {
             /** Format: date-time */
             expiresAt?: string | null;
         };
+        /**
+         * @description Rola na pojedynczą notatkę (właścicielem jest właściciel notatnika)
+         * @enum {string}
+         */
+        NoteMemberRole: "editor" | "viewer";
+        UpdateNoteMemberRequest: {
+            role: components["schemas"]["NoteMemberRole"];
+        };
         /** @enum {string} */
         MemberRole: "owner" | "editor" | "viewer";
         Member: {
@@ -613,7 +662,7 @@ export interface components {
             role: "owner" | "editor" | "viewer";
         };
         /** @enum {string} */
-        EntityType: "notebook" | "notebookMember" | "note" | "block" | "tag" | "noteTag" | "attachment";
+        EntityType: "notebook" | "notebookMember" | "note" | "block" | "tag" | "noteTag" | "attachment" | "noteMember";
         NotebookRecord: {
             id: components["schemas"]["Uuid"];
             /**
@@ -685,6 +734,43 @@ export interface components {
             userId: components["schemas"]["Uuid"];
             role: components["schemas"]["MemberRole"];
             displayName: string;
+        };
+        NoteMemberRecord: {
+            id: components["schemas"]["Uuid"];
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            entity: "noteMember";
+            /**
+             * Format: int64
+             * @description 1 po utworzeniu, +1 przy każdej zmianie (nadaje serwer)
+             */
+            version: number;
+            /**
+             * Format: int64
+             * @description Pozycja w dzienniku zmian serwera (kursor)
+             */
+            seq: number;
+            /**
+             * Format: date-time
+             * @description Czas utworzenia na urządzeniu (niezmienny)
+             */
+            createdAt: string;
+            createdBy: components["schemas"]["Uuid"];
+            /**
+             * Format: date-time
+             * @description Czas ostatniej zmiany na serwerze
+             */
+            updatedAt: string;
+            updatedBy: components["schemas"]["Uuid"];
+            deleted: boolean;
+            noteId: components["schemas"]["Uuid"];
+            userId: components["schemas"]["Uuid"];
+            role: components["schemas"]["NoteMemberRole"];
+            displayName: string;
+            /** @description Imię osoby, która udostępniła notatkę */
+            ownerName: string;
         };
         NoteRecord: {
             id: components["schemas"]["Uuid"];
@@ -929,7 +1015,7 @@ export interface components {
             height: number | null;
             thumbnailSha256: string | null;
         };
-        SyncRecord: components["schemas"]["NotebookRecord"] | components["schemas"]["NotebookMemberRecord"] | components["schemas"]["NoteRecord"] | components["schemas"]["BlockRecord"] | components["schemas"]["TagRecord"] | components["schemas"]["NoteTagRecord"] | components["schemas"]["AttachmentRecord"];
+        SyncRecord: components["schemas"]["NotebookRecord"] | components["schemas"]["NotebookMemberRecord"] | components["schemas"]["NoteRecord"] | components["schemas"]["BlockRecord"] | components["schemas"]["TagRecord"] | components["schemas"]["NoteTagRecord"] | components["schemas"]["AttachmentRecord"] | components["schemas"]["NoteMemberRecord"];
         /** @description Rekord, do którego użytkownik stracił dostęp (np. notatkę przeniesiono do notatnika, którego nie jest członkiem). Klient usuwa go lokalnie. */
         RevokedRecord: {
             entity: components["schemas"]["EntityType"];
@@ -1028,7 +1114,7 @@ export interface components {
             /** @description Unikalny identyfikator operacji (UUIDv7) — zapewnia idempotentność */
             opId: components["schemas"]["Uuid"];
             /**
-             * @description Rodzaj rekordu (`notebookMember` nie jest dozwolony — członkostwo zmienia się przez `/notebooks`)
+             * @description Rodzaj rekordu (`notebookMember` i `noteMember` nie są dozwolone — dostęp zmienia się przez `/notebooks` i `/notes`)
              * @enum {string}
              */
             entity: "notebook" | "note" | "block" | "tag" | "noteTag" | "attachment";
@@ -1203,6 +1289,7 @@ export interface components {
     };
     parameters: {
         NotebookId: components["schemas"]["Uuid"];
+        NoteId: components["schemas"]["Uuid"];
         UserId: components["schemas"]["Uuid"];
         SessionId: components["schemas"]["Uuid"];
         /** @description Skrót SHA-256 pliku, 64 znaki hex małymi literami */
@@ -1781,6 +1868,117 @@ export interface operations {
             404: components["responses"]["NotFound"];
         };
     };
+    listNoteMembers: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                noteId: components["parameters"]["NoteId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Członkowie */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Member"][];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    addNoteMember: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                noteId: components["parameters"]["NoteId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AddMemberRequest"];
+            };
+        };
+        responses: {
+            /** @description Członek dodany */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Member"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    removeNoteMember: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                noteId: components["parameters"]["NoteId"];
+                userId: components["parameters"]["UserId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Członek usunięty */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    updateNoteMember: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                noteId: components["parameters"]["NoteId"];
+                userId: components["parameters"]["UserId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateNoteMemberRequest"];
+            };
+        };
+        responses: {
+            /** @description Zaktualizowany członek */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Member"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
     getChanges: {
         parameters: {
             query?: {
@@ -1791,6 +1989,11 @@ export interface operations {
                 notebookId?: components["schemas"]["Uuid"];
                 /** @description Policz też zmiany, które zostały po tej paczce (pole `remaining`) — do paska postępu; wystarczy w pierwszym żądaniu. */
                 countRemaining?: boolean;
+                /**
+                 * @description Klient zna udostępnione notatki: dostaje rekordy `noteMember` oraz notatki udostępnione mu pojedynczo. Bez tego
+                 *     parametru (starsze wersje aplikacji) nie dostaje ich wcale.
+                 */
+                noteSharing?: boolean;
             };
             header?: never;
             path?: never;

@@ -3,7 +3,9 @@ package app.mindspen.server.sync;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
@@ -19,6 +21,7 @@ import static app.mindspen.server.sync.EntityType.BLOCK;
 import static app.mindspen.server.sync.EntityType.NOTE;
 import static app.mindspen.server.sync.EntityType.NOTEBOOK;
 import static app.mindspen.server.sync.EntityType.NOTEBOOK_MEMBER;
+import static app.mindspen.server.sync.EntityType.NOTE_MEMBER;
 import static app.mindspen.server.sync.EntityType.NOTE_TAG;
 import static app.mindspen.server.sync.EntityType.TAG;
 import static app.mindspen.server.sync.Json.F;
@@ -33,6 +36,8 @@ import static app.mindspen.server.sync.Json.same;
 public final class SyncEngine {
 
     private static final List<String> CONTENT_FIELDS = List.of("text", "marks");
+    /** Pola notatki, które może zmieniać osoba z dostępem tylko do niej. Notatnik, kosz i przypięcie są właściciela. */
+    private static final Set<String> SHARED_NOTE_FIELDS = Set.of("title", "editedAt");
     private static final Comparator<StoredRecord> BY_ENTITY_AND_ID =
             Comparator.comparing(r -> r.entity.json + r.id);
 
@@ -179,7 +184,7 @@ public final class SyncEngine {
                 StoredRecord note = store.find(NOTE, UUID.fromString(fields.get("noteId").asString())).orElse(null);
                 if (note == null) return out.reject("parent_not_found", null);
                 if (note.deleted) return out.reject("parent_deleted", null);
-                if (!canEditIn(userId, note.uuid("notebookId"))) return out.reject("forbidden", null);
+                if (!canEditNote(userId, note)) return out.reject("forbidden", null);
                 return out.ok(insert(entity, id, fields, userId, createdAt, now));
             }
             case TAG -> {
@@ -223,7 +228,9 @@ public final class SyncEngine {
     public void renameMember(UUID userId, String displayName) {
         store.lockForWrite();
         Instant now = now();
-        for (StoredRecord m : store.membershipsOf(userId)) {
+        List<StoredRecord> memberships = new ArrayList<>(store.membershipsOf(userId));
+        memberships.addAll(store.noteMembershipsOf(userId));
+        for (StoredRecord m : memberships) {
             ObjectNode p = F.objectNode();
             p.put("displayName", displayName);
             applyFields(m, p, userId, false, now);
@@ -266,6 +273,40 @@ public final class SyncEngine {
         store.find(NOTEBOOK_MEMBER, DerivedIds.notebookMember(notebookId, userId))
                 .filter(m -> !m.deleted)
                 .ifPresent(m -> markDeleted(m, actor, now()));
+        // Klient usuwa teraz u siebie cały notatnik; notatki udostępnione tej osobie osobno musi dostać jeszcze raz
+        for (StoredRecord m : store.noteMembershipsOf(userId)) {
+            if (notebookId.equals(notebookOf(m))) store.resendNote(m.noteId());
+        }
+    }
+
+    /** Daje dostęp do jednej notatki albo zmienia rolę (także przywraca odebrany dostęp). */
+    public void putNoteMember(UUID actor, UUID noteId, UUID userId, String role) {
+        store.lockForWrite();
+        Instant now = now();
+        UUID id = DerivedIds.noteMember(noteId, userId);
+        Optional<StoredRecord> existing = store.find(NOTE_MEMBER, id);
+        boolean gained = existing.filter(m -> !m.deleted).isEmpty();
+        ObjectNode f = F.objectNode();
+        f.put("role", role);
+        f.put("displayName", store.displayName(userId).orElse(""));
+        f.put("ownerName", store.displayName(actor).orElse(""));
+        if (existing.isPresent()) {
+            f.put("deleted", false);
+            applyFields(existing.get(), f, actor, false, now);
+        } else {
+            f.put("noteId", noteId.toString());
+            f.put("userId", userId.toString());
+            insert(NOTE_MEMBER, id, f, actor, null, now);
+        }
+        if (gained) store.resendNote(noteId);
+    }
+
+    /** Odbiera dostęp do notatki (tombstone — klient tej osoby usuwa notatkę u siebie). */
+    public void removeNoteMember(UUID actor, UUID noteId, UUID userId) {
+        store.lockForWrite();
+        store.find(NOTE_MEMBER, DerivedIds.noteMember(noteId, userId))
+                .filter(m -> !m.deleted)
+                .ifPresent(m -> markDeleted(m, actor, now()));
     }
 
     /**
@@ -287,18 +328,29 @@ public final class SyncEngine {
         return role(userId, notebookId).filter(r -> r.equals("owner") || r.equals("editor")).isPresent();
     }
 
+    /** Pisanie w notatce: przez rolę w notatniku albo na samą notatkę. */
+    private boolean canEditNote(UUID userId, StoredRecord note) {
+        return canEditIn(userId, note.uuid("notebookId")) || store.noteRole(note.id, userId).filter("editor"::equals).isPresent();
+    }
+
     /** Notatnik, od którego rekord dziedziczy uprawnienia; null = rekord prywatny lub nieznany rodzic. */
     private UUID notebookOf(StoredRecord rec) {
         return switch (rec.entity) {
             case NOTEBOOK -> rec.id;
             case NOTEBOOK_MEMBER, NOTE -> rec.uuid("notebookId");
-            case BLOCK, ATTACHMENT -> store.find(NOTE, rec.noteId()).map(n -> n.uuid("notebookId")).orElse(null);
+            case BLOCK, ATTACHMENT, NOTE_MEMBER -> store.find(NOTE, rec.noteId()).map(n -> n.uuid("notebookId")).orElse(null);
             default -> null;
         };
     }
 
     private boolean canRead(UUID userId, StoredRecord rec) {
         if (rec.entity.isPersonal()) return userId.equals(rec.ownerId());
+        UUID noteId = switch (rec.entity) {
+            case NOTE -> rec.id;
+            case BLOCK, ATTACHMENT -> rec.noteId();
+            default -> null;
+        };
+        if (noteId != null && store.noteRole(noteId, userId).isPresent()) return true;
         return role(userId, notebookOf(rec)).isPresent();
     }
 
@@ -310,7 +362,11 @@ public final class SyncEngine {
                 return null;
             }
             case NOTE -> {
-                if (!canEditIn(userId, rec.uuid("notebookId"))) return "forbidden";
+                if (!canEditIn(userId, rec.uuid("notebookId"))) {
+                    if (!canEditNote(userId, rec)) return "forbidden";
+                    for (String f : Json.names(patch)) if (!SHARED_NOTE_FIELDS.contains(f)) return "forbidden";
+                    return null;
+                }
                 if (patch.has("notebookId") && !same(patch.get("notebookId"), field(rec.data, "notebookId"))) {
                     StoredRecord target = store.find(NOTEBOOK, UUID.fromString(patch.get("notebookId").asString())).orElse(null);
                     if (target == null) return "parent_not_found";
@@ -321,7 +377,7 @@ public final class SyncEngine {
             }
             case BLOCK, ATTACHMENT -> {
                 StoredRecord note = store.find(NOTE, rec.noteId()).orElse(null);
-                if (note == null || !canEditIn(userId, note.uuid("notebookId"))) return "forbidden";
+                if (note == null || !canEditNote(userId, note)) return "forbidden";
                 if (note.deleted) return "parent_deleted";
                 return null;
             }
@@ -418,7 +474,7 @@ public final class SyncEngine {
         save(rec);
     }
 
-    /** Trwałe usunięcie z kaskadą: notatka → bloki, załączniki, noteTag; tag → noteTag; notatnik → członkostwa. */
+    /** Trwałe usunięcie z kaskadą: notatka → bloki, załączniki, noteTag, noteMember; tag → noteTag; notatnik → członkostwa. */
     private void markDeleted(StoredRecord rec, UUID userId, Instant now) {
         rec.deleted = true;
         touch(rec, userId, now);
@@ -428,11 +484,12 @@ public final class SyncEngine {
 
     /**
      * Po przeniesieniu notatki: bloki i załączniki dostają nowy seq (bez nowej wersji), a członkowie
-     * starego notatnika bez dostępu do nowego — wpisy utraty dostępu.
+     * starego notatnika bez dostępu do nowego (ani do samej notatki) — wpisy utraty dostępu.
      */
     private void afterNoteMove(StoredRecord note, UUID oldNotebookId) {
         store.moveNoteContent(note.id, note.uuid("notebookId"));
-        Set<UUID> keep = store.memberIds(note.uuid("notebookId"));
+        Set<UUID> keep = new HashSet<>(store.memberIds(note.uuid("notebookId")));
+        keep.addAll(store.noteMemberIds(note.id));
         List<UUID> lost = store.memberIds(oldNotebookId).stream()
                 .filter(u -> !keep.contains(u))
                 .sorted(Comparator.comparing(UUID::toString))

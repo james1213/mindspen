@@ -29,6 +29,8 @@ tags:
     description: Zaproszenia (rejestracja tylko na zaproszenie)
   - name: notebooks
     description: Udostępnianie notatników
+  - name: notes
+    description: Udostępnianie pojedynczych notatek
   - name: sync
     description: Synchronizacja danych
   - name: blobs
@@ -537,6 +539,100 @@ paths:
         '404':
           $ref: '#/components/responses/NotFound'
 
+  # ---------------------------------------------------------------- notes
+  /notes/{noteId}/members:
+    parameters:
+      - $ref: '#/components/parameters/NoteId'
+    get:
+      tags: [notes]
+      operationId: listNoteMembers
+      summary: Właściciel i osoby z dostępem do tej notatki (każdy, kto ją widzi)
+      responses:
+        '200':
+          description: Członkowie
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Member'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    post:
+      tags: [notes]
+      operationId: addNoteMember
+      summary: Udostępnienie pojedynczej notatki innemu użytkownikowi (tylko właściciel notatnika, także Skrzynki)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AddMemberRequest'
+      responses:
+        '201':
+          description: Członek dodany
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Member'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /notes/{noteId}/members/{userId}:
+    parameters:
+      - $ref: '#/components/parameters/NoteId'
+      - $ref: '#/components/parameters/UserId'
+    patch:
+      tags: [notes]
+      operationId: updateNoteMember
+      summary: Zmiana roli osoby z dostępem do notatki (tylko właściciel notatnika)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateNoteMemberRequest'
+      responses:
+        '200':
+          description: Zaktualizowany członek
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Member'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    delete:
+      tags: [notes]
+      operationId: removeNoteMember
+      summary: Usunięcie członka (właściciel) albo rezygnacja z notatki (sama ta osoba)
+      responses:
+        '204':
+          description: Członek usunięty
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
   # ---------------------------------------------------------------- sync
   /sync/changes:
     get:
@@ -571,6 +667,15 @@ paths:
         - name: countRemaining
           in: query
           description: Policz też zmiany, które zostały po tej paczce (pole `remaining`) — do paska postępu; wystarczy w pierwszym żądaniu.
+          required: false
+          schema:
+            type: boolean
+            default: false
+        - name: noteSharing
+          in: query
+          description: |
+            Klient zna udostępnione notatki: dostaje rekordy `noteMember` oraz notatki udostępnione mu pojedynczo. Bez tego
+            parametru (starsze wersje aplikacji) nie dostaje ich wcale.
           required: false
           schema:
             type: boolean
@@ -697,6 +802,12 @@ components:
   parameters:
     NotebookId:
       name: notebookId
+      in: path
+      required: true
+      schema:
+        $ref: '#/components/schemas/Uuid'
+    NoteId:
+      name: noteId
       in: path
       required: true
       schema:
@@ -1112,6 +1223,16 @@ components:
           nullable: true
 
     # ------------------------------------------------------------ notatniki
+    NoteMemberRole:
+      description: Rola na pojedynczą notatkę (właścicielem jest właściciel notatnika)
+      type: string
+      enum: [editor, viewer]
+    UpdateNoteMemberRequest:
+      type: object
+      required: [role]
+      properties:
+        role:
+          $ref: '#/components/schemas/NoteMemberRole'
     MemberRole:
       type: string
       enum: [owner, editor, viewer]
@@ -1148,7 +1269,7 @@ components:
     # ------------------------------------------------------------ rekordy synchronizacji
     EntityType:
       type: string
-      enum: [notebook, notebookMember, note, block, tag, noteTag, attachment]
+      enum: [notebook, notebookMember, note, block, tag, noteTag, attachment, noteMember]
 
     # Rekordy są zapisane płasko (bez allOf), żeby walidatory i generatory kodu działały bez niespodzianek.
     # Pola meta (id … deleted) są wspólne dla wszystkich rekordów — README, rozdział 3.
@@ -1269,6 +1390,65 @@ components:
         role:
           $ref: '#/components/schemas/MemberRole'
         displayName:
+          type: string
+    NoteMemberRecord:
+      type: object
+      required:
+      - id
+      - entity
+      - version
+      - seq
+      - createdAt
+      - createdBy
+      - updatedAt
+      - updatedBy
+      - deleted
+      - noteId
+      - userId
+      - role
+      - displayName
+      - ownerName
+      properties:
+        id:
+          $ref: '#/components/schemas/Uuid'
+        entity:
+          type: string
+          enum:
+          - noteMember
+        version:
+          description: 1 po utworzeniu, +1 przy każdej zmianie (nadaje serwer)
+          type: integer
+          format: int64
+          minimum: 1
+        seq:
+          description: Pozycja w dzienniku zmian serwera (kursor)
+          type: integer
+          format: int64
+          minimum: 1
+        createdAt:
+          description: Czas utworzenia na urządzeniu (niezmienny)
+          type: string
+          format: date-time
+        createdBy:
+          $ref: '#/components/schemas/Uuid'
+        updatedAt:
+          description: Czas ostatniej zmiany na serwerze
+          type: string
+          format: date-time
+        updatedBy:
+          $ref: '#/components/schemas/Uuid'
+        deleted:
+          type: boolean
+        noteId:
+          $ref: '#/components/schemas/Uuid'
+        userId:
+          $ref: '#/components/schemas/Uuid'
+        role:
+          $ref: '#/components/schemas/NoteMemberRole'
+        displayName:
+          type: string
+        ownerName:
+          description: Imię osoby, która udostępniła notatkę
           type: string
     NoteRecord:
       type: object
@@ -1671,6 +1851,7 @@ components:
         - $ref: '#/components/schemas/TagRecord'
         - $ref: '#/components/schemas/NoteTagRecord'
         - $ref: '#/components/schemas/AttachmentRecord'
+        - $ref: '#/components/schemas/NoteMemberRecord'
       discriminator:
         propertyName: entity
         mapping:
@@ -1681,6 +1862,7 @@ components:
           tag: '#/components/schemas/TagRecord'
           noteTag: '#/components/schemas/NoteTagRecord'
           attachment: '#/components/schemas/AttachmentRecord'
+          noteMember: '#/components/schemas/NoteMemberRecord'
 
     RevokedRecord:
       description: Rekord, do którego użytkownik stracił dostęp (np. notatkę przeniesiono do notatnika, którego nie jest członkiem). Klient usuwa go lokalnie.
@@ -1886,7 +2068,7 @@ components:
             - $ref: '#/components/schemas/Uuid'
         entity:
           type: string
-          description: Rodzaj rekordu (`notebookMember` nie jest dozwolony — członkostwo zmienia się przez `/notebooks`)
+          description: Rodzaj rekordu (`notebookMember` i `noteMember` nie są dozwolone — dostęp zmienia się przez `/notebooks` i `/notes`)
           enum: [notebook, note, block, tag, noteTag, attachment]
         id:
           $ref: '#/components/schemas/Uuid'

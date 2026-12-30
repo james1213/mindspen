@@ -183,6 +183,9 @@ a { color: var(--accent); }
 .marked-count { flex: 1; min-width: max-content; white-space: nowrap; font-weight: 700; font-variant-numeric: tabular-nums; }
 .note-title { color: var(--strong); font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: flex; gap: 6px; align-items: center; }
 .note-title .pin { color: var(--accent); display: inline-flex; }
+.note-title-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+/* udostępnione: ta sama ikona przy notatniku i notatce */
+.shared-badge { display: inline-flex; flex: none; color: var(--accent); }
 .untitled { color: var(--muted); font-weight: 400; font-style: italic; }
 .note-meta { display: flex; gap: 8px; color: var(--muted); font-size: .875rem; min-width: 0; }
 .note-date { flex: none; }
@@ -368,9 +371,12 @@ a { color: var(--accent); }
 .menu-title { font-size: .8125rem; color: var(--muted); padding: 4px 10px; }
 .sidebar-footer .menu { top: auto; bottom: calc(100% + 4px); }
 .note-notebook {
+  display: inline-flex; align-items: center; gap: 4px;
   flex: none; font-size: .75rem; padding: 0 6px; border-radius: 999px; background: var(--accent-soft); color: var(--accent);
-  max-width: 120px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; align-self: center;
+  max-width: 130px; align-self: center;
 }
+.note-notebook > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.note-notebook > svg { flex: none; }
 .notebook-chip {
   display: inline-flex; align-items: center; gap: 6px; max-width: 200px; border: 1px solid var(--line); background: var(--bg);
   color: var(--text); border-radius: 999px; padding: 4px 10px; font-size: .875rem; margin-right: 4px;

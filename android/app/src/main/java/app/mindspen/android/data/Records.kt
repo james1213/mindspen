@@ -164,6 +164,28 @@ data class AttachmentRecord(
     val deleted: Boolean = false,
 )
 
+/** Dostęp do pojedynczej notatki (api/README.md, rozdział 5); zmienia go tylko serwer. */
+@Entity(tableName = "note_members", indices = [Index("noteId"), Index("userId")])
+@Serializable
+data class NoteMemberRecord(
+    @PrimaryKey val id: String,
+    val entity: String = "noteMember",
+    val noteId: String,
+    val userId: String,
+    /** editor / viewer */
+    val role: String,
+    val displayName: String,
+    /** Kto udostępnił. */
+    val ownerName: String,
+    val version: Long = 0,
+    val seq: Long = 0,
+    val createdAt: String,
+    val createdBy: String,
+    val updatedAt: String,
+    val updatedBy: String,
+    val deleted: Boolean = false,
+)
+
 /** Zmiana czekająca na wysłanie (api/README.md, rozdział 6.3). */
 @Entity(tableName = "outbox", indices = [Index("entity", "recordId")])
 data class OutboxEntry(

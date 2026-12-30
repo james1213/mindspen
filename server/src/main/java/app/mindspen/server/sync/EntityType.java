@@ -45,7 +45,12 @@ public enum EntityType {
             Set.of("noteId", "sha256", "mimeType", "fileName", "size", "width", "height", "thumbnailSha256",
                     "createdAt", "deleted"),
             List.of("noteId", "sha256", "mimeType", "fileName", "size", "width", "height", "thumbnailSha256"),
-            List.of("noteId", "sha256", "mimeType", "fileName", "size"));
+            List.of("noteId", "sha256", "mimeType", "fileName", "size")),
+    NOTE_MEMBER("noteMember",
+            List.of("noteId", "userId", "role", "displayName", "ownerName"),
+            null, // tylko serwer, przez /notes/{id}/members
+            List.of(),
+            List.of());
 
     /** Nazwa w JSON (pole `entity`). */
     public final String json;
