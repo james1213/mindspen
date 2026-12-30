@@ -132,6 +132,15 @@ class PasswordResetTest extends IntegrationTest {
     }
 
     @Test
+    void serverWithoutMailSaysSo() throws Exception {
+        assertThat(call(get("/api/v1/health"), null, null).body().get("mail").booleanValue()).isFalse();
+        assertThat(call(post("/api/v1/auth/password-reset/request"), null, "{\"email\":\"admin@test.local\"}").code()).isEqualTo("mail_disabled");
+        assertThat(call(post("/api/v1/invites"), adminToken(), "{\"email\":\"x@test.local\",\"sendMail\":true}").code()).isEqualTo("mail_disabled");
+        String token = call(post("/api/v1/invites"), adminToken(), "{}").body().get("token").asString();
+        assertThat(call(get("/api/v1/invites/check/" + token), null, null).body().get("confirmEmail").booleanValue()).isFalse();
+    }
+
+    @Test
     void guessingTokensIsLimited() throws Exception {
         Response last = null;
         for (int i = 0; i < 11; i++) {

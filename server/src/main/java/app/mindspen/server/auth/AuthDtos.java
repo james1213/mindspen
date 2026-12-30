@@ -31,7 +31,17 @@ public final class AuthDtos {
             @NotNull @Size(min = 10, max = 200) String password,
             @NotBlank @Size(max = 100) String displayName,
             @NotNull @Pattern(regexp = CLIENTS) String client,
-            @NotBlank @Size(max = 100) String deviceName) {
+            @NotBlank @Size(max = 100) String deviceName,
+            @Pattern(regexp = "\\d{6}") String emailCode) {
+    }
+
+    /** Prośba o kod potwierdzający adres przy zakładaniu konta. */
+    public record EmailCodeRequest(@NotNull @Size(min = 16, max = 128) String inviteToken,
+                                   @NotBlank @Email @Size(max = 254) String email) {
+    }
+
+    /** „Nie pamiętam hasła”. */
+    public record ResetMailRequest(@NotBlank @Email @Size(max = 254) String email) {
     }
 
     /** Token z linku do zmiany hasła (część adresu po „#”). */

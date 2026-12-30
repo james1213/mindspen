@@ -5,7 +5,7 @@ plugins {
 }
 
 group = "app.mindspen"
-version = "0.9.2"
+version = "0.10.0"
 
 java {
     toolchain {
@@ -26,6 +26,7 @@ dependencies {
     implementation("org.springframework.boot:spring-boot-starter-jdbc")
     implementation("org.springframework.boot:spring-boot-starter-flyway")
     implementation("org.flywaydb:flyway-database-postgresql")
+    implementation("org.springframework.boot:spring-boot-starter-mail")
     // Argon2id do haseł
     implementation("org.bouncycastle:bcprov-jdk18on:1.87")
     runtimeOnly("org.postgresql:postgresql")

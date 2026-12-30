@@ -47,7 +47,8 @@ public class SecurityConfig {
 
     /** Endpointy dostępne bez logowania. Nagłówek Authorization jest w nich ignorowany. */
     private static final Set<String> PUBLIC_POST = Set.of("/api/v1/auth/login", "/api/v1/auth/refresh", "/api/v1/auth/register",
-            "/api/v1/auth/password-reset", "/api/v1/auth/password-reset/check");
+            "/api/v1/auth/register/code", "/api/v1/auth/password-reset", "/api/v1/auth/password-reset/check",
+            "/api/v1/auth/password-reset/request");
 
     @Bean
     SecretKey jwtKey(MindsPenProperties props) {

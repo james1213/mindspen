@@ -28,11 +28,16 @@ public class RateLimiter {
 
     /** Rejestruje próbę; po przekroczeniu limitu rzuca 429. */
     public void check(String key) {
+        check(key, MAX_ATTEMPTS);
+    }
+
+    /** Jak wyżej, z własnym limitem prób w oknie. */
+    public void check(String key, int maxAttempts) {
         Instant now = clock.instant();
         Deque<Instant> q = attempts.computeIfAbsent(key, k -> new ArrayDeque<>());
         synchronized (q) {
             while (!q.isEmpty() && q.peekFirst().isBefore(now.minus(WINDOW))) q.pollFirst();
-            if (q.size() >= MAX_ATTEMPTS) {
+            if (q.size() >= maxAttempts) {
                 long retry = Duration.between(now, q.peekFirst().plus(WINDOW)).toSeconds() + 1;
                 throw new ApiException(HttpStatus.TOO_MANY_REQUESTS, "rate_limited", "Za dużo prób, spróbuj później", retry);
             }

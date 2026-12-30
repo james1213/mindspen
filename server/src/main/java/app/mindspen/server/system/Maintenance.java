@@ -66,6 +66,8 @@ public class Maintenance {
             jdbc.sql("update sync_state set purged_seq = greatest(purged_seq, ?) where id = 1").param(purged).update();
             int ops = jdbc.sql("delete from processed_ops where created_at < ?")
                     .param(now.minus(PROCESSED_OPS_RETENTION).atOffset(ZoneOffset.UTC)).update();
+            jdbc.sql("delete from email_codes where expires_at < ?").param(now.atOffset(ZoneOffset.UTC)).update();
+            jdbc.sql("delete from password_resets where expires_at < ?").param(now.atOffset(ZoneOffset.UTC)).update();
             return new int[]{records.size(), revocations.size(), ops};
         });
 

@@ -183,6 +183,8 @@ curl http://127.0.0.1:8081/api/v1/health   # → {"status":"ok",…}  (port z SE
 
 Po pierwszym starcie **usuń `ADMIN_PASSWORD` z `.env`** — konto już istnieje, a hasło nie powinno leżeć na dysku.
 
+Pocztę (zaproszenia mailem, „Nie pamiętam hasła”) włączysz według rozdziału 11 — teraz albo później.
+
 ## 6. nginx i certyfikat
 
 Aplikacja webowa — katalog należy do Ciebie, więc `update.sh` odświeży go bez `sudo`. Budowanie odbywa się
@@ -278,7 +280,8 @@ Plik APK możesz też wysłać rodzinie (wymaga zgody na instalację z nieznanyc
 ścieżka **testów wewnętrznych w Google Play** (`./gradlew :app:bundleRelease`) — automatyczne aktualizacje.
 
 Rodzina: jako administrator utwórz zaproszenie w aplikacji — na komputerze **menu konta (imię na dole listy) →
-Zaproszenia**, na telefonie **☰ → Zaproszenia** — i wyślij link. Potem możesz udostępnić tej osobie notatnik
+Zaproszenia**, na telefonie **☰ → Zaproszenia**. Z włączoną pocztą (rozdział 11) wystarczy wpisać adres, bez niej
+wyślij link samodzielnie. Potem możesz udostępnić tej osobie notatnik
 (⋮ / „…” przy notatniku → Udostępnij). To samo przez API, np. z terminala:
 
 ```bash
@@ -461,6 +464,55 @@ Obraz PostgreSQL odświeżysz przez `docker compose pull && docker compose up -d
 - **502 Bad Gateway:** serwer jeszcze startuje albo port w nginx nie zgadza się z `SERVER_PORT` (`docker compose ps`).
 - **Brak certyfikatu:** sprawdź, że domena wskazuje na VPS (`dig +short mindspen.com`).
 - **Stan kontenerów:** `docker compose ps`; zużycie pamięci: `docker stats`.
+
+## 11. Poczta (zaproszenia i hasła mailem)
+
+Serwer wysyła przez zwykłą skrzynkę pocztową, tak jak program pocztowy. **Własnego serwera pocztowego na VPS nie instaluj:**
+`mindspen.com` pozwala wysyłać tylko serwerom OVH (rekord SPF `include:mx.ovh.com -all`), więc wiadomości wysłane wprost
+z VPS byłyby odrzucane albo trafiałyby do spamu.
+
+**1. Skrzynka.** W panelu OVHcloud: **Web Cloud → Emails → MX Plan** → wybierz usługę → zakładka **Konto e-mail** →
+**Dodaj konto**. Adres np. `no-reply@mindspen.com` i długie, losowe hasło. Jeśli na liście nie ma usługi dla
+`mindspen.com`, trzeba ją najpierw zamówić albo włączyć — OVH dołącza skrzynkę do części ofert domen i hostingu.
+
+**2. Ustawienia.** W `~/mindspen/deploy/.env` dopisz (hasło w pojedynczych cudzysłowach):
+
+```bash
+SMTP_HOST=smtp.mail.ovh.net
+SMTP_PORT=465
+SMTP_USER=no-reply@mindspen.com
+SMTP_PASSWORD='haslo-skrzynki'
+```
+
+**3. Uruchomienie i sprawdzenie:**
+
+```bash
+docker compose up -d server
+docker compose logs server | grep Poczta     # → „Poczta: połączono z smtp.mail.ovh.net:465, nadawca no-reply@mindspen.com”
+```
+
+Potem wyślij z aplikacji zaproszenie na własny drugi adres (np. w Gmailu) i sprawdź, czy nie wpadło do spamu.
+
+**4. DKIM** (podpis, dzięki któremu wiadomości rzadziej trafiają do spamu) OVH włącza zwykle sam. Sprawdzenie: **MX Plan →
+Przegląd → Domena do skonfigurowania**, wskaźnik **DKIM**; czerwony kliknij i wybierz **Skonfiguruj DKIM**. Trwa to do 24 godzin.
+
+Co się wtedy zmienia:
+
+- Zaproszenia: administrator wpisuje adres i serwer wysyła link. Link z wiadomości od razu pozwala założyć konto.
+- Link skopiowany ręcznie: zakładając konto, trzeba podać kod, który przyjdzie na wpisany adres.
+- Logowanie: „Nie pamiętam hasła” wysyła link do nowego hasła na adres konta. **Sprawdź w Użytkownicy…, czy adresy obecnych
+  kont są prawdziwe** (także administratora) — na nieistniejący adres link nie dotrze, a kto czyta pocztę pod adresem konta,
+  ten może zmienić jego hasło.
+
+**Problemy** (`docker compose logs server | grep Poczta`):
+
+- `AuthenticationFailedException` — zły adres skrzynki albo hasło; użytkownik to pełny adres e-mail.
+- `Connection timed out` / `Couldn't connect` — zły `SMTP_HOST` lub port albo zapora VPS blokuje ruch wychodzący:
+  `nc -zv smtp.mail.ovh.net 465`.
+- Błąd w ustawieniach poczty nie zatrzymuje serwera — notatki działają dalej, a hasło można zmienić linkiem od administratora.
+
+**Inny dostawca** (Gmail z hasłem aplikacji, Brevo itp.): jego `SMTP_HOST`, `SMTP_USER`, `SMTP_PASSWORD`, zwykle `SMTP_PORT=587`.
+Jeśli wysyłasz z adresu `@mindspen.com`, dodaj do DNS rekordy SPF i DKIM, które poda dostawca. Wyłączenie poczty: puste `SMTP_HOST`.
 
 ## Co jest zabezpieczone
 

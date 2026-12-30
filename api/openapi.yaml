@@ -147,6 +147,33 @@ paths:
         '429':
           $ref: '#/components/responses/TooManyRequests'
 
+  /auth/register/code:
+    post:
+      tags: [auth]
+      operationId: sendEmailCode
+      summary: Kod potwierdzający adres e-mail przy zakładaniu konta
+      description: >-
+        Wysyła na podany adres 6-cyfrowy kod ważny 15 minut (5 prób); nowy zastępuje poprzedni. Potrzebny, gdy
+        `InviteCheck.confirmEmail = true`.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EmailCodeRequest'
+      responses:
+        '204':
+          description: Kod wysłany
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '503':
+          $ref: '#/components/responses/MailFailed'
+
   /auth/sessions:
     get:
       tags: [auth]
@@ -204,11 +231,36 @@ paths:
         '429':
           $ref: '#/components/responses/TooManyRequests'
 
+  /auth/password-reset/request:
+    post:
+      tags: [auth]
+      operationId: requestPasswordReset
+      summary: „Nie pamiętam hasła” — link do nowego hasła na adres konta
+      description: >-
+        Odpowiedź jest zawsze taka sama (`204`), także gdy nie ma takiego konta. Link jest ważny godzinę.
+        Serwer bez poczty: `409`, `mail_disabled`.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ResetMailRequest'
+      responses:
+        '204':
+          description: Przyjęto; jeśli jest takie konto, wiadomość została wysłana
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+
   /auth/password-reset:
     post:
       tags: [auth]
       operationId: resetPassword
-      summary: Ustawienie nowego hasła z linku od administratora (kończy wszystkie sesje tej osoby)
+      summary: Ustawienie nowego hasła z linku (kończy wszystkie sesje tej osoby)
       description: 'Nieważny, wykorzystany albo zastąpiony link: `400`, `reset_invalid`.'
       security: []
       requestBody:
@@ -396,6 +448,8 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
 
   /invites/{inviteId}:
     parameters:
@@ -834,7 +888,7 @@ components:
 
   responses:
     BadRequest:
-      description: Niepoprawne żądanie (`validation_failed`, `invite_invalid`, `reset_invalid`, `hash_mismatch`)
+      description: Niepoprawne żądanie (`validation_failed`, `invite_invalid`, `email_code_required`, `email_code_invalid`, `reset_invalid`, `hash_mismatch`)
       content:
         application/problem+json:
           schema:
@@ -858,7 +912,7 @@ components:
           schema:
             $ref: '#/components/schemas/Problem'
     Conflict:
-      description: Konflikt (`email_taken`, członek już istnieje)
+      description: Konflikt (`email_taken`, członek już istnieje, `mail_disabled`)
       content:
         application/problem+json:
           schema:
@@ -877,6 +931,12 @@ components:
             $ref: '#/components/schemas/Problem'
     UnsupportedMediaType:
       description: Zły Content-Type — pliki wysyła się jako `application/octet-stream` (`validation_failed`)
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    MailFailed:
+      description: Serwer poczty nie przyjął wiadomości (`mail_failed`)
       content:
         application/problem+json:
           schema:
@@ -955,6 +1015,10 @@ components:
             - not_found
             - invite_invalid
             - reset_invalid
+            - email_code_required
+            - email_code_invalid
+            - mail_disabled
+            - mail_failed
             - email_taken
             - member_exists
             - cursor_expired
@@ -983,6 +1047,10 @@ components:
           enum: [ok]
         version:
           type: string
+        mail:
+          description: >-
+            Czy serwer wysyła pocztę (zaproszenia, „Nie pamiętam hasła”). Brak pola — starszy serwer, czyli nie.
+          type: boolean
 
     # ------------------------------------------------------------ auth i użytkownicy
     LoginRequest:
@@ -1019,6 +1087,21 @@ components:
           $ref: '#/components/schemas/ClientType'
         deviceName:
           $ref: '#/components/schemas/DeviceName'
+        emailCode:
+          description: Kod z wiadomości (`POST /auth/register/code`); wymagany, gdy `InviteCheck.confirmEmail = true`
+          type: string
+          pattern: '^[0-9]{6}$'
+          nullable: true
+    EmailCodeRequest:
+      type: object
+      required: [inviteToken, email]
+      properties:
+        inviteToken:
+          type: string
+          minLength: 16
+          maxLength: 128
+        email:
+          $ref: '#/components/schemas/Email'
     RefreshRequest:
       type: object
       properties:
@@ -1117,6 +1200,12 @@ components:
       type: string
       minLength: 16
       maxLength: 128
+    ResetMailRequest:
+      type: object
+      required: [email]
+      properties:
+        email:
+          $ref: '#/components/schemas/Email'
     ResetCheckRequest:
       type: object
       required: [token]
@@ -1181,6 +1270,11 @@ components:
           type: string
           format: uuid
           nullable: true
+        mailedAt:
+          description: Kiedy serwer wysłał zaproszenie na `email`
+          type: string
+          format: date-time
+          nullable: true
     CreateInviteRequest:
       type: object
       properties:
@@ -1194,6 +1288,12 @@ components:
           minimum: 1
           maximum: 30
           default: 7
+        sendMail:
+          description: >-
+            Wyślij zaproszenie na `email` (wtedy wymagany). Nieudana wysyłka nie jest błędem — `invite.mailedAt` jest puste,
+            a `url` można przekazać samodzielnie. Serwer bez poczty: `409`, `mail_disabled`.
+          type: boolean
+          nullable: true
     InviteCreated:
       type: object
       required: [invite, token, url]
@@ -1221,6 +1321,11 @@ components:
           type: string
           format: date-time
           nullable: true
+        confirmEmail:
+          description: >-
+            Zakładając konto, trzeba podać kod z wiadomości (`POST /auth/register/code`). Nie trzeba, gdy link pochodzi
+            z zaproszenia wysłanego mailem — sam potwierdza adres — albo gdy serwer nie wysyła poczty.
+          type: boolean
 
     # ------------------------------------------------------------ notatniki
     NoteMemberRole:

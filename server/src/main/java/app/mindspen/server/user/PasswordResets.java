@@ -18,22 +18,26 @@ import app.mindspen.server.auth.SessionRepository;
 import app.mindspen.server.auth.Tokens;
 import app.mindspen.server.config.MindsPenProperties;
 import app.mindspen.server.error.ApiException;
+import app.mindspen.server.mail.Mailer;
+import app.mindspen.server.mail.Mails;
 
 /**
- * Nowe hasło bez znajomości starego: administrator tworzy jednorazowy link i sam go przekazuje (serwer nie wysyła
- * poczty). Token jest w linku po „#”, więc nie trafia do logów serwera ani nginx.
+ * Nowe hasło bez znajomości starego, z jednorazowego linku. Użytkownik dostaje go mailem („Nie pamiętam hasła”) albo od
+ * administratora, który tworzy go i sam przekazuje. Token jest w linku po „#”, więc nie trafia do logów serwera ani nginx.
  */
 @Service
 public class PasswordResets {
 
+    /** Link od administratora: zanim ktoś go otworzy, może minąć trochę czasu. */
     static final Duration VALID = Duration.ofDays(3);
+    static final Duration MAIL_VALID = Duration.ofHours(1);
 
     private static final Logger log = LoggerFactory.getLogger(PasswordResets.class);
 
     public record Link(String url, Instant expiresAt) {
     }
 
-    /** Czyje hasło ustawi link; `valid = false` — nieważny, wykorzystany albo zastąpiony nowszym. */
+    /** Czyje hasło ustawi link; `valid = false` — nieważny, wykorzystany albo cofnięty. */
     public record Check(boolean valid, String email, Instant expiresAt) {
     }
 
@@ -42,32 +46,48 @@ public class PasswordResets {
     private final SessionRepository sessions;
     private final PasswordEncoder passwords;
     private final MindsPenProperties props;
+    private final Mailer mailer;
     private final Clock clock;
 
     public PasswordResets(JdbcClient jdbc, UserRepository users, SessionRepository sessions, PasswordEncoder passwords,
-                          MindsPenProperties props, Clock clock) {
+                          MindsPenProperties props, Mailer mailer, Clock clock) {
         this.jdbc = jdbc;
         this.users = users;
         this.sessions = sessions;
         this.passwords = passwords;
         this.props = props;
+        this.mailer = mailer;
         this.clock = clock;
     }
 
     @Transactional
     public Link create(UUID adminId, UUID userId) {
         if (users.findById(userId).isEmpty()) throw ApiException.notFound();
-        Instant now = clock.instant().truncatedTo(ChronoUnit.MILLIS);
-        Instant expiresAt = now.plus(VALID);
-        String token = Tokens.random(32);
-        jdbc.sql("""
-                        insert into password_resets (user_id, token_hash, created_by, created_at, expires_at) values (?, ?, ?, ?, ?)
-                        on conflict (user_id) do update set token_hash = excluded.token_hash, created_by = excluded.created_by,
-                                                            created_at = excluded.created_at, expires_at = excluded.expires_at
-                        """)
-                .params(userId, Tokens.hash(token), adminId, now.atOffset(ZoneOffset.UTC), expiresAt.atOffset(ZoneOffset.UTC))
-                .update();
+        jdbc.sql("delete from password_resets where user_id = ?").param(userId).update(); // nowy zastępuje poprzednie
+        Link link = insert(userId, adminId, VALID);
         log.info("Administrator {} utworzył link do zmiany hasła użytkownika {}", adminId, userId);
+        return link;
+    }
+
+    /**
+     * Wysyła link na adres konta, jeśli takie jest. Całość po odpowiedzi do klienta: czas odpowiedzi nie zdradza, czy
+     * konto istnieje. Wcześniejsze linki zostają ważne — patrz V6__mail.sql.
+     */
+    public void mailLink(String address) {
+        mailer.requireEnabled();
+        mailer.inBackground(() -> users.findByEmail(UserAccounts.normalizeEmail(address)).ifPresent(user -> {
+            Link link = insert(user.id(), user.id(), MAIL_VALID);
+            mailer.send(Mails.passwordReset(user.email(), link.url(), MAIL_VALID));
+        }));
+    }
+
+    private Link insert(UUID userId, UUID createdBy, Duration valid) {
+        Instant now = clock.instant().truncatedTo(ChronoUnit.MILLIS);
+        Instant expiresAt = now.plus(valid);
+        String token = Tokens.random(32);
+        jdbc.sql("insert into password_resets (user_id, token_hash, created_by, created_at, expires_at) values (?, ?, ?, ?, ?)")
+                .params(userId, Tokens.hash(token), createdBy, now.atOffset(ZoneOffset.UTC), expiresAt.atOffset(ZoneOffset.UTC))
+                .update();
         return new Link(props.publicUrl().replaceAll("/+$", "") + "/reset#" + token, expiresAt);
     }
 

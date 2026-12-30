@@ -4,6 +4,7 @@ import {
   listNoteMembers, removeMember, removeNoteMember,
   type Invite, type Member, type ShareRole,
 } from '../api/family';
+import { serverSendsMail } from '../api/account';
 import { repo, scheduler, session } from '../container';
 import { plural } from '../core/plural';
 import { TRASH_DAYS, type NoteAccess, type NotebookItem } from '../data/notesRepo';
@@ -379,28 +380,41 @@ function SharePeople({ title, owner, synced, missing, list, add: addPerson, chan
   );
 }
 
-/** Zaproszenia (administrator): nowy link, lista, anulowanie. */
+/** Zaproszenia (administrator): wysłanie mailem albo link do przekazania, lista, anulowanie. */
 export function InvitesDialog({ onClose }: { onClose: () => void }) {
   const [invites, setInvites] = useState<Invite[] | null>(null);
   const [email, setEmail] = useState('');
+  /** Serwer wysyła pocztę — wtedy zwykle wystarczy wpisać adres; link do skopiowania zostaje jako drugi sposób. */
+  const [mail, setMail] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [sentTo, setSentTo] = useState<string | null>(null);
   const [link, setLink] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const load = () => listInvites().then(setInvites, (e) => setError(message(e)));
-  useEffect(() => void load(), []);
+  useEffect(() => {
+    void load();
+    void serverSendsMail().then(setMail, () => {});
+  }, []);
 
-  const create = async (e: FormEvent) => {
-    e.preventDefault();
+  const create = async (send: boolean) => {
+    setBusy(true);
     setError(null);
     setCopied(false);
+    setLink(null);
+    setSentTo(null);
     try {
-      const r = await createInvite(email || null);
-      setLink(r.url);
+      const { invite, url } = await createInvite(email || null, send);
+      if (invite.mailedAt) setSentTo(invite.email ?? null);
+      else setLink(url);
+      if (send && !invite.mailedAt) setError('Nie udało się wysłać wiadomości. Skopiuj link i przekaż go samodzielnie.');
       setEmail('');
       await load();
     } catch (err) {
       setError(message(err));
+    } finally {
+      setBusy(false);
     }
   };
   const copy = async () => {
@@ -410,17 +424,27 @@ export function InvitesDialog({ onClose }: { onClose: () => void }) {
   };
   const status = (i: Invite) =>
     i.usedAt ? 'wykorzystane' : new Date(i.expiresAt) < new Date() ? 'wygasło'
-      : `ważne do ${new Date(i.expiresAt).toLocaleDateString('pl-PL')}`;
+      : `${i.mailedAt ? 'wysłane, ' : ''}ważne do ${new Date(i.expiresAt).toLocaleDateString('pl-PL')}`;
 
   return (
     <Modal title="Zaproszenia" onClose={onClose} wide>
       <div className="modal-body">
-        <p className="muted">Link z zaproszeniem pozwala założyć konto. Wyślij go, np. SMS-em albo w komunikatorze.</p>
-        <form className="share-form" onSubmit={create}>
-          <input type="email" placeholder="E-mail osoby (opcjonalnie — wtedy tylko na ten adres)" aria-label="E-mail"
-            value={email} onChange={(e) => setEmail(e.target.value)} />
-          <button type="submit" className="primary">Utwórz link</button>
+        <p className="muted">
+          {mail ? 'Zaproszona osoba dostanie mailem link do założenia konta.'
+            : 'Link z zaproszeniem pozwala założyć konto. Wyślij go, np. SMS-em albo w komunikatorze.'}
+        </p>
+        <form className="share-form" onSubmit={(e) => { e.preventDefault(); void create(mail); }}>
+          <input type="email" placeholder={mail ? 'E-mail osoby' : 'E-mail osoby (opcjonalnie — wtedy tylko na ten adres)'} aria-label="E-mail"
+            required={mail} value={email} onChange={(e) => setEmail(e.target.value)} />
+          <button type="submit" className="primary" disabled={busy}>{mail ? 'Wyślij zaproszenie' : 'Utwórz link'}</button>
         </form>
+        {mail && (
+          <p className="hint invite-by-link">
+            Wolisz przekazać je w komunikatorze?
+            <button type="button" className="text-button" disabled={busy} onClick={() => void create(false)}>Utwórz link</button>
+          </p>
+        )}
+        {sentTo && <p role="status">Zaproszenie wysłane na <b>{sentTo}</b>.</p>}
         {link && (
           <div className="invite-link">
             <code>{link}</code>

@@ -145,6 +145,9 @@ a { color: var(--accent); }
 }
 .auth-card input:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
 .auth-card .hint { text-align: center; margin: 0; }
+.auth-card .code-input { font-size: 1.5rem; letter-spacing: .3em; text-align: center; font-variant-numeric: tabular-nums; }
+.auth-card input:read-only { color: var(--muted); }
+.invite-by-link { margin: 0; }
 
 /* ---------------------------------------------------------------- układ */
 /* lista | uchwyt zmiany szerokości (SidebarResizer) | notatka */

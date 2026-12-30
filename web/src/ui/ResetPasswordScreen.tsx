@@ -10,10 +10,10 @@ import { navigate } from './router';
  * się kończy i strona wczytuje się od nowa — ma dalej pokazać potwierdzenie, a nie „link jest nieważny”.
  */
 const DONE_KEY = 'mindspen.resetDone';
-const INVALID = 'Ten link jest nieważny albo został już wykorzystany. Poproś administratora o nowy.';
+const INVALID = 'Ten link jest nieważny albo został już wykorzystany. Poproś o nowy na ekranie logowania („Nie pamiętam hasła”) albo u administratora.';
 
 /**
- * Nowe hasło z linku od administratora: https://…/reset#TOKEN. Token jest po „#”, więc przeglądarka nie wysyła go
+ * Nowe hasło z linku (z wiadomości albo od administratora): https://…/reset#TOKEN. Token jest po „#”, więc przeglądarka nie wysyła go
  * w adresie strony. Działa też, gdy w tej przeglądarce jest zalogowany ktoś inny — jego sesji nie rusza.
  */
 export function ResetPasswordScreen() {

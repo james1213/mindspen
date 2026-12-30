@@ -92,10 +92,10 @@ export class Session {
     await this.enter(unwrap(r));
   }
 
-  async register(inviteToken: string, email: string, password: string, displayName: string): Promise<void> {
+  async register(inviteToken: string, email: string, password: string, displayName: string, emailCode: string | null): Promise<void> {
     await this.revoking;
     const r = await api.POST('/auth/register', {
-      body: { inviteToken, email, password, displayName, client: CLIENT, deviceName: deviceName() },
+      body: { inviteToken, email, password, displayName, emailCode, client: CLIENT, deviceName: deviceName() },
     });
     const t = unwrap(r);
     history.replaceState(null, '', '/');

@@ -180,7 +180,7 @@ Uprawnienia są nadawane **na poziomie notatnika**, a dodatkowo można udostępn
   opuścić notatnik; właściciel nie może. Ponowne dodanie usuniętej osoby przywraca ten sam rekord członkostwa.
 - Właściciel może **przekazać notatnik** innemu członkowi (`PATCH …/members/{userId}` z rolą `owner`): ta osoba
   zostaje właścicielem, dotychczasowy właściciel — edytorem, a `notebook.ownerId` się zmienia.
-- Rejestracja jest **tylko na zaproszenie** (link generuje administrator).
+- Rejestracja jest **tylko na zaproszenie** administratora: wysłane przez serwer mailem albo jako link do przekazania.
 
 **Pojedyncza notatka** (`/notes/{id}/members`, rekordy `noteMember`): właściciel notatnika — także Skrzynki, której samej
 udostępnić się nie da — daje dostęp do jednej notatki, z jej liniami i załącznikami.
@@ -349,8 +349,15 @@ albo zakończenie sesji → serwer zamyka połączenie kodem **4401**; klient od
 - Pierwsze konto administratora tworzy serwer przy starcie ze zmiennych środowiskowych.
 - Logowanie ma limit prób (`429`).
 - **Zmiana hasła** (`POST /me/password`, z obecnym hasłem) kończy wszystkie inne sesje tej osoby.
-- **Zapomniane hasło:** administrator tworzy link (`POST /users/{id}/password-reset`) i sam go przekazuje — serwer nie wysyła
-  poczty. Link jest jednorazowy, ważny 3 dni, a nowy zastępuje poprzedni; token jest po „#”, więc nie trafia do logów.
+- **Poczta** jest opcjonalna (`Health.mail`). Bez niej zaproszenia i linki do nowego hasła przekazuje się samodzielnie.
+- **Potwierdzenie adresu:** konto powstaje dopiero po podaniu kodu z wiadomości (`POST /auth/register/code`, potem `emailCode`
+  w `/auth/register`): 6 cyfr, 15 minut, 5 prób. Link z zaproszenia wysłanego mailem ma osobny token, który sam potwierdza
+  adres; link pokazany administratorowi tego nie dowodzi. O potrzebie kodu mówi `InviteCheck.confirmEmail`.
+- **Zapomniane hasło:** `POST /auth/password-reset/request` wysyła na adres konta link ważny godzinę. Odpowiedź i jej czas nie
+  zdradzają, czy konto istnieje; na jeden adres wychodzi najwyżej 5 wiadomości na 15 minut. Kolejna prośba nie unieważnia
+  poprzednich linków, użycie jednego — unieważnia wszystkie.
+- **Link od administratora** (`POST /users/{id}/password-reset`), przekazywany samodzielnie, jest ważny 3 dni i zastępuje
+  poprzednie. Każdy link działa raz; token jest po „#”, więc nie trafia do logów.
   Strona `/reset` ustawia hasło (`POST /auth/password-reset`), co kończy wszystkie sesje tej osoby. W bazie jest tylko skrót tokenu.
 
 ## 9. Błędy
@@ -369,6 +376,10 @@ z dodatkowym polem `code`:
 | `not_found` | 404 | nie ma takiego zasobu |
 | `invite_invalid` | 400 | zaproszenie nieważne lub wykorzystane |
 | `reset_invalid` | 400 | link do zmiany hasła nieważny, wykorzystany albo zastąpiony nowszym |
+| `email_code_required` | 400 | przy zakładaniu konta brakuje kodu potwierdzającego adres |
+| `email_code_invalid` | 400 | zły kod, kod wygasł albo skończyły się próby |
+| `mail_disabled` | 409 | ten serwer nie wysyła poczty |
+| `mail_failed` | 503 | serwer poczty nie przyjął wiadomości |
 | `email_taken` | 409 | konto z tym e-mailem już istnieje |
 | `cursor_expired` | 410 | kursor synchronizacji zbyt stary |
 | `hash_mismatch` | 400 | skrót przesłanego pliku się nie zgadza |

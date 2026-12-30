@@ -48,6 +48,8 @@ public abstract class IntegrationTest {
         r.add("mindspen.blobs.max-size", () -> "1MB");
     }
 
+    private static final java.util.concurrent.atomic.AtomicInteger LOGINS = new java.util.concurrent.atomic.AtomicInteger();
+
     @Autowired
     protected WebApplicationContext context;
 
@@ -85,7 +87,9 @@ public abstract class IntegrationTest {
     }
 
     protected JsonNode login(String email, String password, String client) throws Exception {
-        Response r = call(post("/api/v1/auth/login"), null, """
+        // Każde logowanie z innego adresu: limit prób ma własne testy, a tu nie powinien przeszkadzać
+        String ip = "10.200." + LOGINS.incrementAndGet() / 250 + "." + LOGINS.get() % 250;
+        Response r = call(post("/api/v1/auth/login").with(q -> { q.setRemoteAddr(ip); return q; }), null, """
                 {"email":"%s","password":"%s","client":"%s","deviceName":"Test"}""".formatted(email, password, client));
         assertThat(r.status()).as(r.body().toString()).isEqualTo(200);
         return r.body();

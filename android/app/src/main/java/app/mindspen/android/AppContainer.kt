@@ -111,7 +111,8 @@ class AppContainer(context: Context) {
 
     suspend fun register(
         serverUrl: String, inviteToken: String, email: String, password: String, displayName: String, deviceName: String,
-    ) = enter(serverUrl) { api.register(serverUrl, inviteToken, email, password, displayName, deviceName) }
+        emailCode: String?,
+    ) = enter(serverUrl) { api.register(serverUrl, inviteToken, email, password, displayName, deviceName, emailCode) }
 
     /** Zalogowanie: dane poprzedniej osoby znikają, zanim zapisze się sesja nowej. Działa do końca także po zamknięciu ekranu. */
     private suspend fun enter(serverUrl: String, logIn: suspend () -> TokenResponse) = scope.async {

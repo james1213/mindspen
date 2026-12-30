@@ -61,16 +61,12 @@ public class AuthService {
         return openSession(user.get(), req.client(), req.deviceName());
     }
 
+    /** Adres jest już potwierdzony (EmailCodes.requireConfirmed). */
     @Transactional
     public Issued register(AuthDtos.RegisterRequest req) {
         Instant now = now();
-        InviteRepository.InviteRow invite = invites.lockByTokenHash(Tokens.hash(req.inviteToken()))
-                .filter(i -> i.isUsable(now))
-                .orElseThrow(() -> ApiException.badRequest("invite_invalid", "Zaproszenie jest nieważne lub wykorzystane"));
         String email = UserAccounts.normalizeEmail(req.email());
-        if (invite.email() != null && !invite.email().equals(email)) {
-            throw ApiException.badRequest("invite_invalid", "Zaproszenie jest na inny adres e-mail");
-        }
+        InviteRepository.InviteRow invite = invites.lockUsable(req.inviteToken(), email, now);
         UserRepository.UserRow user = accounts.create(email, req.password(), req.displayName(), "member");
         invites.markUsed(invite.id(), user.id(), now);
         return openSession(user, req.client(), req.deviceName());

@@ -1,9 +1,11 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
+import { serverSendsMail } from '../api/account';
 import { session } from '../container';
 import { waitingUnsent } from '../data/userData';
 import { changeServer, isDesktop, normalizeServerUrl, serverUrl } from '../platform';
 import { ApiError } from '../sync/syncEngine';
 import { APP_VERSION } from '../version';
+import { ForgotPasswordScreen } from './ForgotPasswordScreen';
 import { navigate } from './router';
 
 export function errorMessage(e: unknown): string {
@@ -13,6 +15,9 @@ export function errorMessage(e: unknown): string {
       case 'rate_limited': return 'Za dużo prób. Spróbuj ponownie za kilka minut.';
       case 'invite_invalid': return 'To zaproszenie jest nieważne albo zostało już wykorzystane.';
       case 'email_taken': return 'Konto z tym adresem e-mail już istnieje — zaloguj się.';
+      case 'email_code_invalid': return 'Kod jest nieprawidłowy albo wygasł. Sprawdź najnowszą wiadomość albo wyślij kod ponownie.';
+      case 'mail_failed': return 'Nie udało się wysłać wiadomości na ten adres. Sprawdź go i spróbuj ponownie.';
+      case 'mail_disabled': return 'Ten serwer nie wysyła poczty. Poproś administratora o link.';
       case 'validation_failed': return 'Sprawdź wpisane dane (hasło musi mieć co najmniej 10 znaków).';
     }
     return e.status >= 500 ? 'Serwer jest chwilowo niedostępny. Spróbuj za chwilę.' : e.message;
@@ -26,6 +31,9 @@ export function LoginScreen({ expired }: { expired: boolean }) {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [unsent] = useState(waitingUnsent);
+  const [forgot, setForgot] = useState(false);
+  const [mail, setMail] = useState<boolean | null>(null);
+  useEffect(() => void serverSendsMail().then(setMail, () => setMail(null)), []);
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
@@ -40,6 +48,7 @@ export function LoginScreen({ expired }: { expired: boolean }) {
     }
   };
 
+  if (forgot) return <ForgotPasswordScreen initialEmail={email} onBack={() => setForgot(false)} />;
   return (
     <main className="auth">
       <form className="auth-card" onSubmit={submit}>
@@ -63,8 +72,9 @@ export function LoginScreen({ expired }: { expired: boolean }) {
         </label>
         {error && <p className="error" role="alert">{error}</p>}
         <button type="submit" className="primary" disabled={busy}>{busy ? 'Logowanie…' : 'Zaloguj się'}</button>
+        {mail && <p className="hint"><button type="button" className="text-button" onClick={() => setForgot(true)}>Nie pamiętam hasła</button></p>}
         {isDesktop ? <DesktopOptions /> : <p className="hint">Konto zakłada się z linku z zaproszeniem od administratora.</p>}
-        <p className="hint">Nie pamiętasz hasła? Poproś administratora o link do jego zmiany.</p>
+        {mail === false && <p className="hint">Nie pamiętasz hasła? Poproś administratora o link do jego zmiany.</p>}
         <p className="hint version">Wersja {APP_VERSION}</p>
       </form>
     </main>

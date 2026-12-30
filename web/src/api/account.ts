@@ -2,6 +2,21 @@ import { api, unwrap, type User } from './client';
 
 /* Hasło, konta (administrator) i dane konta — REST poza synchronizacją (api/openapi.yaml). */
 
+/** Czy serwer wysyła pocztę (zaproszenia, „Nie pamiętam hasła”); starszy serwer tego nie mówi, czyli nie. */
+export async function serverSendsMail(): Promise<boolean> {
+  return unwrap(await api.GET('/health')).mail === true;
+}
+
+/** „Nie pamiętam hasła”: link na adres konta. Serwer nie zdradza, czy takie konto istnieje. */
+export async function requestPasswordReset(email: string): Promise<void> {
+  unwrap(await api.POST('/auth/password-reset/request', { body: { email } }));
+}
+
+/** Wysyła kod, który trzeba podać przy zakładaniu konta. */
+export async function sendEmailCode(inviteToken: string, email: string): Promise<void> {
+  unwrap(await api.POST('/auth/register/code', { body: { inviteToken, email } }));
+}
+
 /** Zmiana własnego hasła; kończy wszystkie inne sesje (urządzenia). */
 export async function changePassword(currentPassword: string, newPassword: string): Promise<void> {
   unwrap(await api.POST('/me/password', { body: { currentPassword, newPassword } }));

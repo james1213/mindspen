@@ -479,6 +479,10 @@ fun InvitesDialog(container: AppContainer, onDismiss: () -> Unit) {
     val context = LocalContext.current
     var invites by remember { mutableStateOf<List<InviteDto>?>(null) }
     var email by remember { mutableStateOf("") }
+    /** Serwer wysyła pocztę — wtedy zwykle wystarczy wpisać adres; link do przekazania zostaje jako drugi sposób. */
+    var mail by remember { mutableStateOf(false) }
+    var busy by remember { mutableStateOf(false) }
+    var sentTo by remember { mutableStateOf<String?>(null) }
     var link by remember { mutableStateOf<String?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
 
@@ -490,29 +494,51 @@ fun InvitesDialog(container: AppContainer, onDismiss: () -> Unit) {
         }
     }
     LaunchedEffect(Unit) { load() }
+    LaunchedEffect(Unit) {
+        runCatching { container.session.current()?.let { mail = container.api.sendsMail(it.serverUrl) } }
+            .onFailure { if (it is CancellationException) throw it }
+    }
+
+    fun create(send: Boolean) {
+        busy = true
+        error = null
+        link = null
+        sentTo = null
+        scope.launch {
+            try {
+                val created = container.api.createInvite(email, send)
+                if (created.invite.mailedAt != null) sentTo = created.invite.email else link = created.url
+                email = ""
+                load()
+                if (send && created.invite.mailedAt == null) error = "Nie udało się wysłać wiadomości. Przekaż link samodzielnie."
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                error = message(e)
+            } finally {
+                busy = false
+            }
+        }
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Zaproszenia") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("Link z zaproszeniem pozwala założyć konto. Wyślij go, np. SMS-em albo w komunikatorze.",
+                Text(if (mail) "Zaproszona osoba dostanie mailem link do założenia konta."
+                    else "Link z zaproszeniem pozwala założyć konto. Wyślij go, np. SMS-em albo w komunikatorze.",
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
                 OutlinedTextField(value = email, onValueChange = { email = it }, singleLine = true,
-                    label = { Text("E-mail (opcjonalnie — tylko na ten adres)") },
+                    label = { Text(if (mail) "E-mail osoby" else "E-mail (opcjonalnie — tylko na ten adres)") },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email), modifier = Modifier.fillMaxWidth())
-                Button(modifier = Modifier.fillMaxWidth(), onClick = {
-                    scope.launch {
-                        error = null
-                        try {
-                            link = container.api.createInvite(email).url
-                            email = ""
-                            load()
-                        } catch (e: Exception) {
-                            error = message(e)
-                        }
-                    }
-                }) { Text("Utwórz link") }
+                Button(modifier = Modifier.fillMaxWidth(), enabled = !busy && (!mail || email.isNotBlank()), onClick = { create(send = mail) }) {
+                    Text(if (mail) "Wyślij zaproszenie" else "Utwórz link")
+                }
+                if (mail) {
+                    TextButton(modifier = Modifier.fillMaxWidth(), enabled = !busy, onClick = { create(send = false) }) { Text("Utwórz link do przekazania") }
+                }
+                sentTo?.let { Text("Zaproszenie wysłane na $it.") }
                 link?.let { url ->
                     Text(url, style = MaterialTheme.typography.bodySmall)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -549,7 +575,7 @@ fun InvitesDialog(container: AppContainer, onDismiss: () -> Unit) {
 private fun status(inv: InviteDto): String = when {
     inv.usedAt != null -> "wykorzystane"
     Instant.parse(inv.expiresAt).isBefore(Instant.now()) -> "wygasło"
-    else -> "ważne do " + DateTimeFormatter.ofPattern("d MMM yyyy", Locale.forLanguageTag("pl-PL"))
+    else -> (if (inv.mailedAt != null) "wysłane, " else "") + "ważne do " + DateTimeFormatter.ofPattern("d MMM yyyy", Locale.forLanguageTag("pl-PL"))
         .withZone(ZoneId.systemDefault()).format(Instant.parse(inv.expiresAt))
 }
 

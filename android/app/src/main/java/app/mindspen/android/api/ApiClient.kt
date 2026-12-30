@@ -11,6 +11,7 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -53,7 +54,12 @@ data class InviteDto(
     val createdAt: String,
     val expiresAt: String,
     val usedAt: String? = null,
+    /** Kiedy serwer wysłał zaproszenie mailem. */
+    val mailedAt: String? = null,
 )
+
+@Serializable
+data class InviteCheck(val valid: Boolean, val email: String? = null, val confirmEmail: Boolean = false)
 
 @Serializable
 data class InviteCreated(val invite: InviteDto, val token: String, val url: String)
@@ -97,16 +103,37 @@ class ApiClient(private val http: OkHttpClient, private val session: SessionStor
 
     suspend fun register(
         serverUrl: String, inviteToken: String, email: String, password: String, displayName: String, deviceName: String,
+        emailCode: String?,
     ): TokenResponse {
         val body = JsonObject(
             mapOf(
                 "inviteToken" to JsonPrimitive(inviteToken.trim()), "email" to JsonPrimitive(email.trim()),
                 "password" to JsonPrimitive(password), "displayName" to JsonPrimitive(displayName.trim()),
                 "client" to JsonPrimitive("android"), "deviceName" to JsonPrimitive(deviceName),
+                "emailCode" to JsonPrimitive(emailCode),
             ),
         )
         return tokenCall(serverUrl, "/auth/register", body)
     }
+
+    /** Czy zaproszenie jest ważne i czy przy zakładaniu konta trzeba podać kod z wiadomości. */
+    suspend fun checkInvite(serverUrl: String, inviteToken: String): InviteCheck =
+        AppJson.decodeFromString(InviteCheck.serializer(), publicCall(serverUrl, "GET", "/invites/check/${android.net.Uri.encode(inviteToken)}", null))
+
+    /** Wysyła kod, który trzeba podać przy zakładaniu konta. */
+    suspend fun sendEmailCode(serverUrl: String, inviteToken: String, email: String) {
+        publicCall(serverUrl, "POST", "/auth/register/code",
+            JsonObject(mapOf("inviteToken" to JsonPrimitive(inviteToken), "email" to JsonPrimitive(email.trim()))))
+    }
+
+    /** „Nie pamiętam hasła”: link na adres konta. Serwer nie zdradza, czy takie konto istnieje. */
+    suspend fun requestPasswordReset(serverUrl: String, email: String) {
+        publicCall(serverUrl, "POST", "/auth/password-reset/request", JsonObject(mapOf("email" to JsonPrimitive(email.trim()))))
+    }
+
+    /** Czy serwer wysyła pocztę; starszy serwer tego nie mówi, czyli nie. */
+    suspend fun sendsMail(serverUrl: String): Boolean =
+        AppJson.parseToJsonElement(publicCall(serverUrl, "GET", "/health", null)).jsonObject["mail"]?.jsonPrimitive?.booleanOrNull == true
 
     suspend fun logout() {
         try {
@@ -118,9 +145,14 @@ class ApiClient(private val http: OkHttpClient, private val session: SessionStor
     }
 
     private suspend fun tokenCall(serverUrl: String, path: String, body: JsonObject): TokenResponse {
-        val raw = execute(request(serverUrl, "POST", path, body, token = null))
+        return AppJson.decodeFromString(TokenResponse.serializer(), publicCall(serverUrl, "POST", path, body))
+    }
+
+    /** Zapytanie bez logowania; zwraca treść odpowiedzi. */
+    private suspend fun publicCall(serverUrl: String, method: String, path: String, body: JsonObject?): String {
+        val raw = execute(request(serverUrl, method, path, body, token = null))
         if (raw.status !in 200..299) throw problem(raw)
-        return AppJson.decodeFromString(TokenResponse.serializer(), raw.body)
+        return raw.body
     }
 
     // ------------------------------------------------------------------ synchronizacja
@@ -207,11 +239,12 @@ class ApiClient(private val http: OkHttpClient, private val session: SessionStor
     suspend fun invites(): List<InviteDto> =
         AppJson.decodeFromJsonElement(ListSerializer(InviteDto.serializer()), authedElement("GET", "/invites", null))
 
-    suspend fun createInvite(email: String?): InviteCreated = AppJson.decodeFromJsonElement(
+    /** [sendMail] — serwer wysyła zaproszenie na [email]; jeśli się nie uda, `mailedAt` jest puste i zostaje link. */
+    suspend fun createInvite(email: String?, sendMail: Boolean): InviteCreated = AppJson.decodeFromJsonElement(
         InviteCreated.serializer(),
         authed("POST", "/invites", JsonObject(mapOf(
             "email" to (email?.trim()?.takeIf { it.isNotEmpty() }?.let { JsonPrimitive(it) } ?: JsonNull),
-            "expiresInDays" to JsonPrimitive(14),
+            "expiresInDays" to JsonPrimitive(14), "sendMail" to JsonPrimitive(sendMail),
         ))),
     )
 

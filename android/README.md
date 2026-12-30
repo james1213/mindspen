@@ -49,6 +49,9 @@ AGP 9.5, `minSdk` 26 (Android 8), `compileSdk` 37.1, Compose BOM 2026.12. Implem
   na czas eksportu. Kod: `transfer/`; pliki czytane i pisane strumieniem.
 - **Hasło** (0.9.13): ☰ → Zmień hasło; administrator w ☰ → Użytkownicy tworzy link do ustawienia nowego hasła i wysyła go
   („Wyślij…”) albo kopiuje. Link otwiera się w przeglądarce. Wymaga serwera 0.9.1.
+- **Poczta** (0.10.0, serwer 0.10.0 ze skonfigurowaną skrzynką): zaproszenie wysyłane na podany adres (☰ → Zaproszenia), kod
+  z wiadomości przy zakładaniu konta z linku, który nie przyszedł mailem, i „Nie pamiętam hasła” na ekranie logowania (nowe
+  hasło ustawia się w przeglądarce). Zasady: web/README.md.
 - **Usunięcie wszystkiego** (0.9.12): ☰ → Usuń wszystkie notatki — na zawsze wszystkie własne notatki (także z kosza), notatniki
   i pliki, z serwera i ze wszystkich urządzeń, po wpisaniu hasła. Wymaga serwera 0.9.0 i połączenia z siecią.
 - **Motywy**: ☰ → Motyw — zgodny z systemem (domyślnie, z kolorami z tapety na Androidzie 12+), jasny, ciemny, grafitowy (0.9.14),

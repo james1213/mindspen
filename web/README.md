@@ -63,6 +63,10 @@ Implementuje kontrakt z [`../api`](../api/README.md) tak samo jak aplikacja na A
 - **Hasło** (0.9.13): menu konta → Zmień hasło… (kończy sesje na pozostałych urządzeniach). Zapomniane hasło: administrator
   w Użytkownicy… tworzy jednorazowy link, ważny 3 dni, i sam go przekazuje; strona `/reset` ustawia z niego nowe hasło bez
   starego i wylogowuje wszystkie urządzenia tej osoby. Token jest po „#”, więc nie trafia do logów. Wymaga serwera 0.9.1.
+- **Poczta** (0.10.0, wymaga serwera 0.10.0 ze skonfigurowaną skrzynką — `deploy/README.md`, rozdział 11): administrator wysyła
+  zaproszenie na podany adres (link do skopiowania zostaje jako drugi sposób). Zakładając konto z linku, który nie przyszedł
+  mailem, podaje się 6-cyfrowy kod wysłany na wpisany adres. „Nie pamiętam hasła” na ekranie logowania wysyła link do nowego
+  hasła, ważny godzinę. Czy serwer wysyła pocztę, mówi `/health` (`mail`); bez niej ekrany wyglądają jak dotąd.
 - **Usunięcie wszystkiego** (0.9.12): menu konta → Usuń wszystkie notatki… — na zawsze wszystkie własne notatki (także z kosza),
   notatniki, tagi i pliki, z serwera i ze wszystkich urządzeń, po wpisaniu hasła. Zostaje konto z pustą Skrzynką i notatniki
   udostępnione przez innych. Wymaga serwera 0.9.0 (`POST /me/erase`) i połączenia z siecią.

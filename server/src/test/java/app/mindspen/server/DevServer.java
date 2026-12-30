@@ -4,7 +4,9 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 
 import io.zonky.test.db.postgres.embedded.EmbeddedPostgres;
+import org.slf4j.LoggerFactory;
 import org.springframework.boot.SpringApplication;
+import app.mindspen.server.support.FakeSmtp;
 
 /**
  * Serwer deweloperski z wbudowanym PostgreSQL — bez Dockera i bez instalowania bazy.
@@ -48,8 +50,29 @@ public final class DevServer {
         setDefault("mindspen.admin.password", "ADMIN_PASSWORD", DEV_ADMIN_PASSWORD);
         setDefault("mindspen.blobs.dir", "BLOBS_DIR", Path.of(".dev-blobs").toAbsolutePath().toString());
 
+        // Poczta: nigdzie nie wychodzi, treść widać w konsoli. Własna skrzynka: ustaw SMTP_HOST itd.
+        if (System.getenv("SMTP_HOST") == null) {
+            FakeSmtp smtp = new FakeSmtp();
+            System.setProperty("mindspen.mail.host", "localhost");
+            System.setProperty("mindspen.mail.port", String.valueOf(smtp.port()));
+            System.setProperty("mindspen.mail.security", "none");
+            System.setProperty("mindspen.mail.from", "dev@mindspen.local");
+            Thread.startVirtualThread(() -> print(smtp));
+        }
+
         System.out.println("Wbudowany PostgreSQL: " + dataDir + (fresh ? " (nowa baza)" : ""));
         SpringApplication.run(MindsPenApplication.class, args);
+    }
+
+    private static void print(FakeSmtp smtp) {
+        try {
+            while (true) {
+                FakeSmtp.Mail m = smtp.next(Long.MAX_VALUE);
+                if (m != null) LoggerFactory.getLogger(DevServer.class).info("[mail] Do: {}\n[mail] Temat: {}\n{}", m.to(), m.subject(), m.text());
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
     }
 
     private static void setDefault(String property, String env, String value) {

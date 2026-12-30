@@ -17,9 +17,26 @@ public record MindsPenProperties(
         boolean cookieSecure,
         Admin admin,
         Blobs blobs,
+        Mail mail,
         List<String> corsOrigins) {
 
     public record Admin(String email, String password, String displayName) {
+    }
+
+    public enum MailSecurity { SSL, STARTTLS, NONE }
+
+    /** Skrzynka, z której serwer wysyła wiadomości (SMTP). */
+    public record Mail(String host, int port, String username, String password, String from, MailSecurity security) {
+
+        public MailSecurity effectiveSecurity() {
+            if (security != null) return security;
+            return port == 465 ? MailSecurity.SSL : MailSecurity.STARTTLS;
+        }
+
+        @Override
+        public String toString() {
+            return "Mail[" + host + ":" + port + "]"; // bez hasła
+        }
     }
 
     /** Pliki trzymane na dysku: katalog i limit rozmiaru jednego pliku. */

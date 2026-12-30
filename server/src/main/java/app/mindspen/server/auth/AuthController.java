@@ -33,15 +33,20 @@ public class AuthController {
 
     static final String REFRESH_COOKIE = "refresh_token";
     private static final String COOKIE_PATH = "/api/v1/auth";
+    /** Tyle wiadomości na jeden adres (albo z jednego zaproszenia) w oknie RateLimiter. */
+    private static final int MAX_MAILS = 5;
 
     private final AuthService auth;
     private final PasswordResets resets;
+    private final EmailCodes emailCodes;
     private final RateLimiter rateLimiter;
     private final MindsPenProperties props;
 
-    public AuthController(AuthService auth, PasswordResets resets, RateLimiter rateLimiter, MindsPenProperties props) {
+    public AuthController(AuthService auth, PasswordResets resets, EmailCodes emailCodes, RateLimiter rateLimiter,
+                          MindsPenProperties props) {
         this.auth = auth;
         this.resets = resets;
+        this.emailCodes = emailCodes;
         this.rateLimiter = rateLimiter;
         this.props = props;
     }
@@ -55,7 +60,17 @@ public class AuthController {
     @PostMapping("/register")
     ResponseEntity<AuthDtos.TokenResponse> register(@Valid @RequestBody AuthDtos.RegisterRequest req, HttpServletRequest http) {
         rateLimiter.check("register:" + http.getRemoteAddr());
+        emailCodes.requireConfirmed(req);
         return respond(HttpStatus.CREATED, auth.register(req));
+    }
+
+    /** Wysyła na podany adres kod, który trzeba podać przy zakładaniu konta. */
+    @PostMapping("/register/code")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void sendEmailCode(@Valid @RequestBody AuthDtos.EmailCodeRequest req, HttpServletRequest http) {
+        rateLimiter.check("register-code:" + http.getRemoteAddr());
+        rateLimiter.check("register-code-invite:" + req.inviteToken(), MAX_MAILS);
+        emailCodes.send(req.inviteToken(), req.email());
     }
 
     @PostMapping("/refresh")
@@ -65,6 +80,15 @@ public class AuthController {
         return respond(HttpStatus.OK, auth.refresh(token));
     }
 
+    /** „Nie pamiętam hasła”: wysyła link, jeśli jest takie konto. Odpowiedź jest zawsze taka sama, żeby nie zdradzać kont. */
+    @PostMapping("/password-reset/request")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void requestPasswordReset(@Valid @RequestBody AuthDtos.ResetMailRequest req, HttpServletRequest http) {
+        rateLimiter.check("reset-mail:" + http.getRemoteAddr());
+        rateLimiter.check("reset-mail-to:" + UserAccounts.normalizeEmail(req.email()), MAX_MAILS);
+        resets.mailLink(req.email());
+    }
+
     /** Czy link do zmiany hasła jest ważny i na czyje konto (ekran nowego hasła). */
     @PostMapping("/password-reset/check")
     PasswordResets.Check checkPasswordReset(@Valid @RequestBody AuthDtos.ResetCheckRequest req, HttpServletRequest http) {
@@ -72,7 +96,7 @@ public class AuthController {
         return resets.check(req.token());
     }
 
-    /** Nowe hasło z linku od administratora; kończy wszystkie sesje tej osoby. */
+    /** Nowe hasło z linku (z wiadomości albo od administratora); kończy wszystkie sesje tej osoby. */
     @PostMapping("/password-reset")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     void resetPassword(@Valid @RequestBody AuthDtos.ResetPasswordRequest req, HttpServletRequest http) {

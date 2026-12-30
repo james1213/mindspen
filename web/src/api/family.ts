@@ -32,8 +32,9 @@ export async function listInvites(): Promise<Invite[]> {
   return unwrap(await api.GET('/invites'));
 }
 
-export async function createInvite(email: string | null): Promise<{ invite: Invite; url: string }> {
-  const r = unwrap(await api.POST('/invites', { body: { email: email?.trim() || null, expiresInDays: 14 } }));
+/** `sendMail` — serwer wysyła zaproszenie na `email`; jeśli się nie uda, `invite.mailedAt` jest puste i zostaje link. */
+export async function createInvite(email: string | null, sendMail = false): Promise<{ invite: Invite; url: string }> {
+  const r = unwrap(await api.POST('/invites', { body: { email: email?.trim() || null, expiresInDays: 14, sendMail } }));
   return { invite: r.invite, url: r.url };
 }
 

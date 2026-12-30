@@ -33,6 +33,16 @@ mindspen:
   blobs:
     dir: ${BLOBS_DIR:./data/blobs}
     max-size: ${BLOBS_MAX_SIZE:100MB}
+  # Poczta (zaproszenia, potwierdzenie adresu, nowe hasło). Bez SMTP_HOST wyłączona.
+  mail:
+    host: ${SMTP_HOST:}
+    port: ${SMTP_PORT:465}
+    username: ${SMTP_USER:}
+    password: ${SMTP_PASSWORD:}
+    # Adres nadawcy; domyślnie SMTP_USER
+    from: ${MAIL_FROM:}
+    # ssl | starttls | none; puste — według portu (465: ssl, inny: starttls)
+    security: ${SMTP_SECURITY:}
   # Dodatkowe źródła dla CORS/WebSocket (oddzielone przecinkami); aplikacja Windows jest dozwolona zawsze
   cors-origins: ${CORS_ORIGINS:}
   # Pierwsze konto administratora (tworzone przy starcie, jeśli w bazie nie ma użytkowników)

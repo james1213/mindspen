@@ -13,15 +13,18 @@ public final class InviteDtos {
     private InviteDtos() {
     }
 
-    public record InviteDto(UUID id, String email, Instant createdAt, Instant expiresAt, Instant usedAt, UUID usedBy) {
+    public record InviteDto(UUID id, String email, Instant createdAt, Instant expiresAt, Instant usedAt, UUID usedBy,
+                            Instant mailedAt) {
     }
 
-    public record CreateInviteRequest(@Email @Size(max = 254) String email, @Min(1) @Max(30) Integer expiresInDays) {
+    /** `sendMail` — wyślij zaproszenie na `email`. */
+    public record CreateInviteRequest(@Email @Size(max = 254) String email, @Min(1) @Max(30) Integer expiresInDays, Boolean sendMail) {
     }
 
     public record InviteCreated(InviteDto invite, String token, String url) {
     }
 
-    public record InviteCheck(boolean valid, String email, Instant expiresAt) {
+    /** `confirmEmail` — przy zakładaniu konta trzeba podać kod z wiadomości (POST /auth/register/code). */
+    public record InviteCheck(boolean valid, String email, Instant expiresAt, boolean confirmEmail) {
     }
 }

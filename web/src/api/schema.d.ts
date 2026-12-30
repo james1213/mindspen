@@ -89,6 +89,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/auth/register/code": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Kod potwierdzający adres e-mail przy zakładaniu konta
+         * @description Wysyła na podany adres 6-cyfrowy kod ważny 15 minut (5 prób); nowy zastępuje poprzedni. Potrzebny, gdy `InviteCheck.confirmEmail = true`.
+         */
+        post: operations["sendEmailCode"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/auth/sessions": {
         parameters: {
             query?: never;
@@ -142,6 +162,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/auth/password-reset/request": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * „Nie pamiętam hasła” — link do nowego hasła na adres konta
+         * @description Odpowiedź jest zawsze taka sama (`204`), także gdy nie ma takiego konta. Link jest ważny godzinę. Serwer bez poczty: `409`, `mail_disabled`.
+         */
+        post: operations["requestPasswordReset"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/auth/password-reset": {
         parameters: {
             query?: never;
@@ -152,7 +192,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Ustawienie nowego hasła z linku od administratora (kończy wszystkie sesje tej osoby)
+         * Ustawienie nowego hasła z linku (kończy wszystkie sesje tej osoby)
          * @description Nieważny, wykorzystany albo zastąpiony link: `400`, `reset_invalid`.
          */
         post: operations["resetPassword"];
@@ -496,7 +536,7 @@ export interface components {
             detail?: string;
             instance?: string;
             /** @enum {string} */
-            code: "validation_failed" | "unauthorized" | "invalid_credentials" | "token_expired" | "session_revoked" | "forbidden" | "not_found" | "invite_invalid" | "reset_invalid" | "email_taken" | "member_exists" | "cursor_expired" | "hash_mismatch" | "payload_too_large" | "rate_limited" | "internal_error";
+            code: "validation_failed" | "unauthorized" | "invalid_credentials" | "token_expired" | "session_revoked" | "forbidden" | "not_found" | "invite_invalid" | "reset_invalid" | "email_code_required" | "email_code_invalid" | "mail_disabled" | "mail_failed" | "email_taken" | "member_exists" | "cursor_expired" | "hash_mismatch" | "payload_too_large" | "rate_limited" | "internal_error";
             /** @description Szczegóły dla `validation_failed` */
             errors?: {
                 field: string;
@@ -507,6 +547,8 @@ export interface components {
             /** @enum {string} */
             status: "ok";
             version: string;
+            /** @description Czy serwer wysyła pocztę (zaproszenia, „Nie pamiętam hasła”). Brak pola — starszy serwer, czyli nie. */
+            mail?: boolean;
         };
         LoginRequest: {
             email: components["schemas"]["Email"];
@@ -522,6 +564,12 @@ export interface components {
             displayName: string;
             client: components["schemas"]["ClientType"];
             deviceName: components["schemas"]["DeviceName"];
+            /** @description Kod z wiadomości (`POST /auth/register/code`); wymagany, gdy `InviteCheck.confirmEmail = true` */
+            emailCode?: string | null;
+        };
+        EmailCodeRequest: {
+            inviteToken: string;
+            email: components["schemas"]["Email"];
         };
         RefreshRequest: {
             /** @description Wymagany dla Androida/Windows; web wysyła token w ciasteczku. */
@@ -579,6 +627,9 @@ export interface components {
         };
         /** @description Część linku po „#” */
         ResetToken: string;
+        ResetMailRequest: {
+            email: components["schemas"]["Email"];
+        };
         ResetCheckRequest: {
             token: components["schemas"]["ResetToken"];
         };
@@ -612,11 +663,18 @@ export interface components {
             usedAt?: string | null;
             /** Format: uuid */
             usedBy?: string | null;
+            /**
+             * Format: date-time
+             * @description Kiedy serwer wysłał zaproszenie na `email`
+             */
+            mailedAt?: string | null;
         };
         CreateInviteRequest: {
             email?: string | null;
             /** @default 7 */
             expiresInDays: number;
+            /** @description Wyślij zaproszenie na `email` (wtedy wymagany). Nieudana wysyłka nie jest błędem — `invite.mailedAt` jest puste, a `url` można przekazać samodzielnie. Serwer bez poczty: `409`, `mail_disabled`. */
+            sendMail?: boolean | null;
         };
         InviteCreated: {
             invite: components["schemas"]["Invite"];
@@ -632,6 +690,8 @@ export interface components {
             email?: string | null;
             /** Format: date-time */
             expiresAt?: string | null;
+            /** @description Zakładając konto, trzeba podać kod z wiadomości (`POST /auth/register/code`). Nie trzeba, gdy link pochodzi z zaproszenia wysłanego mailem — sam potwierdza adres — albo gdy serwer nie wysyła poczty. */
+            confirmEmail?: boolean;
         };
         /**
          * @description Rola na pojedynczą notatkę (właścicielem jest właściciel notatnika)
@@ -1204,7 +1264,7 @@ export interface components {
         };
     };
     responses: {
-        /** @description Niepoprawne żądanie (`validation_failed`, `invite_invalid`, `reset_invalid`, `hash_mismatch`) */
+        /** @description Niepoprawne żądanie (`validation_failed`, `invite_invalid`, `email_code_required`, `email_code_invalid`, `reset_invalid`, `hash_mismatch`) */
         BadRequest: {
             headers: {
                 [name: string]: unknown;
@@ -1240,7 +1300,7 @@ export interface components {
                 "application/problem+json": components["schemas"]["Problem"];
             };
         };
-        /** @description Konflikt (`email_taken`, członek już istnieje) */
+        /** @description Konflikt (`email_taken`, członek już istnieje, `mail_disabled`) */
         Conflict: {
             headers: {
                 [name: string]: unknown;
@@ -1269,6 +1329,15 @@ export interface components {
         };
         /** @description Zły Content-Type — pliki wysyła się jako `application/octet-stream` (`validation_failed`) */
         UnsupportedMediaType: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
+        /** @description Serwer poczty nie przyjął wiadomości (`mail_failed`) */
+        MailFailed: {
             headers: {
                 [name: string]: unknown;
             };
@@ -1426,6 +1495,32 @@ export interface operations {
             429: components["responses"]["TooManyRequests"];
         };
     };
+    sendEmailCode: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EmailCodeRequest"];
+            };
+        };
+        responses: {
+            /** @description Kod wysłany */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            409: components["responses"]["Conflict"];
+            429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["MailFailed"];
+        };
+    };
     listSessions: {
         parameters: {
             query?: never;
@@ -1492,6 +1587,31 @@ export interface operations {
                 };
             };
             400: components["responses"]["BadRequest"];
+            429: components["responses"]["TooManyRequests"];
+        };
+    };
+    requestPasswordReset: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ResetMailRequest"];
+            };
+        };
+        responses: {
+            /** @description Przyjęto; jeśli jest takie konto, wiadomość została wysłana */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            409: components["responses"]["Conflict"];
             429: components["responses"]["TooManyRequests"];
         };
     };
@@ -1709,6 +1829,7 @@ export interface operations {
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
         };
     };
     deleteInvite: {
