@@ -95,6 +95,12 @@ Klient usuwa z kosza notatki starsze niż 30 dni.
 usunięcie tagu usuwa jego powiązania; usunięcie notatnika usuwa członkostwa. Notatnik można usunąć tylko, gdy nie ma w nim notatek
 (klient najpierw je przenosi lub usuwa). Skrzynki nie da się usunąć.
 
+**Usunięcie wszystkiego** (`POST /me/erase` z hasłem): serwer w jednej transakcji usuwa na zawsze notatki (także z kosza)
+i załączniki ze wszystkich notatników, których użytkownik jest właścicielem, same te notatniki i tagi. Zostają konto, pusta
+Skrzynka i notatniki udostępnione przez innych. Tombstones nie mają już treści (`text`, `title`, nazwy). Klient, który o to
+poprosił, czyści swoją bazę razem z niewysłanymi zmianami i pobiera stan od zera; pozostałe urządzenia usuwają dane przy
+zwykłej synchronizacji, a zmiany, których wcześniej nie wysłały, trafiają do Skrzynki jak przy każdym usuniętym notatniku.
+
 ## 4. Bloki
 
 Notatka to uporządkowana lista bloków.

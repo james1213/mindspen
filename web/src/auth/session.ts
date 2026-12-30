@@ -120,6 +120,17 @@ export class Session {
     this.reload();
   }
 
+  /** Po usunięciu wszystkich danych: baza tej osoby znika, a strona wczytuje się od nowa — nadal zalogowana. */
+  async startOver(): Promise<void> {
+    if (this.leaving) return;
+    this.leaving = true;
+    PERSONAL_KEYS.forEach((k) => localStorage.removeItem(k));
+    history.replaceState(null, '', '/');
+    this.set({ status: 'loading' });
+    await this.closeData(false).catch((e) => console.error('Czyszczenie danych nieudane', e));
+    this.reload();
+  }
+
   /** Serwer nie uznaje już sesji (wygasła, zakończona z innego urządzenia). */
   private async expire(): Promise<void> {
     if (this.leaving || !this.owner) return;

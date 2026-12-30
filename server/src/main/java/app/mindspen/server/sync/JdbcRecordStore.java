@@ -165,6 +165,61 @@ public class JdbcRecordStore implements RecordStore {
                 .update();
     }
 
+    /** Własne notatniki użytkownika, razem ze Skrzynką (jeden parametr: id użytkownika). */
+    private static final String OWN_NOTEBOOKS = "(select m.scope_notebook_id from records m "
+            + "where m.entity = 'notebookMember' and m.member_user_id = ? and not m.deleted and m.data ->> 'role' = 'owner')";
+
+    /** Rekord bez treści: zostaje tylko to, czego klienci potrzebują, żeby usunąć go u siebie. */
+    private static final String WITHOUT_CONTENT = """
+            case r.entity
+                when 'note' then r.data || '{"title": null}'::jsonb
+                when 'block' then r.data || '{"text": "", "marks": []}'::jsonb
+                when 'attachment' then r.data || '{"fileName": "-"}'::jsonb
+                when 'notebook' then r.data || '{"name": "-"}'::jsonb
+                when 'tag' then r.data || '{"name": "-"}'::jsonb
+                else r.data
+            end
+            """;
+
+    /**
+     * Usuwa na zawsze wszystko, co należy do użytkownika: notatki (także z kosza) i załączniki z jego notatników, same
+     * notatniki poza Skrzynką, z ich członkostwami, oraz tagi. Zbiorczo — to mogą być setki tysięcy rekordów. Zostają
+     * tombstones, żeby inne urządzenia też wszystko usunęły, ale już bez treści; znika też treść rekordów usuniętych
+     * wcześniej i zapamiętanych wyników operacji.
+     */
+    public void eraseOwned(UUID userId, Instant now) {
+        events.publishEvent(new SyncWriteEvent());
+        jdbc.sql("update records r set data = " + WITHOUT_CONTENT
+                        + " where r.deleted and (r.scope_notebook_id in " + OWN_NOTEBOOKS + " or r.owner_id = ?)")
+                .params(userId, userId)
+                .update();
+        // Kolejność seq: najpierw zawartość, potem notatniki, na końcu członkostwa, od których zależy widoczność
+        jdbc.sql("with own as materialized " + OWN_NOTEBOOKS + """
+                        , removable as materialized (
+                            select id from records
+                            where entity = 'notebook' and id in (select scope_notebook_id from own) and data ->> 'kind' <> 'inbox'
+                        ), doomed as materialized (
+                            select entity, id from records
+                            where not deleted and (
+                                (entity in ('note', 'block', 'attachment') and scope_notebook_id in (select scope_notebook_id from own))
+                                or (entity in ('notebook', 'notebookMember') and scope_notebook_id in (select id from removable))
+                                or (entity in ('tag', 'noteTag') and owner_id = ?)
+                                or (entity = 'noteTag' and note_id in (
+                                    select n.id from records n
+                                    where n.entity = 'note' and n.scope_notebook_id in (select scope_notebook_id from own))))
+                        ), numbered as materialized (
+                            select o.entity, o.id, nextval('sync_seq') as seq from (
+                                select entity, id from doomed
+                                order by case entity when 'note' then 1 when 'notebook' then 3 when 'notebookMember' then 4 else 2 end,
+                                         (entity || id::text) collate "C") o
+                        )
+                        update records r set deleted = true, version = r.version + 1, seq = s.seq, updated_at = ?, updated_by = ?, data =
+                        """ + WITHOUT_CONTENT + " from numbered s where r.entity = s.entity and r.id = s.id")
+                .params(userId, userId, ts(now), userId)
+                .update();
+        jdbc.sql("delete from processed_ops where user_id = ?").param(userId).update();
+    }
+
     @Override
     public boolean hasLiveNotes(UUID notebookId) {
         return jdbc.sql("select exists (select 1 from records where entity = 'note' and not deleted and data ->> 'notebookId' = ?::text)")

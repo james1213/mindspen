@@ -32,6 +32,12 @@ class UserData(
         signIn()
     }
 
+    /** Dane tej osoby na serwerze zostały usunięte: telefon zaczyna od pustej bazy, osoba zostaje zalogowana. */
+    suspend fun startOver(userId: String) = lock.withLock {
+        wipe()
+        db.meta().put(SyncMeta(OWNER, userId))
+    }
+
     /** Wylogowanie: usuwa wszystko. */
     suspend fun leave() = lock.withLock { if (!signedIn()) wipe() }
 

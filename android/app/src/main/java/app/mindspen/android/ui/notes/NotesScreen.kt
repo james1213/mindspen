@@ -36,6 +36,7 @@ import androidx.compose.material.icons.automirrored.outlined.Notes
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.DeleteForever
 import androidx.compose.material.icons.outlined.Group
 import androidx.compose.material.icons.outlined.MailOutline
 import androidx.compose.material3.AlertDialog
@@ -62,6 +63,7 @@ import app.mindspen.android.data.NotebookItem
 import app.mindspen.android.data.Role
 import app.mindspen.android.ui.DeleteNotebookDialog
 import app.mindspen.android.ui.DeleteNotebooksDialog
+import app.mindspen.android.ui.EraseDialog
 import app.mindspen.android.ui.InvitesDialog
 import app.mindspen.android.ui.NameDialog
 import app.mindspen.android.ui.ShareDialog
@@ -214,6 +216,7 @@ fun NotesScreen(container: AppContainer, openNote: (id: String, isNew: Boolean) 
                 onInvites = { scope.launch { drawer.close() }; dialog = "invites" },
                 onTheme = { scope.launch { drawer.close() }; dialog = "theme" },
                 onExport = { scope.launch { drawer.close() }; dialog = "export" },
+                onErase = { scope.launch { drawer.close() }; dialog = "erase" },
                 onImport = { scope.launch { drawer.close() }; pickImport.launch(arrayOf("*/*")) },
                 onSignOut = { scope.launch { container.signOut() } },
             )
@@ -375,6 +378,7 @@ fun NotesScreen(container: AppContainer, openNote: (id: String, isNew: Boolean) 
             container, notebooks.orEmpty().filter(::isOwn), onDone = { ids -> if (filterKey.removePrefix("nb:") in ids) filterKey = "all" },
             onSending = { sending = it }, onDismiss = { dialog = null },
         )
+        "erase" -> EraseDialog(container, notebooks.orEmpty(), onExport = { dialog = "export" }, onDone = { filterKey = "all" }) { dialog = null }
         "invites" -> InvitesDialog(container) { dialog = null }
         "theme" -> ThemeDialog(container.theme) { dialog = null }
         "export" -> ExportDialog(container, notebooks.orEmpty(), current?.notebook?.id) { dialog = null }
@@ -501,6 +505,7 @@ private fun NotebookDrawer(
     onTheme: () -> Unit,
     onExport: () -> Unit,
     onImport: () -> Unit,
+    onErase: () -> Unit,
     onSignOut: () -> Unit,
 ) {
     val session by container.session.session.collectAsStateWithLifecycle()
@@ -569,6 +574,8 @@ private fun NotebookDrawer(
                     icon = { Icon(Icons.Outlined.FileUpload, null) }, onClick = onExport)
                 NavigationDrawerItem(label = { Text("Import notatek") }, selected = false,
                     icon = { Icon(Icons.Outlined.FileDownload, null) }, onClick = onImport)
+                NavigationDrawerItem(label = { Text("Usuń wszystkie notatki", color = MaterialTheme.colorScheme.error) }, selected = false,
+                    icon = { Icon(Icons.Outlined.DeleteForever, null, tint = MaterialTheme.colorScheme.error) }, onClick = onErase)
                 NavigationDrawerItem(
                     label = { Text("Wyloguj (${session?.email ?: ""})", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     selected = false, icon = { Icon(Icons.AutoMirrored.Outlined.Logout, null) }, onClick = onSignOut,

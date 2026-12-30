@@ -17,6 +17,7 @@ import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 import app.mindspen.server.auth.SessionRepository;
 import app.mindspen.server.security.Caller;
+import app.mindspen.server.security.RateLimiter;
 
 @RestController
 @RequestMapping("/api/v1/me")
@@ -29,15 +30,20 @@ public class MeController {
                                         @NotNull @Size(min = 10, max = 200) String newPassword) {
     }
 
+    public record EraseDataRequest(@NotNull @Size(max = 200) String password) {
+    }
+
     private final UserRepository users;
     private final UserAccounts accounts;
     private final SessionRepository sessions;
+    private final RateLimiter rateLimiter;
     private final Clock clock;
 
-    public MeController(UserRepository users, UserAccounts accounts, SessionRepository sessions, Clock clock) {
+    public MeController(UserRepository users, UserAccounts accounts, SessionRepository sessions, RateLimiter rateLimiter, Clock clock) {
         this.users = users;
         this.accounts = accounts;
         this.sessions = sessions;
+        this.rateLimiter = rateLimiter;
         this.clock = clock;
     }
 
@@ -59,5 +65,14 @@ public class MeController {
         Caller caller = Caller.from(jwt);
         accounts.changePassword(caller.userId(), req.currentPassword(), req.newPassword());
         sessions.revokeAllExcept(caller.userId(), caller.sessionId(), clock.instant());
+    }
+
+    /** Usuwa na zawsze wszystkie notatki i notatniki zalogowanej osoby. Hasło — bo tego nie da się cofnąć. */
+    @PostMapping("/erase")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void eraseData(@AuthenticationPrincipal Jwt jwt, @Valid @RequestBody EraseDataRequest req) {
+        Caller caller = Caller.from(jwt);
+        rateLimiter.check("erase:" + caller.userId());
+        accounts.eraseData(caller.userId(), req.password());
     }
 }

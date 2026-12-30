@@ -11,6 +11,7 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import app.mindspen.server.error.ApiException;
+import app.mindspen.server.sync.JdbcRecordStore;
 import app.mindspen.server.sync.SyncEngine;
 import app.mindspen.server.util.UuidV7;
 
@@ -21,12 +22,14 @@ public class UserAccounts {
     private final UserRepository users;
     private final PasswordEncoder passwords;
     private final SyncEngine engine;
+    private final JdbcRecordStore store;
     private final Clock clock;
 
-    public UserAccounts(UserRepository users, PasswordEncoder passwords, SyncEngine engine, Clock clock) {
+    public UserAccounts(UserRepository users, PasswordEncoder passwords, SyncEngine engine, JdbcRecordStore store, Clock clock) {
         this.users = users;
         this.passwords = passwords;
         this.engine = engine;
+        this.store = store;
         this.clock = clock;
     }
 
@@ -62,10 +65,21 @@ public class UserAccounts {
 
     @Transactional
     public void changePassword(UUID userId, String current, String next) {
-        UserRepository.UserRow u = users.findById(userId).orElseThrow();
-        if (!passwords.matches(current, u.passwordHash())) {
+        requirePassword(userId, current);
+        users.updatePasswordHash(userId, passwords.encode(next));
+    }
+
+    /** Usuwa na zawsze wszystkie notatki i notatniki użytkownika; konto, Skrzynka i cudze notatniki zostają. */
+    @Transactional
+    public void eraseData(UUID userId, String password) {
+        requirePassword(userId, password);
+        store.lockForWrite();
+        store.eraseOwned(userId, clock.instant().truncatedTo(ChronoUnit.MILLIS));
+    }
+
+    private void requirePassword(UUID userId, String password) {
+        if (!passwords.matches(password, users.findById(userId).orElseThrow().passwordHash())) {
             throw new ApiException(HttpStatus.BAD_REQUEST, "validation_failed", "Obecne hasło jest nieprawidłowe");
         }
-        users.updatePasswordHash(userId, passwords.encode(next));
     }
 }

@@ -18,6 +18,7 @@ import { isDesktop } from '../platform';
 import { useShortcuts, withShortcut } from '../shortcuts';
 import { DataFolderDialog } from './DataFolderDialog';
 import { setOnClose, useOnClose } from './DesktopShell';
+import { EraseDialog } from './EraseDialog';
 import { ExportDialog } from './ExportDialog';
 import { ImportDialog } from './ImportDialog';
 import { SendProgress, worthShowingProgress } from './SendProgress';
@@ -47,7 +48,7 @@ function shortDate(iso: string): string {
 type Dialog =
   | { kind: 'create' } | { kind: 'rename'; item: NotebookItem } | { kind: 'share'; item: NotebookItem }
   | { kind: 'delete'; item: NotebookItem } | { kind: 'deleteMany' } | { kind: 'emptyTrash' } | { kind: 'trashNotes'; ids: string[] } | { kind: 'invites' } | { kind: 'theme' } | { kind: 'import' }
-  | { kind: 'dataFolder' } | { kind: 'shortcuts' } | { kind: 'export' };
+  | { kind: 'dataFolder' } | { kind: 'shortcuts' } | { kind: 'export' } | { kind: 'erase' };
 
 /** Lista notatek z wyborem notatnika, wyszukiwaniem, przyciskiem „Nowa notatka” i stanem synchronizacji. */
 export function NotesList({ filter, onFilter, selectedId, onOpen, onNew }: Props) {
@@ -191,7 +192,8 @@ export function NotesList({ filter, onFilter, selectedId, onOpen, onNew }: Props
       <div className="scroll-top-place"><ScrollTopButton target={listRef} /></div>
       <Footer onInvites={() => setDialog({ kind: 'invites' })} onTheme={() => setDialog({ kind: 'theme' })}
         onImport={() => setDialog({ kind: 'import' })} onDataFolder={() => setDialog({ kind: 'dataFolder' })}
-        onShortcuts={() => setDialog({ kind: 'shortcuts' })} onExport={() => setDialog({ kind: 'export' })} />
+        onShortcuts={() => setDialog({ kind: 'shortcuts' })} onExport={() => setDialog({ kind: 'export' })}
+        onErase={() => setDialog({ kind: 'erase' })} />
       {!marking && !trash && current?.role !== 'viewer' && (
         <button type="button" className="fab only-narrow" onClick={onNew} aria-label="Nowa notatka">
           <PlusIcon size={28} />
@@ -208,6 +210,9 @@ export function NotesList({ filter, onFilter, selectedId, onOpen, onNew }: Props
       {dialog?.kind === 'share' && <ShareDialog item={dialog.item} onClose={close} />}
       {dialog?.kind === 'delete' && (
         <DeleteNotebookDialog item={dialog.item} onClose={close} onDone={() => leaveDeleted([dialog.item.notebook.id])} />
+      )}
+      {dialog?.kind === 'erase' && (
+        <EraseDialog notebooks={notebooks ?? []} onExport={() => setDialog({ kind: 'export' })} onClose={close} />
       )}
       {dialog?.kind === 'deleteMany' && <DeleteNotebooksDialog items={own} onClose={close} onDone={leaveDeleted} />}
       {dialog?.kind === 'emptyTrash' && (
@@ -444,13 +449,14 @@ function syncLabel(p: SyncProgress | null): { text: string; hint: string; part?:
   };
 }
 
-function Footer({ onInvites, onTheme, onImport, onDataFolder, onShortcuts, onExport }: {
+function Footer({ onInvites, onTheme, onImport, onDataFolder, onShortcuts, onExport, onErase }: {
   onInvites: () => void;
   onTheme: () => void;
   onImport: () => void;
   onDataFolder: () => void;
   onShortcuts: () => void;
   onExport: () => void;
+  onErase: () => void;
 }) {
   const status = useSyncExternalStore(scheduler.subscribe, scheduler.getSnapshot);
   const progress = syncLabel(useSyncExternalStore(scheduler.subscribe, scheduler.getProgress));
@@ -505,6 +511,7 @@ function Footer({ onInvites, onTheme, onImport, onDataFolder, onShortcuts, onExp
           <button type="button" role="menuitem" className="only-wide" onClick={onShortcuts}><KeyboardIcon size={16} /> Skróty klawiszowe…</button>
           <button type="button" role="menuitem" onClick={onImport}><ImportIcon size={16} /> Import notatek…</button>
           <button type="button" role="menuitem" onClick={onExport}><ExportIcon size={16} /> Eksport notatek…</button>
+          <button type="button" role="menuitem" className="danger" onClick={onErase}><TrashIcon size={16} /> Usuń wszystkie notatki…</button>
           {isDesktop && (
             <button type="button" role="menuitem" onClick={onDataFolder}><FolderIcon size={16} /> Folder z danymi…</button>
           )}

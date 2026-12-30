@@ -132,6 +132,16 @@ class ApiClient(private val http: OkHttpClient, private val session: SessionStor
         return authed("GET", "/sync/changes$query", null)
     }
 
+    /**
+     * Usuwa na serwerze wszystkie własne notatki i notatniki tej osoby (api/README.md, rozdział 3). Bez cofania.
+     * Duża baza to kilka sekund pracy serwera, stąd dłuższy limit czasu niż dla zwykłych zapytań.
+     */
+    suspend fun eraseMyData(password: String) {
+        val body = JsonObject(mapOf("password" to JsonPrimitive(password))).toString()
+        blobCall { token, base -> Request.Builder().url("$base/me/erase").post(body.toRequestBody(json)).auth(token).build() }
+            .use { if (!it.isSuccessful) throw problem(Raw(it.code, it.body.string())) }
+    }
+
     /** Odświeża rolę i imię z profilu (GET /me). */
     suspend fun refreshProfile() {
         val user = AppJson.decodeFromJsonElement(UserDto.serializer(), authed("GET", "/me", null))

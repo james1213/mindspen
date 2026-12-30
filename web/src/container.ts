@@ -1,3 +1,4 @@
+import { eraseMyData } from './api/account';
 import { syncApi, tokens, withLock } from './api/client';
 import { readUser, Session } from './auth/session';
 import { AppDb } from './data/db';
@@ -26,7 +27,9 @@ db.on('versionchange', (e) => {
 export const store = new LocalStore(db, () => me()?.id ?? 'unknown');
 const engine = new SyncEngine(store, syncApi, () => me()?.id, () => me()?.inboxNotebookId,
   (sha) => db.files.get(sha).then((f) => f?.data));
-export const scheduler = new SyncScheduler(engine, () => session.current.status === 'loggedIn' && session.isCurrent, () => {
+/** Trwa usuwanie wszystkich danych — synchronizacja czeka, żeby niczego nie wysłać z powrotem. */
+let erasing = false;
+export const scheduler = new SyncScheduler(engine, () => session.current.status === 'loggedIn' && session.isCurrent && !erasing, () => {
   // Po synchronizacji: notatki dłużej niż 30 dni w koszu znikają na zawsze
   void repo.emptyTrash(TRASH_DAYS).catch((e) => console.warn('Czyszczenie kosza nieudane', e));
 });
@@ -47,6 +50,19 @@ session.closeData = async (keepUnsent) => {
     await deleteUserData(db);
   }
 };
+
+/** Usuwa wszystkie notatki i notatniki tej osoby z serwera i z tego urządzenia (razem z niewysłanymi zmianami). */
+export async function eraseEverything(password: string): Promise<void> {
+  erasing = true;
+  try {
+    await eraseMyData(password);
+  } catch (e) {
+    erasing = false;
+    scheduler.request(0);
+    throw e;
+  }
+  await session.startOver();
+}
 
 /** Start strony: najpierw porządek w danych (nic cudzego nie może się pokazać), potem notatki albo logowanie. */
 export async function startApp(): Promise<void> {

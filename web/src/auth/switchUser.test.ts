@@ -33,15 +33,18 @@ class Server {
   /** Czy serwer przyjmuje zmiany (inaczej odrzuca: brak dostępu). */
   accept = false;
   waiting = 0;
+  /** Kto usunął wszystkie swoje dane. */
+  erased = new Set<string>();
   private n = 0;
 
   records(user: (typeof USERS)[number]): Json[] {
     const base = USERS.indexOf(user) * 100 + 100;
     const common = { version: 1, createdAt: '2026-12-01T10:00:00Z', updatedAt: '2026-12-01T10:00:00Z', createdBy: user.id, updatedBy: user.id, deleted: false };
+    const gone = this.erased.has(user.id) ? { deleted: true, version: 2, title: null } : {};
     return [
       { ...common, entity: 'notebook', id: user.inboxNotebookId, seq: base + 1, kind: 'inbox', name: 'Skrzynka', icon: null, ownerId: user.id },
       { ...common, entity: 'notebookMember', id: id(base + 2), seq: base + 2, notebookId: user.inboxNotebookId, userId: user.id, role: 'owner' },
-      { ...common, entity: 'note', id: id(base + 3), seq: base + 3, notebookId: user.inboxNotebookId, title: `Sekret ${user.displayName}`, pinned: false, trashedAt: null, editedAt: '2026-12-01T10:00:00Z' },
+      { ...common, entity: 'note', id: id(base + 3), seq: base + 3, notebookId: user.inboxNotebookId, title: `Sekret ${user.displayName}`, pinned: false, trashedAt: null, editedAt: '2026-12-01T10:00:00Z', ...gone },
     ];
   }
 
@@ -82,6 +85,12 @@ class Server {
     if (path === '/auth/logout') {
       this.sessions.delete(session);
       this.cookie = null;
+      return json(204, null);
+    }
+    if (path === '/me/erase') {
+      const { password } = (await req.json()) as { password: string };
+      if (password !== 'haslo') return json(400, { code: 'validation_failed' });
+      this.erased.add(user.id);
       return json(204, null);
     }
     if (path.startsWith('/blobs/')) return req.method === 'PUT' ? json(204, null) : json(404, {});
@@ -369,6 +378,40 @@ describe('wygaśnięcie sesji', () => {
     const page = await openPage();
     expect(await sees(page)).toEqual([]);
     expect(page.reloaded).toBe(true);
+  });
+});
+
+describe('usunięcie wszystkich danych', () => {
+  it('czyści serwer i przeglądarkę razem z niewysłanymi zmianami; osoba zostaje zalogowana, druga karta wczytuje się od nowa', async () => {
+    const page = await login(await openPage(), 'anna@x');
+    const second = await openPage();
+    await second.app.scheduler.now();
+    page.app.scheduler.stop();
+    await page.app.repo.createNote('Jeszcze niewysłane');
+    localStorage.setItem('mindspen.filter', '{"kind":"notebook","id":"x"}');
+    await page.app.eraseEverything('haslo');
+    expect([page.reloaded, second.reloaded]).toEqual([true, true]);
+
+    const next = await openPage();
+    await next.app.scheduler.now();
+    expect(next.app.session.current.status).toBe('loggedIn');
+    expect(await sees(next)).toEqual([]);
+    expect((await next.app.repo.notebooks()).map((n) => [n.name, n.role])).toEqual([['Skrzynka', 'owner']]);
+    expect(server.pushed).toEqual([]);
+    expect(localStorage.getItem('mindspen.filter')).toBeNull();
+  });
+
+  it('złe hasło albo brak sieci: wszystko zostaje i synchronizacja działa dalej', async () => {
+    const page = await login(await openPage(), 'anna@x');
+    await expect(page.app.eraseEverything('zle')).rejects.toMatchObject({ code: 'validation_failed' });
+    server.offline = true;
+    await expect(page.app.eraseEverything('haslo')).rejects.toThrow();
+    server.offline = false;
+    expect(page.reloaded).toBe(false);
+    expect(await sees(page)).toEqual(['Sekret Anna']);
+    await page.app.repo.createNote('Nowa');
+    await page.app.scheduler.now();
+    expect(server.pushed.length).toBeGreaterThan(0);
   });
 });
 

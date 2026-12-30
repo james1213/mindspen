@@ -233,6 +233,32 @@ paths:
         '401':
           $ref: '#/components/responses/Unauthorized'
 
+  /me/erase:
+    post:
+      tags: [users]
+      operationId: eraseMyData
+      summary: Usunięcie na zawsze wszystkich własnych notatek i notatników
+      description: |
+        Usuwa bez możliwości cofnięcia notatki (także z kosza) i załączniki ze wszystkich notatników, których użytkownik
+        jest właścicielem, same te notatniki (znikają też u osób, którym je udostępniono) oraz tagi. Zostają: konto, pusta
+        Skrzynka i notatniki udostępnione przez innych. Pozostałe urządzenia dowiadują się o tym ze zwykłej synchronizacji.
+        Złe hasło: `400`, `validation_failed`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EraseDataRequest'
+      responses:
+        '204':
+          description: Dane usunięte
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+
   # ---------------------------------------------------------------- invites
   /invites:
     get:
@@ -870,6 +896,15 @@ components:
           maxLength: 200
         newPassword:
           $ref: '#/components/schemas/Password'
+    EraseDataRequest:
+      type: object
+      required: [password]
+      properties:
+        password:
+          description: Hasło konta — potwierdzenie operacji, której nie da się cofnąć
+          type: string
+          format: password
+          maxLength: 200
 
     Invite:
       type: object

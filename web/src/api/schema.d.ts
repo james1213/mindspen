@@ -160,6 +160,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/me/erase": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Usunięcie na zawsze wszystkich własnych notatek i notatników
+         * @description Usuwa bez możliwości cofnięcia notatki (także z kosza) i załączniki ze wszystkich notatników, których użytkownik
+         *     jest właścicielem, same te notatniki (znikają też u osób, którym je udostępniono) oraz tagi. Zostają: konto, pusta
+         *     Skrzynka i notatniki udostępnione przez innych. Pozostałe urządzenia dowiadują się o tym ze zwykłej synchronizacji.
+         *     Złe hasło: `400`, `validation_failed`.
+         */
+        post: operations["eraseMyData"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/invites": {
         parameters: {
             query?: never;
@@ -426,6 +449,13 @@ export interface components {
             /** Format: password */
             currentPassword: string;
             newPassword: components["schemas"]["Password"];
+        };
+        EraseDataRequest: {
+            /**
+             * Format: password
+             * @description Hasło konta — potwierdzenie operacji, której nie da się cofnąć
+             */
+            password: string;
         };
         Invite: {
             id: components["schemas"]["Uuid"];
@@ -1319,6 +1349,31 @@ export interface operations {
             };
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
+        };
+    };
+    eraseMyData: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EraseDataRequest"];
+            };
+        };
+        responses: {
+            /** @description Dane usunięte */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            429: components["responses"]["TooManyRequests"];
         };
     };
     listInvites: {

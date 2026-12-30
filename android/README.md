@@ -42,6 +42,8 @@ AGP 9.5, `minSdk` 26 (Android 8), `compileSdk` 37.1, Compose BOM 2026.12. Implem
   `.mindspen` (pełny zapis, opis: [`web/FORMAT.md`](../web/FORMAT.md)) i `.enex` (Evernote). Gotowe pliki trafiają do
   folderu Pobrane (na Androidzie 8–9 przez „Udostępnij”). Oryginały, których nie ma w telefonie, pobiera z serwera tylko
   na czas eksportu. Kod: `transfer/`; pliki czytane i pisane strumieniem.
+- **Usunięcie wszystkiego** (0.9.12): ☰ → Usuń wszystkie notatki — na zawsze wszystkie własne notatki (także z kosza), notatniki
+  i pliki, z serwera i ze wszystkich urządzeń, po wpisaniu hasła. Wymaga serwera 0.9.0 i połączenia z siecią.
 - **Motywy**: ☰ → Motyw — zgodny z systemem (domyślnie, z kolorami z tapety na Androidzie 12+), jasny, ciemny,
   sepia, czarny (OLED); zapamiętany na telefonie, działa też w szybkim zapisie.
 - **Nic nie ginie**: jeśli serwer odrzuci nową notatkę (np. brak uprawnień do notatnika), wraca ona

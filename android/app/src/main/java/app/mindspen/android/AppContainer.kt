@@ -12,6 +12,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import okhttp3.OkHttpClient
 import app.mindspen.android.api.ApiClient
+import app.mindspen.android.api.SessionExpiredException
 import app.mindspen.android.api.TokenResponse
 import app.mindspen.android.auth.KeystoreCipher
 import app.mindspen.android.auth.SessionStore
@@ -41,12 +42,16 @@ class AppContainer(context: Context) {
     val theme = app.mindspen.android.ui.ThemeStore(context)
     val editorMode = app.mindspen.android.ui.editor.EditorModeStore(context)
     val db = AppDatabase.create(context)
+    /** Zmienia się po usunięciu wszystkich danych: synchronizacja zaczęta wcześniej nie może ich dopisać z powrotem. */
+    @Volatile private var dataVersion = 0
+    /** Trwa usuwanie wszystkich danych — synchronizacja czeka, żeby niczego nie wysłać z powrotem. */
+    @Volatile private var erasing = false
     val store = LocalStore(db) { session.current()?.userId ?: "" }
     val api = ApiClient(http, session)
     val blobs = BlobStore(java.io.File(context.filesDir, "blobs"))
     val importer = AttachmentImporter(context.contentResolver, blobs, db)
     val sync = SyncEngine(store, api, { session.current()?.userId }, { session.current()?.inboxNotebookId },
-        currentSession = { session.current()?.sessionId }, dropFiles = { userData.dropFiles() }, localFile = blobs::file)
+        currentSession = { session.current()?.let { "${it.sessionId}/$dataVersion" }.takeIf { !erasing } }, dropFiles = { userData.dropFiles() }, localFile = blobs::file)
     val scheduler = SyncScheduler(context, scope)
     val notes = NotesRepository(store, { session.current()?.inboxNotebookId }, { session.current()?.userId }) { scheduler.requestSoon() }
     private val transferDir = java.io.File(context.cacheDir, "transfer")
@@ -115,6 +120,21 @@ class AppContainer(context: Context) {
         scheduler.schedulePeriodic()
         scheduler.syncNow()
         socket.connect()
+    }.await()
+
+    /** Usuwa wszystkie notatki i notatniki tej osoby z serwera i z telefonu (razem z niewysłanymi zmianami). */
+    suspend fun eraseEverything(password: String) = scope.async {
+        val user = session.current()?.userId ?: throw SessionExpiredException()
+        transfer.stop()
+        erasing = true
+        try {
+            api.eraseMyData(password)
+            dataVersion++
+            userData.startOver(user)
+        } finally {
+            erasing = false
+            scheduler.syncNow()
+        }
     }.await()
 
     /** Wylogowanie usuwa z telefonu wszystkie dane konta. */

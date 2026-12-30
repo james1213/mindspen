@@ -145,6 +145,30 @@ class UserDataTest {
     }
 
     @Test
+    fun startingOverKeepsThePersonAndDropsUnsentChanges() = runTest {
+        logIn(anna)
+        notes.createNote("Na serwerze")
+        engine.sync()
+        notes.createNote("Jeszcze niewysłane")
+        // Trwa synchronizacja zaczęta przed usunięciem: jej odpowiedź nie może przywrócić notatek
+        db.meta().put(SyncMeta(SyncEngine.CURSOR, "0"))
+        beforeResponse = {
+            servers.getValue(anna.id).records.clear() // serwer usunął wszystko
+            notes.createNote("Napisane w trakcie")
+            user = User(anna.id, anna.inbox, "s-anna/1")
+            data.startOver(anna.id)
+        }
+        assertThrows(SessionExpiredException::class.java) { kotlinx.coroutines.runBlocking { engine.sync() } }
+        assertEquals(emptyList<String>(), titles())
+        assertEquals(0, db.outbox().count())
+        assertEquals(anna.id, db.meta().get(UserData.OWNER))
+        engine.sync()
+        notes.createNote("Nowy początek")
+        engine.sync()
+        assertEquals(listOf("Nowy początek"), titles())
+    }
+
+    @Test
     fun cleaningAfterExpiryDoesNotTouchNewSession() = runTest {
         logIn(anna)
         user = null
