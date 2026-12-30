@@ -29,12 +29,13 @@ enum class ThemeMode(val label: String, val hint: String) {
     SYSTEM("Zgodny z systemem", "Jasny albo ciemny — tak jak w ustawieniach telefonu"),
     LIGHT("Jasny", "Zawsze jasny"),
     DARK("Ciemny", "Zawsze ciemny"),
+    GRAPHITE("Grafitowy", "Ciemny, neutralne szarości z fioletowym akcentem"),
     SEPIA("Sepia", "Ciepły papier, łagodny dla oczu wieczorem"),
     BLACK("Czarny", "Prawdziwa czerń — oszczędza baterię na ekranach OLED");
 
     fun isDark(systemDark: Boolean) = when (this) {
         SYSTEM -> systemDark
-        DARK, BLACK -> true
+        DARK, GRAPHITE, BLACK -> true
         LIGHT, SEPIA -> false
     }
 }
@@ -67,6 +68,27 @@ private val SepiaColors = lightColorScheme(
     outline = Color(0xFFA8977C), outlineVariant = Color(0xFFDCCFB4),
 )
 
+/**
+ * Grafitowy: neutralne szarości i fioletowy akcent, te same kolory co w wersji web (styles.css). `primaryContainer` to
+ * przycisk nowej notatki — zielony.
+ */
+private val GraphiteColors = darkColorScheme(
+    primary = Color(0xFF8390FF), onPrimary = Color(0xFF141414),
+    primaryContainer = Color(0xFF5FC767), onPrimaryContainer = Color(0xFF141414),
+    secondary = Color(0xFFB3B2B1), onSecondary = Color(0xFF141414),
+    secondaryContainer = Color(0xFF343332), onSecondaryContainer = Color(0xFFF9F8F8),
+    tertiary = Color(0xFFF9CB45), onTertiary = Color(0xFF141414),
+    tertiaryContainer = Color(0xFF4D4426), onTertiaryContainer = Color(0xFFF9E7B0),
+    background = Color(0xFF141414), onBackground = Color(0xFFE6E6E6),
+    surface = Color(0xFF141414), onSurface = Color(0xFFE6E6E6),
+    surfaceTint = Color(0xFFE6E6E6), // paski uniesione nad tło: szare, a nie fioletowe
+    surfaceVariant = Color(0xFF343332), onSurfaceVariant = Color(0xFFB3B2B1),
+    surfaceContainerLowest = Color(0xFF0F0F0F), surfaceContainerLow = Color(0xFF262626),
+    surfaceContainer = Color(0xFF262626), surfaceContainerHigh = Color(0xFF2C2B2B), surfaceContainerHighest = Color(0xFF343332),
+    error = Color(0xFFFF9D94), onError = Color(0xFF141414),
+    outline = Color(0xFF7A7877), outlineVariant = Color(0xFF41403F),
+)
+
 /** Czarny: prawdziwa czerń (OLED), z kolorami z tapety na Androidzie 12+. */
 private fun black(base: ColorScheme) = base.copy(
     background = Color.Black, surface = Color.Black,
@@ -81,6 +103,7 @@ fun MindsPenTheme(mode: ThemeMode = ThemeMode.SYSTEM, content: @Composable () ->
     val dynamic = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
     val darkBase = if (dynamic) dynamicDarkColorScheme(context) else darkColorScheme(primary = Color(0xFF8FD1BF))
     val colors = when (mode) {
+        ThemeMode.GRAPHITE -> GraphiteColors
         ThemeMode.SEPIA -> SepiaColors
         ThemeMode.BLACK -> black(darkBase)
         else -> if (dark) darkBase else if (dynamic) dynamicLightColorScheme(context) else lightColorScheme(primary = Brand)

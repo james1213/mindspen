@@ -1,11 +1,12 @@
 /* Motyw kolorystyczny — zapamiętany w tej przeglądarce (każde urządzenie może mieć inny). */
 
-export type Theme = 'system' | 'light' | 'dark' | 'sepia' | 'black';
+export type Theme = 'system' | 'light' | 'dark' | 'graphite' | 'sepia' | 'black';
 
 export const THEMES: { id: Theme; name: string; hint: string; colors: [string, string, string] }[] = [
   { id: 'system', name: 'Zgodny z systemem', hint: 'Jasny albo ciemny — tak jak w ustawieniach komputera/telefonu', colors: ['#f7faf9', '#131a18', '#2e6b5e'] },
   { id: 'light', name: 'Jasny', hint: 'Zawsze jasny', colors: ['#ffffff', '#f7faf9', '#2e6b5e'] },
   { id: 'dark', name: 'Ciemny', hint: 'Zawsze ciemny', colors: ['#1a2320', '#131a18', '#7cc4b1'] },
+  { id: 'graphite', name: 'Grafitowy', hint: 'Ciemny, neutralne szarości z fioletowym akcentem', colors: ['#262626', '#141414', '#8390ff'] },
   { id: 'sepia', name: 'Sepia', hint: 'Ciepły papier, łagodny dla oczu wieczorem', colors: ['#fbf6ea', '#f4ecd8', '#8a5a2b'] },
   { id: 'black', name: 'Czarny', hint: 'Prawdziwa czerń — oszczędza baterię na ekranach OLED', colors: ['#0b0f0e', '#000000', '#7cc4b1'] },
 ];

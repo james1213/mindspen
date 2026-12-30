@@ -63,7 +63,7 @@ Implementuje kontrakt z [`../api`](../api/README.md) tak samo jak aplikacja na A
   nowych klawiszy), wyłączenie, powrót do domyślnych; zapamiętane na tym urządzeniu. Okno nie przyjmuje skrótów zajętych,
   potrzebnych do pisania ani takich, które na danej klawiaturze są literą (AltGr+N = „ń”). Lista i zasady:
   `src/core/shortcuts.ts`.
-- **Motywy**: menu konta → Motyw… — zgodny z systemem (domyślnie), jasny, ciemny, sepia, czarny (OLED);
+- **Motywy**: menu konta → Motyw… — zgodny z systemem (domyślnie), jasny, ciemny, grafitowy (0.9.14), sepia, czarny (OLED);
   zapamiętany w tej przeglądarce. Numer wersji aplikacji (i serwera) — w stopce listy i w menu konta.
 - **Local-first i offline**: wszystko zapisuje się najpierw w przeglądarce (IndexedDB), zmiany czekają
   w kolejce (outbox) i wysyłają się ~1 s po edycji, po odzyskaniu sieci, po powrocie do karty i co 5 minut.

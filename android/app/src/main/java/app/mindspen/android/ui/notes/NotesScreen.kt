@@ -178,6 +178,7 @@ fun NotesScreen(container: AppContainer, openNote: (id: String, isNew: Boolean) 
     val markedIds = remember(marked, selectable) { selectable.filter { it in marked.orEmpty() } }
     val canMark = !trash && current?.canEdit != false && !notes.isNullOrEmpty()
     BackHandler(enabled = marking) { marked = null }
+    BackHandler(enabled = drawer.isOpen) { scope.launch { drawer.close() } }
     val canCreate = !marking && !trash && current?.canEdit != false
 
     // Notatnik usunięty albo odebrano dostęp — wracamy do wszystkich notatek

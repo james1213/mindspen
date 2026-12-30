@@ -46,7 +46,7 @@ AGP 9.5, `minSdk` 26 (Android 8), `compileSdk` 37.1, Compose BOM 2026.12. Implem
   („Wyślij…”) albo kopiuje. Link otwiera się w przeglądarce. Wymaga serwera 0.9.1.
 - **Usunięcie wszystkiego** (0.9.12): ☰ → Usuń wszystkie notatki — na zawsze wszystkie własne notatki (także z kosza), notatniki
   i pliki, z serwera i ze wszystkich urządzeń, po wpisaniu hasła. Wymaga serwera 0.9.0 i połączenia z siecią.
-- **Motywy**: ☰ → Motyw — zgodny z systemem (domyślnie, z kolorami z tapety na Androidzie 12+), jasny, ciemny,
+- **Motywy**: ☰ → Motyw — zgodny z systemem (domyślnie, z kolorami z tapety na Androidzie 12+), jasny, ciemny, grafitowy (0.9.14),
   sepia, czarny (OLED); zapamiętany na telefonie, działa też w szybkim zapisie.
 - **Nic nie ginie**: jeśli serwer odrzuci nową notatkę (np. brak uprawnień do notatnika), wraca ona
   jako nowa w Skrzynce; nowy blok odrzucony w cudzej notatce trafia do notatki „Odzyskane” w Skrzynce.
