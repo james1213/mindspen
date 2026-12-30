@@ -34,6 +34,14 @@ public final class AuthDtos {
             @NotBlank @Size(max = 100) String deviceName) {
     }
 
+    /** Token z linku do zmiany hasła (część adresu po „#”). */
+    public record ResetCheckRequest(@NotNull @Size(min = 16, max = 128) String token) {
+    }
+
+    public record ResetPasswordRequest(@NotNull @Size(min = 16, max = 128) String token,
+                                       @NotNull @Size(min = 10, max = 200) String newPassword) {
+    }
+
     public record RefreshRequest(String refreshToken) {
     }
 

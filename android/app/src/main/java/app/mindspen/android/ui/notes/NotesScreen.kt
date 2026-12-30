@@ -38,7 +38,9 @@ import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.DeleteForever
 import androidx.compose.material.icons.outlined.Group
+import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.MailOutline
+import androidx.compose.material.icons.outlined.ManageAccounts
 import androidx.compose.material3.AlertDialog
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -61,9 +63,11 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import app.mindspen.android.data.NoteFilter
 import app.mindspen.android.data.NotebookItem
 import app.mindspen.android.data.Role
+import app.mindspen.android.ui.ChangePasswordDialog
 import app.mindspen.android.ui.DeleteNotebookDialog
 import app.mindspen.android.ui.DeleteNotebooksDialog
 import app.mindspen.android.ui.EraseDialog
+import app.mindspen.android.ui.UsersDialog
 import app.mindspen.android.ui.InvitesDialog
 import app.mindspen.android.ui.NameDialog
 import app.mindspen.android.ui.ShareDialog
@@ -214,6 +218,8 @@ fun NotesScreen(container: AppContainer, openNote: (id: String, isNew: Boolean) 
                 onDeleteMany = { scope.launch { drawer.close() }; dialog = "deleteMany" },
                 onCreate = { scope.launch { drawer.close() }; dialog = "create" },
                 onInvites = { scope.launch { drawer.close() }; dialog = "invites" },
+                onUsers = { scope.launch { drawer.close() }; dialog = "users" },
+                onPassword = { scope.launch { drawer.close() }; dialog = "password" },
                 onTheme = { scope.launch { drawer.close() }; dialog = "theme" },
                 onExport = { scope.launch { drawer.close() }; dialog = "export" },
                 onErase = { scope.launch { drawer.close() }; dialog = "erase" },
@@ -380,6 +386,8 @@ fun NotesScreen(container: AppContainer, openNote: (id: String, isNew: Boolean) 
         )
         "erase" -> EraseDialog(container, notebooks.orEmpty(), onExport = { dialog = "export" }, onDone = { filterKey = "all" }) { dialog = null }
         "invites" -> InvitesDialog(container) { dialog = null }
+        "users" -> UsersDialog(container) { dialog = null }
+        "password" -> ChangePasswordDialog(container) { dialog = null }
         "theme" -> ThemeDialog(container.theme) { dialog = null }
         "export" -> ExportDialog(container, notebooks.orEmpty(), current?.notebook?.id) { dialog = null }
         "emptyTrash" -> BulkDialog(
@@ -502,6 +510,8 @@ private fun NotebookDrawer(
     onDeleteMany: () -> Unit,
     onCreate: () -> Unit,
     onInvites: () -> Unit,
+    onUsers: () -> Unit,
+    onPassword: () -> Unit,
     onTheme: () -> Unit,
     onExport: () -> Unit,
     onImport: () -> Unit,
@@ -565,6 +575,8 @@ private fun NotebookDrawer(
                 NavigationDrawerItem(label = { Text("Kosz") }, selected = filterKey == "trash",
                     icon = { Icon(Icons.Outlined.Delete, null) }, onClick = { onSelect("trash") })
                 if (session?.role == "admin") {
+                    NavigationDrawerItem(label = { Text("Użytkownicy") }, selected = false,
+                        icon = { Icon(Icons.Outlined.ManageAccounts, null) }, onClick = onUsers)
                     NavigationDrawerItem(label = { Text("Zaproszenia") }, selected = false,
                         icon = { Icon(Icons.Outlined.MailOutline, null) }, onClick = onInvites)
                 }
@@ -576,6 +588,8 @@ private fun NotebookDrawer(
                     icon = { Icon(Icons.Outlined.FileDownload, null) }, onClick = onImport)
                 NavigationDrawerItem(label = { Text("Usuń wszystkie notatki", color = MaterialTheme.colorScheme.error) }, selected = false,
                     icon = { Icon(Icons.Outlined.DeleteForever, null, tint = MaterialTheme.colorScheme.error) }, onClick = onErase)
+                NavigationDrawerItem(label = { Text("Zmień hasło") }, selected = false,
+                    icon = { Icon(Icons.Outlined.Key, null) }, onClick = onPassword)
                 NavigationDrawerItem(
                     label = { Text("Wyloguj (${session?.email ?: ""})", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     selected = false, icon = { Icon(Icons.AutoMirrored.Outlined.Logout, null) }, onClick = onSignOut,

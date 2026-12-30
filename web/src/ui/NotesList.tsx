@@ -10,7 +10,7 @@ import { importState } from '../import/importState';
 import type { SyncProgress } from '../sync/syncEngine';
 import { DeleteNotebookDialog, DeleteNotebooksDialog, InvitesDialog, NameDialog, ShareDialog } from './FamilyDialogs';
 import {
-  CheckIcon, ChevronDownIcon, CloseIcon, CloudOffIcon, ExportIcon, FolderIcon, ImportIcon, InboxIcon, LogoutIcon, MailIcon, MoreIcon, NotebookIcon, KeyboardIcon, PaletteIcon, PinIcon, PlusIcon, SearchIcon,
+  CheckIcon, ChevronDownIcon, CloseIcon, CloudOffIcon, ExportIcon, FolderIcon, ImportIcon, InboxIcon, KeyIcon, LogoutIcon, MailIcon, MoreIcon, NotebookIcon, KeyboardIcon, PaletteIcon, PinIcon, PlusIcon, SearchIcon,
   SyncIcon, TrashIcon, UsersIcon,
 } from './icons';
 import { Menu, Modal } from './Modal';
@@ -21,6 +21,7 @@ import { setOnClose, useOnClose } from './DesktopShell';
 import { EraseDialog } from './EraseDialog';
 import { ExportDialog } from './ExportDialog';
 import { ImportDialog } from './ImportDialog';
+import { ChangePasswordDialog, UsersDialog } from './PasswordDialogs';
 import { SendProgress, worthShowingProgress } from './SendProgress';
 import { ScrollTopButton } from './ScrollTopButton';
 import { ShortcutsDialog } from './ShortcutsDialog';
@@ -48,7 +49,8 @@ function shortDate(iso: string): string {
 type Dialog =
   | { kind: 'create' } | { kind: 'rename'; item: NotebookItem } | { kind: 'share'; item: NotebookItem }
   | { kind: 'delete'; item: NotebookItem } | { kind: 'deleteMany' } | { kind: 'emptyTrash' } | { kind: 'trashNotes'; ids: string[] } | { kind: 'invites' } | { kind: 'theme' } | { kind: 'import' }
-  | { kind: 'dataFolder' } | { kind: 'shortcuts' } | { kind: 'export' } | { kind: 'erase' };
+  | { kind: 'dataFolder' } | { kind: 'shortcuts' } | { kind: 'export' } | { kind: 'erase' }
+  | { kind: 'password' } | { kind: 'users' };
 
 /** Lista notatek z wyborem notatnika, wyszukiwaniem, przyciskiem „Nowa notatka” i stanem synchronizacji. */
 export function NotesList({ filter, onFilter, selectedId, onOpen, onNew }: Props) {
@@ -193,7 +195,8 @@ export function NotesList({ filter, onFilter, selectedId, onOpen, onNew }: Props
       <Footer onInvites={() => setDialog({ kind: 'invites' })} onTheme={() => setDialog({ kind: 'theme' })}
         onImport={() => setDialog({ kind: 'import' })} onDataFolder={() => setDialog({ kind: 'dataFolder' })}
         onShortcuts={() => setDialog({ kind: 'shortcuts' })} onExport={() => setDialog({ kind: 'export' })}
-        onErase={() => setDialog({ kind: 'erase' })} />
+        onErase={() => setDialog({ kind: 'erase' })} onPassword={() => setDialog({ kind: 'password' })}
+        onUsers={() => setDialog({ kind: 'users' })} />
       {!marking && !trash && current?.role !== 'viewer' && (
         <button type="button" className="fab only-narrow" onClick={onNew} aria-label="Nowa notatka">
           <PlusIcon size={28} />
@@ -211,6 +214,8 @@ export function NotesList({ filter, onFilter, selectedId, onOpen, onNew }: Props
       {dialog?.kind === 'delete' && (
         <DeleteNotebookDialog item={dialog.item} onClose={close} onDone={() => leaveDeleted([dialog.item.notebook.id])} />
       )}
+      {dialog?.kind === 'password' && <ChangePasswordDialog onClose={close} />}
+      {dialog?.kind === 'users' && <UsersDialog onClose={close} />}
       {dialog?.kind === 'erase' && (
         <EraseDialog notebooks={notebooks ?? []} onExport={() => setDialog({ kind: 'export' })} onClose={close} />
       )}
@@ -449,7 +454,7 @@ function syncLabel(p: SyncProgress | null): { text: string; hint: string; part?:
   };
 }
 
-function Footer({ onInvites, onTheme, onImport, onDataFolder, onShortcuts, onExport, onErase }: {
+function Footer({ onInvites, onTheme, onImport, onDataFolder, onShortcuts, onExport, onErase, onPassword, onUsers }: {
   onInvites: () => void;
   onTheme: () => void;
   onImport: () => void;
@@ -457,6 +462,8 @@ function Footer({ onInvites, onTheme, onImport, onDataFolder, onShortcuts, onExp
   onShortcuts: () => void;
   onExport: () => void;
   onErase: () => void;
+  onPassword: () => void;
+  onUsers: () => void;
 }) {
   const status = useSyncExternalStore(scheduler.subscribe, scheduler.getSnapshot);
   const progress = syncLabel(useSyncExternalStore(scheduler.subscribe, scheduler.getProgress));
@@ -505,7 +512,11 @@ function Footer({ onInvites, onTheme, onImport, onDataFolder, onShortcuts, onExp
         </button>
         <Menu open={menu} onClose={() => setMenu(false)} align="right">
           {user?.role === 'admin' && (
-            <button type="button" role="menuitem" onClick={onInvites}><MailIcon size={16} /> Zaproszenia</button>
+            <>
+              <button type="button" role="menuitem" onClick={onUsers}><UsersIcon size={16} /> Użytkownicy…</button>
+              <button type="button" role="menuitem" onClick={onInvites}><MailIcon size={16} /> Zaproszenia…</button>
+              <div className="menu-sep" />
+            </>
           )}
           <button type="button" role="menuitem" onClick={onTheme}><PaletteIcon size={16} /> Motyw…</button>
           <button type="button" role="menuitem" className="only-wide" onClick={onShortcuts}><KeyboardIcon size={16} /> Skróty klawiszowe…</button>
@@ -520,6 +531,8 @@ function Footer({ onInvites, onTheme, onImport, onDataFolder, onShortcuts, onExp
               {onClose === 'tray' ? <CheckIcon size={16} /> : <span className="menu-indent" />} Po zamknięciu działaj w tle
             </button>
           )}
+          <div className="menu-sep" />
+          <button type="button" role="menuitem" onClick={onPassword}><KeyIcon size={16} /> Zmień hasło…</button>
           <button type="button" role="menuitem" onClick={() => void logout()}><LogoutIcon size={16} /> Wyloguj</button>
           <div className="menu-sep" />
           <div className="menu-title">Mind's Pen {APP_VERSION}{server ? ` · serwer ${server}` : ''}</div>

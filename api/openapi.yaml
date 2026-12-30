@@ -178,6 +178,51 @@ paths:
           $ref: '#/components/responses/NotFound'
 
   # ---------------------------------------------------------------- users
+  /auth/password-reset/check:
+    post:
+      tags: [auth]
+      operationId: checkPasswordReset
+      summary: Sprawdzenie, czy link do zmiany hasła jest ważny (ekran nowego hasła)
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ResetCheckRequest'
+      responses:
+        '200':
+          description: Wynik sprawdzenia
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ResetCheck'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+
+  /auth/password-reset:
+    post:
+      tags: [auth]
+      operationId: resetPassword
+      summary: Ustawienie nowego hasła z linku od administratora (kończy wszystkie sesje tej osoby)
+      description: 'Nieważny, wykorzystany albo zastąpiony link: `400`, `reset_invalid`.'
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ResetPasswordRequest'
+      responses:
+        '204':
+          description: Hasło ustawione
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+
   /me:
     get:
       tags: [users]
@@ -258,6 +303,54 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '429':
           $ref: '#/components/responses/TooManyRequests'
+
+  # ---------------------------------------------------------------- users (administrator)
+  /users:
+    get:
+      tags: [users]
+      operationId: listUsers
+      summary: Wszystkie konta (tylko administrator)
+      responses:
+        '200':
+          description: Konta, alfabetycznie po adresie
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/User'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /users/{userId}/password-reset:
+    parameters:
+      - name: userId
+        in: path
+        required: true
+        schema:
+          $ref: '#/components/schemas/Uuid'
+    post:
+      tags: [users]
+      operationId: createPasswordReset
+      summary: Link do ustawienia nowego hasła bez podawania starego (tylko administrator)
+      description: |
+        Jednorazowy, ważny 3 dni. Nowy link zastępuje poprzedni. Serwer nie wysyła poczty — administrator przekazuje link sam.
+        Do czasu użycia linku stare hasło i sesje działają bez zmian.
+      responses:
+        '201':
+          description: Link utworzony. Jest pokazywany tylko raz.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PasswordResetLink'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
 
   # ---------------------------------------------------------------- invites
   /invites:
@@ -630,7 +723,7 @@ components:
 
   responses:
     BadRequest:
-      description: Niepoprawne żądanie (`validation_failed`, `invite_invalid`, `hash_mismatch`)
+      description: Niepoprawne żądanie (`validation_failed`, `invite_invalid`, `reset_invalid`, `hash_mismatch`)
       content:
         application/problem+json:
           schema:
@@ -750,6 +843,7 @@ components:
             - forbidden
             - not_found
             - invite_invalid
+            - reset_invalid
             - email_taken
             - member_exists
             - cursor_expired
@@ -894,6 +988,50 @@ components:
           type: string
           format: password
           maxLength: 200
+        newPassword:
+          $ref: '#/components/schemas/Password'
+    PasswordResetLink:
+      type: object
+      required: [url, expiresAt]
+      properties:
+        url:
+          description: Link do przekazania tej osobie. Token jest po „#”, więc przeglądarka nie wysyła go w adresie.
+          type: string
+          format: uri
+        expiresAt:
+          type: string
+          format: date-time
+    ResetToken:
+      description: Część linku po „#”
+      type: string
+      minLength: 16
+      maxLength: 128
+    ResetCheckRequest:
+      type: object
+      required: [token]
+      properties:
+        token:
+          $ref: '#/components/schemas/ResetToken'
+    ResetCheck:
+      type: object
+      required: [valid]
+      properties:
+        valid:
+          type: boolean
+        email:
+          description: Konto, którego hasło ustawi ten link
+          type: string
+          nullable: true
+        expiresAt:
+          type: string
+          format: date-time
+          nullable: true
+    ResetPasswordRequest:
+      type: object
+      required: [token, newPassword]
+      properties:
+        token:
+          $ref: '#/components/schemas/ResetToken'
         newPassword:
           $ref: '#/components/schemas/Password'
     EraseDataRequest:

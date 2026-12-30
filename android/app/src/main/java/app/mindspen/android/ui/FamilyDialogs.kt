@@ -438,8 +438,8 @@ fun InvitesDialog(container: AppContainer, onDismiss: () -> Unit) {
                 link?.let { url ->
                     Text(url, style = MaterialTheme.typography.bodySmall)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        TextButton(onClick = { shareText(context, url) }) { Text("Wyślij…") }
-                        TextButton(onClick = { copy(context, url) }) { Text("Kopiuj") }
+                        TextButton(onClick = { shareText(context, "Zaproszenie do Mind's Pen: $url", "Wyślij zaproszenie") }) { Text("Wyślij…") }
+                        TextButton(onClick = { copyText(context, url) }) { Text("Kopiuj") }
                     }
                 }
                 error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
@@ -475,14 +475,13 @@ private fun status(inv: InviteDto): String = when {
         .withZone(ZoneId.systemDefault()).format(Instant.parse(inv.expiresAt))
 }
 
-private fun shareText(context: Context, text: String) {
-    val send = Intent(Intent.ACTION_SEND).setType("text/plain")
-        .putExtra(Intent.EXTRA_TEXT, "Zaproszenie do Mind's Pen: $text")
-    context.startActivity(Intent.createChooser(send, "Wyślij zaproszenie"))
+internal fun shareText(context: Context, text: String, title: String) {
+    val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text)
+    context.startActivity(Intent.createChooser(send, title))
 }
 
-private fun copy(context: Context, text: String) {
-    context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Zaproszenie", text))
+internal fun copyText(context: Context, text: String) {
+    context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Link", text))
     Toast.makeText(context, "Skopiowano", Toast.LENGTH_SHORT).show()
 }
 

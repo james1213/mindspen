@@ -332,6 +332,10 @@ albo zakończenie sesji → serwer zamyka połączenie kodem **4401**; klient od
 - Hasła: minimum 10 znaków, przechowywane jako Argon2id.
 - Pierwsze konto administratora tworzy serwer przy starcie ze zmiennych środowiskowych.
 - Logowanie ma limit prób (`429`).
+- **Zmiana hasła** (`POST /me/password`, z obecnym hasłem) kończy wszystkie inne sesje tej osoby.
+- **Zapomniane hasło:** administrator tworzy link (`POST /users/{id}/password-reset`) i sam go przekazuje — serwer nie wysyła
+  poczty. Link jest jednorazowy, ważny 3 dni, a nowy zastępuje poprzedni; token jest po „#”, więc nie trafia do logów.
+  Strona `/reset` ustawia hasło (`POST /auth/password-reset`), co kończy wszystkie sesje tej osoby. W bazie jest tylko skrót tokenu.
 
 ## 9. Błędy
 
@@ -348,6 +352,7 @@ z dodatkowym polem `code`:
 | `forbidden` | 403 | brak uprawnień |
 | `not_found` | 404 | nie ma takiego zasobu |
 | `invite_invalid` | 400 | zaproszenie nieważne lub wykorzystane |
+| `reset_invalid` | 400 | link do zmiany hasła nieważny, wykorzystany albo zastąpiony nowszym |
 | `email_taken` | 409 | konto z tym e-mailem już istnieje |
 | `cursor_expired` | 410 | kursor synchronizacji zbyt stary |
 | `hash_mismatch` | 400 | skrót przesłanego pliku się nie zgadza |

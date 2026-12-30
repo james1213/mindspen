@@ -53,6 +53,9 @@ Implementuje kontrakt z [`../api`](../api/README.md) tak samo jak aplikacja na A
     odtwarza notatniki i domyślnie pomija notatki, które już tu są. Opis formatu: [`FORMAT.md`](FORMAT.md), kod: `src/native/`.
   - `.enex` (0.9.6) — do Evernote, jeden plik na notatnik, bez bloków i przypięć. Kod: `src/export/`, `src/import/`.
   Oryginały plików, których nie ma na urządzeniu, eksport pobiera z serwera.
+- **Hasło** (0.9.13): menu konta → Zmień hasło… (kończy sesje na pozostałych urządzeniach). Zapomniane hasło: administrator
+  w Użytkownicy… tworzy jednorazowy link, ważny 3 dni, i sam go przekazuje; strona `/reset` ustawia z niego nowe hasło bez
+  starego i wylogowuje wszystkie urządzenia tej osoby. Token jest po „#”, więc nie trafia do logów. Wymaga serwera 0.9.1.
 - **Usunięcie wszystkiego** (0.9.12): menu konta → Usuń wszystkie notatki… — na zawsze wszystkie własne notatki (także z kosza),
   notatniki, tagi i pliki, z serwera i ze wszystkich urządzeń, po wpisaniu hasła. Zostaje konto z pustą Skrzynką i notatniki
   udostępnione przez innych. Wymaga serwera 0.9.0 (`POST /me/erase`) i połączenia z siecią.

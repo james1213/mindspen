@@ -59,6 +59,9 @@ data class InviteDto(
 data class InviteCreated(val invite: InviteDto, val token: String, val url: String)
 
 @Serializable
+data class PasswordResetLink(val url: String, val expiresAt: String)
+
+@Serializable
 data class TokenResponse(
     val accessToken: String,
     val accessTokenExpiresAt: String,
@@ -131,6 +134,21 @@ class ApiClient(private val http: OkHttpClient, private val session: SessionStor
         val query = "?cursor=$cursor" + (notebookId?.let { "&notebookId=$it" } ?: "") + (if (countRemaining) "&countRemaining=true" else "")
         return authed("GET", "/sync/changes$query", null)
     }
+
+    // ------------------------------------------------------------------ hasło i konta
+
+    /** Zmiana własnego hasła; kończy wszystkie inne sesje (urządzenia). */
+    suspend fun changePassword(current: String, next: String) {
+        authed("POST", "/me/password", JsonObject(mapOf("currentPassword" to JsonPrimitive(current), "newPassword" to JsonPrimitive(next))))
+    }
+
+    /** Wszystkie konta (administrator). */
+    suspend fun users(): List<UserDto> =
+        AppJson.decodeFromJsonElement(ListSerializer(UserDto.serializer()), authedElement("GET", "/users", null))
+
+    /** Jednorazowy link do ustawienia nowego hasła bez podawania starego (administrator). */
+    suspend fun createPasswordReset(userId: String): PasswordResetLink =
+        AppJson.decodeFromJsonElement(PasswordResetLink.serializer(), authed("POST", "/users/$userId/password-reset", null))
 
     /**
      * Usuwa na serwerze wszystkie własne notatki i notatniki tej osoby (api/README.md, rozdział 3). Bez cofania.

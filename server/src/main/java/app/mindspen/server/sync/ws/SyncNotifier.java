@@ -21,6 +21,7 @@ import org.springframework.web.socket.CloseStatus;
 import org.springframework.web.socket.TextMessage;
 import org.springframework.web.socket.WebSocketSession;
 import app.mindspen.server.auth.SessionRepository;
+import app.mindspen.server.auth.SessionsRevokedEvent;
 import app.mindspen.server.sync.SyncWriteEvent;
 
 /**
@@ -68,6 +69,16 @@ public class SyncNotifier {
 
     @TransactionalEventListener(fallbackExecution = true)
     public void onWrite(SyncWriteEvent event) {
+        checkSoon();
+    }
+
+    /** Zakończona sesja traci kanał od razu — urządzenie wyloguje się, zamiast czekać na następny kontakt z serwerem. */
+    @TransactionalEventListener(fallbackExecution = true)
+    public void onSessionsRevoked(SessionsRevokedEvent event) {
+        checkSoon();
+    }
+
+    private void checkSoon() {
         if (!connections.isEmpty() && scheduled.compareAndSet(false, true)) {
             scheduler.schedule(this::check, DEBOUNCE_MS, TimeUnit.MILLISECONDS);
         }

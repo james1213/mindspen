@@ -31,6 +31,7 @@ Java 21, Spring Boot 4.2, PostgreSQL 18. Implementuje kontrakt z [`../api`](../a
 | `JdbcSyncEngineFixturesTest` | te same scenariusze na prawdziwym PostgreSQL |
 | `ApiFlowTest` | pełna ścieżka przez HTTP: logowanie, zaproszenia, rejestracja, push/pull, uprawnienia, odświeżanie i kradzież tokenu, sesje, zmiana hasła |
 | `SharingAndFilesTest` | udostępnianie notatników i role, backfill, utrata dostępu po przeniesieniu notatki, pliki (deduplikacja, skrót, limit, dostęp), sprzątanie i `410` |
+| `PasswordResetTest` | link do zmiany hasła: tylko administrator, jednorazowość, ważność, zastąpienie nowszym, koniec sesji, limit prób |
 | `EraseDataTest` | usunięcie wszystkich danych użytkownika: co znika, co zostaje, brak treści w bazie, kolejność dla innych urządzeń, 55 tys. rekordów w jednej transakcji |
 | `WebSocketTest` | powiadomienia tylko o widocznych zmianach, ping, odrzucenie złego tokenu, zamknięcie po wylogowaniu |
 

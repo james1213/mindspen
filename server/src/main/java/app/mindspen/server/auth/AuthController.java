@@ -24,6 +24,7 @@ import org.springframework.web.bind.annotation.RestController;
 import app.mindspen.server.config.MindsPenProperties;
 import app.mindspen.server.security.Caller;
 import app.mindspen.server.security.RateLimiter;
+import app.mindspen.server.user.PasswordResets;
 import app.mindspen.server.user.UserAccounts;
 
 @RestController
@@ -34,11 +35,13 @@ public class AuthController {
     private static final String COOKIE_PATH = "/api/v1/auth";
 
     private final AuthService auth;
+    private final PasswordResets resets;
     private final RateLimiter rateLimiter;
     private final MindsPenProperties props;
 
-    public AuthController(AuthService auth, RateLimiter rateLimiter, MindsPenProperties props) {
+    public AuthController(AuthService auth, PasswordResets resets, RateLimiter rateLimiter, MindsPenProperties props) {
         this.auth = auth;
+        this.resets = resets;
         this.rateLimiter = rateLimiter;
         this.props = props;
     }
@@ -60,6 +63,21 @@ public class AuthController {
                                                    @CookieValue(name = REFRESH_COOKIE, required = false) String cookie) {
         String token = req != null && req.refreshToken() != null ? req.refreshToken() : cookie;
         return respond(HttpStatus.OK, auth.refresh(token));
+    }
+
+    /** Czy link do zmiany hasła jest ważny i na czyje konto (ekran nowego hasła). */
+    @PostMapping("/password-reset/check")
+    PasswordResets.Check checkPasswordReset(@Valid @RequestBody AuthDtos.ResetCheckRequest req, HttpServletRequest http) {
+        rateLimiter.check("reset-check:" + http.getRemoteAddr());
+        return resets.check(req.token());
+    }
+
+    /** Nowe hasło z linku od administratora; kończy wszystkie sesje tej osoby. */
+    @PostMapping("/password-reset")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void resetPassword(@Valid @RequestBody AuthDtos.ResetPasswordRequest req, HttpServletRequest http) {
+        rateLimiter.check("reset:" + http.getRemoteAddr());
+        resets.use(req.token(), req.newPassword());
     }
 
     @PostMapping("/logout")

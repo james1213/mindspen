@@ -64,6 +64,7 @@ export function LoginScreen({ expired }: { expired: boolean }) {
         {error && <p className="error" role="alert">{error}</p>}
         <button type="submit" className="primary" disabled={busy}>{busy ? 'Logowanie…' : 'Zaloguj się'}</button>
         {isDesktop ? <DesktopOptions /> : <p className="hint">Konto zakłada się z linku z zaproszeniem od administratora.</p>}
+        <p className="hint">Nie pamiętasz hasła? Poproś administratora o link do jego zmiany.</p>
         <p className="hint version">Wersja {APP_VERSION}</p>
       </form>
     </main>

@@ -9,6 +9,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
 
@@ -25,9 +26,11 @@ public class SessionRepository {
     }
 
     private final JdbcClient jdbc;
+    private final ApplicationEventPublisher events;
 
-    public SessionRepository(JdbcClient jdbc) {
+    public SessionRepository(JdbcClient jdbc, ApplicationEventPublisher events) {
         this.jdbc = jdbc;
+        this.events = events;
     }
 
     public void create(SessionRow s, byte[] refreshHash) {
@@ -75,12 +78,19 @@ public class SessionRepository {
     }
 
     public boolean revoke(UUID id, UUID userId, Instant now) {
+        events.publishEvent(new SessionsRevokedEvent());
         return jdbc.sql("update sessions set revoked_at = ? where id = ? and user_id = ? and revoked_at is null")
                 .params(ts(now), id, userId)
                 .update() > 0;
     }
 
+    public void revokeAll(UUID userId, Instant now) {
+        events.publishEvent(new SessionsRevokedEvent());
+        jdbc.sql("update sessions set revoked_at = ? where user_id = ? and revoked_at is null").params(ts(now), userId).update();
+    }
+
     public void revokeAllExcept(UUID userId, UUID keep, Instant now) {
+        events.publishEvent(new SessionsRevokedEvent());
         jdbc.sql("update sessions set revoked_at = ? where user_id = ? and id <> ? and revoked_at is null")
                 .params(ts(now), userId, keep)
                 .update();

@@ -5,11 +5,13 @@ import java.sql.SQLException;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
+import app.mindspen.server.error.ApiException;
 
 @Repository
 public class UserRepository {
@@ -46,6 +48,15 @@ public class UserRepository {
         return jdbc.sql("select * from users where email = ?").param(email).query(this::map).optional();
     }
 
+    /** Wszystkie konta, alfabetycznie po adresie. */
+    public List<UserRow> list() {
+        return jdbc.sql("select * from users order by email").query(this::map).list();
+    }
+
+    public void requireAdmin(UUID id) {
+        if (!findById(id).map(u -> u.role().equals("admin")).orElse(false)) throw ApiException.forbidden();
+    }
+
     public long count() {
         return jdbc.sql("select count(*) from users").query(Long.class).single();
     }
@@ -54,8 +65,10 @@ public class UserRepository {
         jdbc.sql("update users set display_name = ? where id = ?").params(displayName, id).update();
     }
 
+    /** Nowe hasło unieważnia też czekający link do jego zmiany. */
     public void updatePasswordHash(UUID id, String hash) {
         jdbc.sql("update users set password_hash = ? where id = ?").params(hash, id).update();
+        jdbc.sql("delete from password_resets where user_id = ?").param(id).update();
     }
 
     private UserRow map(ResultSet rs, int n) throws SQLException {

@@ -90,7 +90,7 @@ public class InviteController {
 
     private UUID requireAdmin(Jwt jwt) {
         UUID userId = Caller.from(jwt).userId();
-        if (!users.findById(userId).map(u -> u.role().equals("admin")).orElse(false)) throw ApiException.forbidden();
+        users.requireAdmin(userId);
         return userId;
     }
 }

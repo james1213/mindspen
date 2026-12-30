@@ -120,6 +120,11 @@ fun LoginScreen(container: AppContainer) {
         TextButton(onClick = { register = !register; error = null }, modifier = Modifier.fillMaxWidth()) {
             Text(if (register) "Mam już konto" else "Mam zaproszenie")
         }
+        if (!register) {
+            Text("Nie pamiętasz hasła? Poproś administratora o link do jego zmiany.", style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.fillMaxWidth(),
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+        }
         Text("Wersja ${app.mindspen.android.BuildConfig.VERSION_NAME}", style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.fillMaxWidth(),
             textAlign = androidx.compose.ui.text.style.TextAlign.Center)

@@ -125,6 +125,43 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/auth/password-reset/check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Sprawdzenie, czy link do zmiany hasła jest ważny (ekran nowego hasła) */
+        post: operations["checkPasswordReset"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/auth/password-reset": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Ustawienie nowego hasła z linku od administratora (kończy wszystkie sesje tej osoby)
+         * @description Nieważny, wykorzystany albo zastąpiony link: `400`, `reset_invalid`.
+         */
+        post: operations["resetPassword"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/me": {
         parameters: {
             query?: never;
@@ -177,6 +214,46 @@ export interface paths {
          *     Złe hasło: `400`, `validation_failed`.
          */
         post: operations["eraseMyData"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/users": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Wszystkie konta (tylko administrator) */
+        get: operations["listUsers"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/users/{userId}/password-reset": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                userId: components["schemas"]["Uuid"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Link do ustawienia nowego hasła bez podawania starego (tylko administrator)
+         * @description Jednorazowy, ważny 3 dni. Nowy link zastępuje poprzedni. Serwer nie wysyła poczty — administrator przekazuje link sam.
+         *     Do czasu użycia linku stare hasło i sesje działają bez zmian.
+         */
+        post: operations["createPasswordReset"];
         delete?: never;
         options?: never;
         head?: never;
@@ -378,7 +455,7 @@ export interface components {
             detail?: string;
             instance?: string;
             /** @enum {string} */
-            code: "validation_failed" | "unauthorized" | "invalid_credentials" | "token_expired" | "session_revoked" | "forbidden" | "not_found" | "invite_invalid" | "email_taken" | "member_exists" | "cursor_expired" | "hash_mismatch" | "payload_too_large" | "rate_limited" | "internal_error";
+            code: "validation_failed" | "unauthorized" | "invalid_credentials" | "token_expired" | "session_revoked" | "forbidden" | "not_found" | "invite_invalid" | "reset_invalid" | "email_taken" | "member_exists" | "cursor_expired" | "hash_mismatch" | "payload_too_large" | "rate_limited" | "internal_error";
             /** @description Szczegóły dla `validation_failed` */
             errors?: {
                 field: string;
@@ -448,6 +525,31 @@ export interface components {
         ChangePasswordRequest: {
             /** Format: password */
             currentPassword: string;
+            newPassword: components["schemas"]["Password"];
+        };
+        PasswordResetLink: {
+            /**
+             * Format: uri
+             * @description Link do przekazania tej osobie. Token jest po „#”, więc przeglądarka nie wysyła go w adresie.
+             */
+            url: string;
+            /** Format: date-time */
+            expiresAt: string;
+        };
+        /** @description Część linku po „#” */
+        ResetToken: string;
+        ResetCheckRequest: {
+            token: components["schemas"]["ResetToken"];
+        };
+        ResetCheck: {
+            valid: boolean;
+            /** @description Konto, którego hasło ustawi ten link */
+            email?: string | null;
+            /** Format: date-time */
+            expiresAt?: string | null;
+        };
+        ResetPasswordRequest: {
+            token: components["schemas"]["ResetToken"];
             newPassword: components["schemas"]["Password"];
         };
         EraseDataRequest: {
@@ -1016,7 +1118,7 @@ export interface components {
         };
     };
     responses: {
-        /** @description Niepoprawne żądanie (`validation_failed`, `invite_invalid`, `hash_mismatch`) */
+        /** @description Niepoprawne żądanie (`validation_failed`, `invite_invalid`, `reset_invalid`, `hash_mismatch`) */
         BadRequest: {
             headers: {
                 [name: string]: unknown;
@@ -1280,6 +1382,56 @@ export interface operations {
             404: components["responses"]["NotFound"];
         };
     };
+    checkPasswordReset: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ResetCheckRequest"];
+            };
+        };
+        responses: {
+            /** @description Wynik sprawdzenia */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResetCheck"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            429: components["responses"]["TooManyRequests"];
+        };
+    };
+    resetPassword: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ResetPasswordRequest"];
+            };
+        };
+        responses: {
+            /** @description Hasło ustawione */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            429: components["responses"]["TooManyRequests"];
+        };
+    };
     getMe: {
         parameters: {
             query?: never;
@@ -1374,6 +1526,53 @@ export interface operations {
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             429: components["responses"]["TooManyRequests"];
+        };
+    };
+    listUsers: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Konta, alfabetycznie po adresie */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["User"][];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    createPasswordReset: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                userId: components["schemas"]["Uuid"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Link utworzony. Jest pokazywany tylko raz. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PasswordResetLink"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
         };
     };
     listInvites: {

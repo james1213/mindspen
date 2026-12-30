@@ -114,10 +114,8 @@ class WebSocketTest extends IntegrationTest {
         ws.send("{\"type\":\"auth\",\"accessToken\":\"" + token + "\"}");
         assertThat(ws.next().get("type").asString()).isEqualTo("ready");
 
-        // Wylogowanie zamyka kanał przy najbliższym powiadomieniu
+        // Wylogowanie zamyka kanał od razu, bez czekania na czyjś zapis
         call(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post("/api/v1/auth/logout"), token, null);
-        String other = adminToken();
-        pushOne(other, "notebook", uuid(), 0, "{\"name\":\"Wyzwalacz\"}");
         assertThat(ws.closed.get(5, TimeUnit.SECONDS)).isEqualTo(4401);
     }
 }

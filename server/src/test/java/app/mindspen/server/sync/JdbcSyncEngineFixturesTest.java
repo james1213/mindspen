@@ -46,7 +46,7 @@ class JdbcSyncEngineFixturesTest {
     void scenario(String file) {
         JsonNode fx = Fixtures.read("sync/" + file);
         JsonNode given = fx.get("given");
-        jdbc.sql("truncate records, revocations, processed_ops, sessions, invites, users").update();
+        jdbc.sql("truncate records, revocations, processed_ops, sessions, invites, password_resets, users").update();
         for (JsonNode u : given.get("users")) {
             jdbc.sql("""
                             insert into users (id, email, display_name, password_hash, role, inbox_notebook_id, created_at)

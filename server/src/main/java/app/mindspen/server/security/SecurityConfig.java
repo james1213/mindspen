@@ -46,7 +46,8 @@ public class SecurityConfig {
     private static final Logger log = LoggerFactory.getLogger(SecurityConfig.class);
 
     /** Endpointy dostępne bez logowania. Nagłówek Authorization jest w nich ignorowany. */
-    private static final Set<String> PUBLIC_POST = Set.of("/api/v1/auth/login", "/api/v1/auth/refresh", "/api/v1/auth/register");
+    private static final Set<String> PUBLIC_POST = Set.of("/api/v1/auth/login", "/api/v1/auth/refresh", "/api/v1/auth/register",
+            "/api/v1/auth/password-reset", "/api/v1/auth/password-reset/check");
 
     @Bean
     SecretKey jwtKey(MindsPenProperties props) {
