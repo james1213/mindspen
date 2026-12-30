@@ -154,35 +154,44 @@ export class NotesRepo {
     this.onChange();
   }
 
+  deleteNotebook(id: string, trashNotes = false): Promise<void> {
+    return this.deleteNotebooks([id], trashNotes);
+  }
+
   /**
-   * Usuwa notatnik. Serwer pozwala usunąć tylko pusty notatnik, więc najpierw przenosimy jego notatki
+   * Usuwa notatniki. Serwer pozwala usunąć tylko pusty notatnik, więc najpierw przenosimy ich notatki
    * (także te w koszu) do Skrzynki — w tej samej kolejce, przed usunięciem. `trashNotes` — notatki trafiają przy tym
    * do kosza; te, które już w nim były, zachowują swoją datę usunięcia.
    */
-  async deleteNotebook(id: string, trashNotes = false): Promise<void> {
+  async deleteNotebooks(ids: string[], trashNotes = false): Promise<void> {
     const inbox = this.inboxNotebookId();
-    if (!inbox || id === inbox) throw new Error('Skrzynki nie da się usunąć');
+    if (!inbox || ids.includes(inbox)) throw new Error('Skrzynki nie da się usunąć');
     await this.store.tx(async () => {
-      const notes = await this.db.notes.where('notebookId').equals(id).filter((n) => !n.deleted).toArray();
+      const notes = await this.db.notes.where('notebookId').anyOf(ids).filter((n) => !n.deleted).toArray();
       const toTrash = trashNotes ? notes.filter((n) => n.trashedAt === null) : [];
       const toMove = trashNotes ? notes.filter((n) => n.trashedAt !== null) : notes;
       await this.store.updateNotes(toTrash.map((n) => n.id), { notebookId: inbox, trashedAt: this.store.now() });
       await this.store.updateNotes(toMove.map((n) => n.id), { notebookId: inbox });
-      const notebook = await this.db.notebooks.get(id);
-      if (notebook?.version === 0) {
-        // Nigdy nie trafił na serwer — wystarczy usunąć go lokalnie (razem z jego wpisem w kolejce)
-        await this.store.delete('notebook', id);
-      } else {
-        // Osobny wpis na końcu kolejki: serwer usuwa tylko pusty notatnik (inaczej validation_failed)
-        await this.store.update('notebook', id, { deleted: true }, true);
+      for (const id of ids) {
+        const notebook = await this.db.notebooks.get(id);
+        if (notebook?.version === 0) {
+          // Nigdy nie trafił na serwer — wystarczy usunąć go lokalnie (razem z jego wpisem w kolejce)
+          await this.store.delete('notebook', id);
+        } else {
+          // Osobny wpis na końcu kolejki: serwer usuwa tylko pusty notatnik (inaczej validation_failed)
+          await this.store.update('notebook', id, { deleted: true }, true);
+        }
       }
     });
     this.onChange();
   }
 
-  /** Ile notatek (poza usuniętymi) jest w notatniku — także w koszu. */
-  async notebookNoteCount(id: string): Promise<number> {
-    return this.db.notes.where('notebookId').equals(id).filter((n) => !n.deleted).count();
+  /** Ile notatek (poza usuniętymi) jest w każdym z tych notatników — także w koszu. */
+  async notebookNoteCounts(ids: string[]): Promise<Map<string, number>> {
+    const counts = new Map(ids.map((id) => [id, 0]));
+    await this.db.notes.where('notebookId').anyOf(ids).filter((n) => !n.deleted)
+      .each((n) => { counts.set(n.notebookId, counts.get(n.notebookId)! + 1); });
+    return counts;
   }
 
   async moveNote(noteId: string, notebookId: string): Promise<void> {

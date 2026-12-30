@@ -463,6 +463,31 @@ class ClientSyncTest {
     }
 
     @Test
+    fun severalNotebooksAreDeletedTogether() = runTest {
+        val (a, b, stays) = listOf("A", "B", "C").map { notes.createNotebook(it) }
+        val inA = notes.createNote("w A", a)
+        val inB = notes.createNote("w B", b)
+        val inC = notes.createNote("w C", stays)
+        engine.sync()
+        val unsent = notes.createNotebook("Niewysłany")
+        val inUnsent = notes.createNote("w niewysłanym", unsent)
+        assertEquals(listOf(1, 1, 1), notes.notebookNoteCounts().let { c -> listOf(a, b, unsent).map { c[it] } })
+
+        notes.deleteNotebooks(listOf(a, b, unsent, inbox), trashNotes = true) // Skrzynka jest pomijana
+        assertEquals(listOf(inC), notes.observeNotes("").first().map { it.note.id })
+        assertEquals(setOf(inA, inB, inUnsent), notes.observeNotes("", NoteFilter.Trash).first().map { it.note.id }.toSet())
+        val queue = db.outbox().nextBatch(500)
+        assertEquals(setOf(a, b), queue.takeLast(2).map { it.recordId }.toSet())
+        assertTrue(queue.dropLast(2).none { it.entity == "notebook" })
+
+        engine.sync()
+        assertEquals(listOf("true", "true", "false"),
+            listOf(a, b, stays).map { server.records["notebook:$it"]!!["deleted"]?.jsonPrimitive?.content ?: "false" })
+        assertTrue("notebook:$unsent" !in server.records)
+        assertTrue(listOf(inA, inB, inUnsent).all { server.records["note:$it"]!!["notebookId"]!!.jsonPrimitive.content == inbox })
+    }
+
+    @Test
     fun manyNotesToTrashAndEmptyTrashKeepSearchIndexConsistent() = runTest {
         val nbId = Ids.v7()
         val foreign = Ids.v7()

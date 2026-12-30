@@ -61,6 +61,7 @@ import app.mindspen.android.data.NoteFilter
 import app.mindspen.android.data.NotebookItem
 import app.mindspen.android.data.Role
 import app.mindspen.android.ui.DeleteNotebookDialog
+import app.mindspen.android.ui.DeleteNotebooksDialog
 import app.mindspen.android.ui.InvitesDialog
 import app.mindspen.android.ui.NameDialog
 import app.mindspen.android.ui.ShareDialog
@@ -148,6 +149,8 @@ fun NotesScreen(container: AppContainer, openNote: (id: String, isNew: Boolean) 
     var refreshing by remember { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
     var dialog by remember { mutableStateOf<String?>(null) }
+    /** Notatnik, którego dotyczy okno „Udostępnij” albo „Zmień nazwę” (wybrany albo wskazany na liście w menu). */
+    var targetId by remember { mutableStateOf<String?>(null) }
     val current = (filter as? NoteFilter.Notebook)?.let { f -> notebooks?.firstOrNull { it.notebook.id == f.id } }
     val trash = filter == NoteFilter.Trash
     var sending by remember { mutableStateOf<Sending?>(null) }
@@ -203,6 +206,10 @@ fun NotesScreen(container: AppContainer, openNote: (id: String, isNew: Boolean) 
                     query = ""
                     scope.launch { drawer.close() }
                 },
+                onShare = { scope.launch { drawer.close() }; targetId = it.notebook.id; dialog = "share" },
+                onRename = { scope.launch { drawer.close() }; targetId = it.notebook.id; dialog = "rename" },
+                onDelete = { scope.launch { drawer.close() }; deleting = it },
+                onDeleteMany = { scope.launch { drawer.close() }; dialog = "deleteMany" },
                 onCreate = { scope.launch { drawer.close() }; dialog = "create" },
                 onInvites = { scope.launch { drawer.close() }; dialog = "invites" },
                 onTheme = { scope.launch { drawer.close() }; dialog = "theme" },
@@ -267,18 +274,11 @@ fun NotesScreen(container: AppContainer, openNote: (id: String, isNew: Boolean) 
                                         DropdownMenuItem(text = { Text("Zaznacz notatki") }, onClick = { menu = false; marked = emptySet() })
                                     }
                                     if (current != null && !current.isInbox) {
-                                        DropdownMenuItem(
-                                            text = { Text(if (current.role == Role.OWNER) "Udostępnij…" else "Kto ma dostęp") },
-                                            leadingIcon = { Icon(Icons.Outlined.Group, null) },
-                                            onClick = { menu = false; dialog = "share" },
-                                        )
-                                        if (current.canEdit) {
-                                            DropdownMenuItem(text = { Text("Zmień nazwę") }, onClick = { menu = false; dialog = "rename" })
-                                        }
-                                        DropdownMenuItem(
-                                            text = { Text(if (current.role == Role.OWNER) "Usuń notatnik" else "Opuść notatnik",
-                                                color = MaterialTheme.colorScheme.error) },
-                                            onClick = { menu = false; deleting = current },
+                                        NotebookMenuItems(
+                                            current,
+                                            onShare = { menu = false; targetId = current.notebook.id; dialog = "share" },
+                                            onRename = { menu = false; targetId = current.notebook.id; dialog = "rename" },
+                                            onDelete = { menu = false; deleting = current },
                                         )
                                     }
                                 }
@@ -357,6 +357,7 @@ fun NotesScreen(container: AppContainer, openNote: (id: String, isNew: Boolean) 
         }
     }
 
+    val target = notebooks?.firstOrNull { it.notebook.id == targetId }
     when (dialog) {
         "create" -> NameDialog("Nowy notatnik", onDismiss = { dialog = null }, onSave = { name ->
             scope.launch {
@@ -365,11 +366,15 @@ fun NotesScreen(container: AppContainer, openNote: (id: String, isNew: Boolean) 
                 filterKey = "nb:$id"
             }
         })
-        "rename" -> current?.let { nb ->
+        "rename" -> target?.let { nb ->
             NameDialog("Zmień nazwę notatnika", initial = nb.name, onDismiss = { dialog = null },
                 onSave = { name -> scope.launch { container.notes.renameNotebook(nb.notebook.id, name) } })
         }
-        "share" -> current?.let { ShareDialog(container, it) { dialog = null } }
+        "share" -> target?.let { ShareDialog(container, it) { dialog = null } }
+        "deleteMany" -> DeleteNotebooksDialog(
+            container, notebooks.orEmpty().filter(::isOwn), onDone = { ids -> if (filterKey.removePrefix("nb:") in ids) filterKey = "all" },
+            onSending = { sending = it }, onDismiss = { dialog = null },
+        )
         "invites" -> InvitesDialog(container) { dialog = null }
         "theme" -> ThemeDialog(container.theme) { dialog = null }
         "export" -> ExportDialog(container, notebooks.orEmpty(), current?.notebook?.id) { dialog = null }
@@ -392,7 +397,7 @@ fun NotesScreen(container: AppContainer, openNote: (id: String, isNew: Boolean) 
         }
     }
     deleting?.let {
-        DeleteNotebookDialog(container, it, onDone = { filterKey = "all" }, onSending = { s -> sending = s }, onDismiss = { deleting = null })
+        DeleteNotebookDialog(container, it, onDone = { if (filterKey == "nb:${it.notebook.id}") filterKey = "all" }, onSending = { s -> sending = s }, onDismiss = { deleting = null })
     }
     if (importing.isNotEmpty()) ImportDialog(container, importing.map(Uri::parse), notebooks.orEmpty()) { importing = emptyList() }
     TransferStatusDialog(container)
@@ -467,6 +472,19 @@ private fun ThemeDialog(store: ThemeStore, onDismiss: () -> Unit) {
 /** Świeżo utworzone notatniki — pojawiają się na liście chwilę po przełączeniu filtra. */
 private val justCreated = mutableSetOf<String>()
 
+/** Własny notatnik, który da się usunąć (nie Skrzynka i nie udostępniony przez kogoś). */
+private fun isOwn(item: NotebookItem) = item.role == Role.OWNER && !item.isInbox
+
+/** Opcje notatnika (nie Skrzynki): udostępnianie, zmiana nazwy, usunięcie / opuszczenie. */
+@Composable
+private fun NotebookMenuItems(item: NotebookItem, onShare: () -> Unit, onRename: () -> Unit, onDelete: () -> Unit) {
+    val owner = item.role == Role.OWNER
+    DropdownMenuItem(text = { Text(if (owner) "Udostępnij…" else "Kto ma dostęp") },
+        leadingIcon = { Icon(Icons.Outlined.Group, null) }, onClick = onShare)
+    if (item.canEdit) DropdownMenuItem(text = { Text("Zmień nazwę") }, onClick = onRename)
+    DropdownMenuItem(text = { Text(if (owner) "Usuń notatnik" else "Opuść notatnik", color = MaterialTheme.colorScheme.error) }, onClick = onDelete)
+}
+
 /** Menu z lewej: wszystkie notatki, notatniki, kosz, zaproszenia (administrator), wylogowanie. */
 @Composable
 private fun NotebookDrawer(
@@ -474,6 +492,10 @@ private fun NotebookDrawer(
     notebooks: List<NotebookItem>,
     filterKey: String,
     onSelect: (String) -> Unit,
+    onShare: (NotebookItem) -> Unit,
+    onRename: (NotebookItem) -> Unit,
+    onDelete: (NotebookItem) -> Unit,
+    onDeleteMany: () -> Unit,
     onCreate: () -> Unit,
     onInvites: () -> Unit,
     onTheme: () -> Unit,
@@ -505,7 +527,23 @@ private fun NotebookDrawer(
             items(notebooks, key = { it.notebook.id }) { nb ->
                 NavigationDrawerItem(
                     label = { Text(nb.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                    badge = { if (nb.role == Role.VIEWER) Text("tylko czyta", style = MaterialTheme.typography.labelSmall) },
+                    badge = {
+                        var options by remember { mutableStateOf(false) }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            if (nb.role == Role.VIEWER) Text("tylko czyta", style = MaterialTheme.typography.labelSmall)
+                            if (!nb.isInbox) {
+                                Box {
+                                    IconButton(onClick = { options = true }) { Icon(Icons.Default.MoreVert, "Opcje notatnika „${nb.name}”") }
+                                    DropdownMenu(expanded = options, onDismissRequest = { options = false }) {
+                                        NotebookMenuItems(
+                                            nb, onShare = { options = false; onShare(nb) }, onRename = { options = false; onRename(nb) },
+                                            onDelete = { options = false; onDelete(nb) },
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    },
                     selected = filterKey == "nb:${nb.notebook.id}",
                     icon = { Icon(notebookIcon(nb), null) },
                     onClick = { onSelect("nb:${nb.notebook.id}") },
@@ -514,6 +552,10 @@ private fun NotebookDrawer(
             item {
                 NavigationDrawerItem(label = { Text("Nowy notatnik") }, selected = false,
                     icon = { Icon(Icons.Default.Add, null) }, onClick = onCreate)
+                if (notebooks.count(::isOwn) > 1) {
+                    NavigationDrawerItem(label = { Text("Usuń kilka notatników") }, selected = false,
+                        icon = { Icon(Icons.Outlined.Delete, null) }, onClick = onDeleteMany)
+                }
                 HorizontalDivider(Modifier.padding(vertical = 8.dp))
                 NavigationDrawerItem(label = { Text("Kosz") }, selected = filterKey == "trash",
                     icon = { Icon(Icons.Outlined.Delete, null) }, onClick = { onSelect("trash") })

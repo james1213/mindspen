@@ -333,6 +333,36 @@ describe('notatniki i kosz (0.3)', () => {
     expect((await repo.list('', { kind: 'notebook', id: INBOX })).map((i) => i.note.id).sort()).toEqual([a, other].sort());
   });
 
+  it('kilka notatników naraz: notatki do kosza, usunięcia na końcu kolejki, reszta bez zmian', async () => {
+    const [a, b, stays] = [await repo.createNotebook('A'), await repo.createNotebook('B'), await repo.createNotebook('C')];
+    const inA = await repo.createNote('w A', undefined, a);
+    const inB = await repo.createNote('w B', undefined, b);
+    const inC = await repo.createNote('w C', undefined, stays);
+    await engine.sync();
+    const unsent = await repo.createNotebook('Niewysłany');
+    const inUnsent = await repo.createNote('w niewysłanym', undefined, unsent);
+    expect([...(await repo.notebookNoteCounts([a, b, unsent])).values()]).toEqual([1, 1, 1]);
+
+    await repo.deleteNotebooks([a, b, unsent], true);
+    expect((await repo.notebooks()).map((n) => n.name)).toEqual(['Skrzynka', 'C']);
+    expect((await repo.list('')).map((i) => i.note.id)).toEqual([inC]);
+    expect((await repo.list('', { kind: 'trash' })).map((i) => i.note.id).sort()).toEqual([inA, inB, inUnsent].sort());
+    const order = await db.outbox.orderBy('order').toArray();
+    expect(order.slice(-2).map((e) => e.recordId).sort()).toEqual([a, b].sort());
+    expect(order.slice(0, -2).some((e) => e.entity === 'notebook')).toBe(false);
+
+    await engine.sync();
+    expect([a, b, stays].map((id) => server.records.get(id)?.deleted)).toEqual([true, true, false]);
+    expect(server.records.has(unsent)).toBe(false);
+    expect([inA, inB, inUnsent].every((id) => server.records.get(id)?.notebookId === INBOX)).toBe(true);
+  });
+
+  it('Skrzynki nie da się usunąć także razem z innymi', async () => {
+    const a = await repo.createNotebook('A');
+    await expect(repo.deleteNotebooks([a, INBOX])).rejects.toThrow();
+    expect((await repo.notebooks()).map((n) => n.name)).toContain('A');
+  });
+
   it('duży notatnik: przeniesienie zbiorcze, dopisane do niewysłanych zmian; wyszukiwanie i kosz działają dalej', async () => {
     const nb = await repo.createNotebook('Duży');
     const ids: string[] = [];

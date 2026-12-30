@@ -24,6 +24,7 @@ AGP 9.5, `minSdk` 26 (Android 8), `compileSdk` 37.1, Compose BOM 2026.12. Implem
   Wysyłka zawsze przed rekordem załącznika; „Wysyłanie…” widać na miniaturze.
 - **Notatniki** (0.3): menu z lewej (☰) — „Wszystkie notatki”, Skrzynka, własne notatniki, **Kosz**, „Nowy
   notatnik”; dla wybranego notatnika (⋮): „Udostępnij…”, „Zmień nazwę”, „Usuń notatnik” / „Opuść notatnik”.
+  Te same opcje są przy każdym notatniku w menu z lewej (⋮), a „Usuń kilka notatników” usuwa wiele naraz (0.9.11).
   Nowa notatka („+”) powstaje w wybranym notatniku; szybki zapis zawsze do Skrzynki. **Przenoszenie** notatki:
   przycisk z nazwą notatnika u góry edytora.
 - **Wspólne notatniki rodzinne** (0.3): dodawanie osób po adresie e-mail, role „może edytować” / „tylko czyta”,

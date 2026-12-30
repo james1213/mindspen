@@ -326,6 +326,13 @@ a { color: var(--accent); }
 .menu button:hover { background: var(--bg); }
 .menu button.current { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
 .menu-label { flex: 1; overflow: hidden; text-overflow: ellipsis; }
+/* Długa nazwa notatnika nie wypycha „⋯” poza ekran telefonu */
+.notebook-bar .menu { max-width: min(420px, calc(100vw - 24px)); }
+.menu-row { display: flex; align-items: center; gap: 2px; }
+.menu-row > button:first-child { flex: 1; min-width: 0; }
+.menu .menu-more { flex: none; width: 34px; min-height: 34px; padding: 0; justify-content: center; color: var(--muted); }
+.menu .menu-more[aria-expanded=true] { background: var(--accent-soft); color: var(--accent); }
+.menu-sub { margin: 0 0 4px 17px; padding-left: 8px; border-left: 2px solid var(--line); }
 .menu-sep { height: 1px; background: var(--line); margin: 4px 2px; }
 .menu-title { font-size: .8125rem; color: var(--muted); padding: 4px 10px; }
 .sidebar-footer .menu { top: auto; bottom: calc(100% + 4px); }
@@ -365,6 +372,12 @@ a { color: var(--accent); }
 .modal input:focus, .modal select:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
 .import-target { display: flex; flex-direction: column; gap: 4px; font-size: .875rem; color: var(--muted); }
 .check-row { display: flex; align-items: center; gap: 8px; cursor: pointer; }
+.pick-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.pick-list { list-style: none; margin: 0; padding: 4px; max-height: 40vh; overflow-y: auto; border: 1px solid var(--line); border-radius: 10px; }
+.pick-list .check-row { padding: 8px; border-radius: 8px; }
+.pick-list .check-row:hover { background: var(--bg); }
+.pick-list .menu-label { white-space: nowrap; }
+.pick-list .muted { flex: none; font-size: .875rem; }
 .check-row input { width: 18px; height: 18px; margin: 0; flex: none; accent-color: var(--accent); }
 .import-progress { width: 100%; height: 10px; accent-color: var(--accent); }
 .import-problems { margin: 0; padding-left: 1.2em; max-height: 160px; overflow-y: auto; font-size: .875rem; color: var(--muted); }

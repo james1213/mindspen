@@ -124,26 +124,31 @@ class NotesRepository(
         onChange()
     }
 
+    suspend fun deleteNotebook(id: String, trashNotes: Boolean = false) = deleteNotebooks(listOf(id), trashNotes)
+
     /**
-     * Usuwa notatnik. Serwer pozwala usunąć tylko pusty notatnik, więc najpierw przenosimy jego notatki
-     * (także z kosza) do Skrzynki, a usunięcie idzie osobnym, ostatnim wpisem w kolejce. [trashNotes] — notatki
+     * Usuwa notatniki. Serwer pozwala usunąć tylko pusty notatnik, więc najpierw przenosimy ich notatki
+     * (także z kosza) do Skrzynki, a usunięcia idą osobnymi, ostatnimi wpisami w kolejce. [trashNotes] — notatki
      * trafiają przy tym do kosza; te, które już w nim były, zachowują swoją datę usunięcia.
      */
-    suspend fun deleteNotebook(id: String, trashNotes: Boolean = false) {
+    suspend fun deleteNotebooks(ids: List<String>, trashNotes: Boolean = false) {
         val inbox = inboxNotebookId() ?: return
-        if (id == inbox) return
+        val deleted = ids - inbox
         db.withTransaction {
-            val (toTrash, toMove) = db.notes().inNotebook(id).partition { trashNotes && it.trashedAt == null }
+            val (toTrash, toMove) = deleted.flatMap { db.notes().inNotebook(it) }.partition { trashNotes && it.trashedAt == null }
             store.updateNotes(toTrash.map { it.id }, obj("notebookId" to inbox, "trashedAt" to store.now()))
             store.updateNotes(toMove.map { it.id }, obj("notebookId" to inbox))
-            val notebook = db.notebooks().get(id)
-            if (notebook?.version == 0L) store.delete("notebook", id) // nigdy nie trafił na serwer
-            else store.update("notebook", id, obj("deleted" to true), separate = true)
+            for (id in deleted) {
+                val notebook = db.notebooks().get(id)
+                if (notebook?.version == 0L) store.delete("notebook", id) // nigdy nie trafił na serwer
+                else store.update("notebook", id, obj("deleted" to true), separate = true)
+            }
         }
         onChange()
     }
 
-    suspend fun notebookNoteCount(id: String): Int = db.notes().inNotebook(id).size
+    /** Ile notatek jest w notatnikach — także w koszu; pustych notatników nie ma w wyniku. */
+    suspend fun notebookNoteCounts(): Map<String, Int> = db.notes().countsByNotebook().associate { it.notebookId to it.notes }
 
     suspend fun moveNote(noteId: String, notebookId: String) {
         store.update("note", noteId, obj("notebookId" to notebookId))

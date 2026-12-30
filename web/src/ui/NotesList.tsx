@@ -1,5 +1,5 @@
 import { useLiveQuery } from 'dexie-react-hooks';
-import { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { Fragment, memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { API_BASE } from '../api/client';
 import { db, repo, scheduler, session } from '../container';
 import { saveDrafts } from '../data/drafts';
@@ -8,7 +8,7 @@ import { plural } from '../core/plural';
 import { TRASH_DAYS, type NoteFilter, type NoteListItem, type NotebookItem } from '../data/notesRepo';
 import { importState } from '../import/importState';
 import type { SyncProgress } from '../sync/syncEngine';
-import { DeleteNotebookDialog, InvitesDialog, NameDialog, ShareDialog } from './FamilyDialogs';
+import { DeleteNotebookDialog, DeleteNotebooksDialog, InvitesDialog, NameDialog, ShareDialog } from './FamilyDialogs';
 import {
   CheckIcon, ChevronDownIcon, CloseIcon, CloudOffIcon, ExportIcon, FolderIcon, ImportIcon, InboxIcon, LogoutIcon, MailIcon, MoreIcon, NotebookIcon, KeyboardIcon, PaletteIcon, PinIcon, PlusIcon, SearchIcon,
   SyncIcon, TrashIcon, UsersIcon,
@@ -46,7 +46,7 @@ function shortDate(iso: string): string {
 
 type Dialog =
   | { kind: 'create' } | { kind: 'rename'; item: NotebookItem } | { kind: 'share'; item: NotebookItem }
-  | { kind: 'delete'; item: NotebookItem } | { kind: 'emptyTrash' } | { kind: 'trashNotes'; ids: string[] } | { kind: 'invites' } | { kind: 'theme' } | { kind: 'import' }
+  | { kind: 'delete'; item: NotebookItem } | { kind: 'deleteMany' } | { kind: 'emptyTrash' } | { kind: 'trashNotes'; ids: string[] } | { kind: 'invites' } | { kind: 'theme' } | { kind: 'import' }
   | { kind: 'dataFolder' } | { kind: 'shortcuts' } | { kind: 'export' };
 
 /** Lista notatek z wyborem notatnika, wyszukiwaniem, przyciskiem „Nowa notatka” i stanem synchronizacji. */
@@ -78,6 +78,11 @@ export function NotesList({ filter, onFilter, selectedId, onOpen, onNew }: Props
   }, [filter, notebooks, onFilter]);
 
   const close = useCallback(() => setDialog(null), []);
+  /** Usunięto notatniki: jeśli otwarty był jeden z nich, wracamy do wszystkich notatek. */
+  const leaveDeleted = (ids: string[]) => {
+    if (filter.kind === 'notebook' && ids.includes(filter.id)) onFilter({ kind: 'all' });
+  };
+  const own = useMemo(() => (notebooks ?? []).filter((n) => n.role === 'owner' && n.notebook.kind !== 'inbox'), [notebooks]);
 
   // Inny notatnik albo wyszukiwanie — nowa lista zaczyna się od góry
   const listRef = useRef<HTMLUListElement>(null);
@@ -148,7 +153,8 @@ export function NotesList({ filter, onFilter, selectedId, onOpen, onNew }: Props
         ) : (
           <div className="notebook-bar">
             <NotebookPicker filter={filter} notebooks={notebooks ?? []} onFilter={onFilter}
-              onCreate={() => setDialog({ kind: 'create' })} />
+              onCreate={() => setDialog({ kind: 'create' })} onDialog={setDialog}
+              onDeleteMany={own.length > 1 ? () => setDialog({ kind: 'deleteMany' }) : undefined} />
             {(canMark || (current && current.notebook.kind !== 'inbox')) && (
               <NotebookActions item={current} onDialog={setDialog} onMark={canMark ? startMarking : undefined} />
             )}
@@ -201,8 +207,9 @@ export function NotesList({ filter, onFilter, selectedId, onOpen, onNew }: Props
       )}
       {dialog?.kind === 'share' && <ShareDialog item={dialog.item} onClose={close} />}
       {dialog?.kind === 'delete' && (
-        <DeleteNotebookDialog item={dialog.item} onClose={close} onDone={() => onFilter({ kind: 'all' })} />
+        <DeleteNotebookDialog item={dialog.item} onClose={close} onDone={() => leaveDeleted([dialog.item.notebook.id])} />
       )}
+      {dialog?.kind === 'deleteMany' && <DeleteNotebooksDialog items={own} onClose={close} onDone={leaveDeleted} />}
       {dialog?.kind === 'emptyTrash' && (
         <BulkDialog question="Opróżnić kosz?" action="Usuń na zawsze"
           text="Wszystkie notatki z kosza zostaną usunięte na zawsze, na wszystkich urządzeniach."
@@ -315,37 +322,65 @@ const NoteRow = memo(function NoteRow({ item, selected, trash, mark, onOpen, onT
   a.item.note.trashedAt === b.item.note.trashedAt);
 
 /** Wybór: Wszystkie notatki / notatnik / Kosz, plus „Nowy notatnik”. */
-function NotebookPicker({ filter, notebooks, onFilter, onCreate }: {
+function NotebookPicker({ filter, notebooks, onFilter, onCreate, onDialog, onDeleteMany }: {
   filter: NoteFilter;
   notebooks: NotebookItem[];
   onFilter: (f: NoteFilter) => void;
   onCreate: () => void;
+  onDialog: (d: Dialog) => void;
+  onDeleteMany?: () => void;
 }) {
   const [open, setOpen] = useState(false);
+  /** Notatnik z rozwiniętymi opcjami („⋯”) — pokazane pod nim, bo lista się przewija i drugie menu byłoby ucięte. */
+  const [expanded, setExpanded] = useState<string | null>(null);
+  const close = () => {
+    setOpen(false);
+    setExpanded(null);
+  };
   const label = filter.kind === 'all' ? 'Wszystkie notatki' : filter.kind === 'trash' ? 'Kosz'
     : notebooks.find((n) => n.notebook.id === filter.id)?.name ?? 'Notatnik';
   const is = (f: NoteFilter) => JSON.stringify(f) === JSON.stringify(filter);
   return (
     <div className="picker">
-      <button type="button" className="picker-button" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)}>
+      <button type="button" className="picker-button" aria-haspopup="menu" aria-expanded={open} onClick={() => (open ? close() : setOpen(true))}>
         <span>{label}</span><ChevronDownIcon size={16} />
       </button>
-      <Menu open={open} onClose={() => setOpen(false)}>
+      <Menu open={open} onClose={close}>
         <button type="button" role="menuitem" className={is({ kind: 'all' }) ? 'current' : ''}
           onClick={() => onFilter({ kind: 'all' })}>
           <NotebookIcon size={16} /> Wszystkie notatki
         </button>
         <div className="menu-sep" />
-        {notebooks.map((n) => (
-          <button type="button" role="menuitem" key={n.notebook.id}
-            className={is({ kind: 'notebook', id: n.notebook.id }) ? 'current' : ''}
-            onClick={() => onFilter({ kind: 'notebook', id: n.notebook.id })}>
-            {n.notebook.kind === 'inbox' ? <InboxIcon size={16} /> : n.shared ? <UsersIcon size={16} /> : <NotebookIcon size={16} />}
-            <span className="menu-label">{n.name}</span>
-            {n.role === 'viewer' && <span className="muted">tylko czyta</span>}
-          </button>
-        ))}
+        {notebooks.map((n) => {
+          const id = n.notebook.id;
+          return (
+            <Fragment key={id}>
+              <div className="menu-row">
+                <button type="button" role="menuitem" className={is({ kind: 'notebook', id }) ? 'current' : ''}
+                  onClick={() => onFilter({ kind: 'notebook', id })}>
+                  {n.notebook.kind === 'inbox' ? <InboxIcon size={16} /> : n.shared ? <UsersIcon size={16} /> : <NotebookIcon size={16} />}
+                  <span className="menu-label">{n.name}</span>
+                  {n.role === 'viewer' && <span className="muted">tylko czyta</span>}
+                </button>
+                {n.notebook.kind !== 'inbox' && (
+                  <button type="button" className="menu-more" aria-label={`Opcje notatnika „${n.name}”`} title="Opcje"
+                    aria-expanded={expanded === id}
+                    onClick={(e) => {
+                      e.stopPropagation(); // menu zostaje otwarte
+                      setExpanded(expanded === id ? null : id);
+                    }}>
+                    <MoreIcon size={16} />
+                  </button>
+                )}
+              </div>
+              {expanded === id && <div className="menu-sub"><NotebookMenuItems item={n} onDialog={onDialog} /></div>}
+            </Fragment>
+          );
+        })}
         <button type="button" role="menuitem" onClick={onCreate}><PlusIcon size={16} /> Nowy notatnik</button>
+        {onDeleteMany && (
+          <button type="button" role="menuitem" onClick={onDeleteMany}><TrashIcon size={16} /> Usuń kilka notatników…</button>
+        )}
         <div className="menu-sep" />
         <button type="button" role="menuitem" className={is({ kind: 'trash' }) ? 'current' : ''}
           onClick={() => onFilter({ kind: 'trash' })}>
@@ -356,6 +391,24 @@ function NotebookPicker({ filter, notebooks, onFilter, onCreate }: {
   );
 }
 
+/** Opcje notatnika (nie Skrzynki): udostępnianie, zmiana nazwy, usunięcie / opuszczenie. */
+function NotebookMenuItems({ item, onDialog }: { item: NotebookItem; onDialog: (d: Dialog) => void }) {
+  const owner = item.role === 'owner';
+  return (
+    <>
+      <button type="button" role="menuitem" onClick={() => onDialog({ kind: 'share', item })}>
+        <UsersIcon size={16} /> {owner ? 'Udostępnij…' : 'Kto ma dostęp'}
+      </button>
+      {item.role !== 'viewer' && (
+        <button type="button" role="menuitem" onClick={() => onDialog({ kind: 'rename', item })}>Zmień nazwę</button>
+      )}
+      <button type="button" role="menuitem" className="danger" onClick={() => onDialog({ kind: 'delete', item })}>
+        {owner ? 'Usuń notatnik' : 'Opuść notatnik'}
+      </button>
+    </>
+  );
+}
+
 /** Zaznaczanie notatek, a w zwykłym notatniku także zmiana nazwy, udostępnianie, usunięcie / opuszczenie. */
 function NotebookActions({ item, onDialog, onMark }: {
   item: NotebookItem | undefined;
@@ -363,7 +416,6 @@ function NotebookActions({ item, onDialog, onMark }: {
   onMark?: () => void;
 }) {
   const [open, setOpen] = useState(false);
-  const owner = item?.role === 'owner';
   return (
     <div className="picker">
       <button type="button" className="icon-button" aria-label="Opcje" aria-haspopup="menu" onClick={() => setOpen(!open)}>
@@ -371,19 +423,7 @@ function NotebookActions({ item, onDialog, onMark }: {
       </button>
       <Menu open={open} onClose={() => setOpen(false)} align="right">
         {onMark && <button type="button" role="menuitem" onClick={onMark}><CheckIcon size={16} /> Zaznacz notatki</button>}
-        {item && item.notebook.kind !== 'inbox' && (
-          <>
-            <button type="button" role="menuitem" onClick={() => onDialog({ kind: 'share', item })}>
-              <UsersIcon size={16} /> {owner ? 'Udostępnij…' : 'Kto ma dostęp'}
-            </button>
-            {item.role !== 'viewer' && (
-              <button type="button" role="menuitem" onClick={() => onDialog({ kind: 'rename', item })}>Zmień nazwę</button>
-            )}
-            <button type="button" role="menuitem" className="danger" onClick={() => onDialog({ kind: 'delete', item })}>
-              {owner ? 'Usuń notatnik' : 'Opuść notatnik'}
-            </button>
-          </>
-        )}
+        {item && item.notebook.kind !== 'inbox' && <NotebookMenuItems item={item} onDialog={onDialog} />}
       </Menu>
     </div>
   );

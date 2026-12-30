@@ -4,6 +4,7 @@ import {
   type Invite, type Member, type ShareRole,
 } from '../api/family';
 import { repo, scheduler, session } from '../container';
+import { plural } from '../core/plural';
 import { TRASH_DAYS, type NotebookItem } from '../data/notesRepo';
 import { ApiError } from '../sync/syncEngine';
 import { CloseIcon } from './icons';
@@ -51,6 +52,11 @@ export function NameDialog({ title, initial = '', onSave, onClose }: {
   );
 }
 
+/** Co stanie się z notatkami z usuwanych notatników. */
+const notesFate = (from: string, count: number, trashNotes: boolean) => (trashNotes
+  ? `Notatki z ${from} (${count}) trafią do kosza. Przez ${TRASH_DAYS} dni można je przywrócić. `
+  : `Notatki z ${from} (${count}) zostaną przeniesione do Skrzynki. `);
+
 /** Usunięcie notatnika (właściciel) albo opuszczenie cudzego. */
 export function DeleteNotebookDialog({ item, onDone, onClose }: { item: NotebookItem; onDone: () => void; onClose: () => void }) {
   const [count, setCount] = useState<number | null>(null);
@@ -58,7 +64,7 @@ export function DeleteNotebookDialog({ item, onDone, onClose }: { item: Notebook
   const [phase, setPhase] = useState<'ask' | 'working' | 'sending'>('ask');
   const [trashNotes, setTrashNotes] = useState(false);
   const owner = item.role === 'owner';
-  useEffect(() => void repo.notebookNoteCount(item.notebook.id).then(setCount), [item]);
+  useEffect(() => void repo.notebookNoteCounts([item.notebook.id]).then((c) => setCount(c.get(item.notebook.id)!)), [item]);
   const confirm = async () => {
     setError(null);
     setPhase('working');
@@ -97,9 +103,7 @@ export function DeleteNotebookDialog({ item, onDone, onClose }: { item: Notebook
           <>
             <p>
               {count === 0 && 'Notatnik jest pusty. '}
-              {!!count && (trashNotes
-                ? `Notatki z tego notatnika (${count}) trafią do kosza. Przez ${TRASH_DAYS} dni można je przywrócić. `
-                : `Notatki z tego notatnika (${count}) zostaną przeniesione do Skrzynki. `)}
+              {!!count && notesFate('tego notatnika', count, trashNotes)}
               {item.shared && 'Notatnik zniknie u wszystkich osób, którym go udostępniono.'}
             </p>
             {!!count && (
@@ -118,6 +122,97 @@ export function DeleteNotebookDialog({ item, onDone, onClose }: { item: Notebook
           <button type="button" onClick={onClose}>Anuluj</button>
           <button type="button" className="primary danger" onClick={confirm} disabled={phase !== 'ask'}>
             {phase === 'working' ? 'Usuwam…' : owner ? 'Usuń notatnik' : 'Opuść'}
+          </button>
+        </div>
+      </div>
+    </Modal>
+  );
+}
+
+/** Usunięcie kilku własnych notatników naraz: wybór z listy i jedno potwierdzenie. */
+export function DeleteNotebooksDialog({ items, onDone, onClose }: {
+  items: NotebookItem[];
+  onDone: (ids: string[]) => void;
+  onClose: () => void;
+}) {
+  const [all] = useState(items); // lista z chwili otwarcia: usuwane notatniki nie znikają spod kursora
+  const [counts, setCounts] = useState<Map<string, number> | null>(null);
+  const [chosen, setChosen] = useState<ReadonlySet<string>>(new Set());
+  const [trashNotes, setTrashNotes] = useState(false);
+  const [phase, setPhase] = useState<'ask' | 'working' | 'sending'>('ask');
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => void repo.notebookNoteCounts(all.map((n) => n.notebook.id)).then(setCounts), [all]);
+
+  const picked = all.filter((n) => chosen.has(n.notebook.id));
+  const notes = picked.reduce((sum, n) => sum + (counts?.get(n.notebook.id) ?? 0), 0);
+  const toggle = (id: string) => {
+    const next = new Set(chosen);
+    if (!next.delete(id)) next.add(id);
+    setChosen(next);
+  };
+  const confirm = async () => {
+    setError(null);
+    setPhase('working');
+    const ids = picked.map((n) => n.notebook.id);
+    try {
+      await repo.deleteNotebooks(ids, trashNotes);
+      onDone(ids);
+      if (await worthShowingProgress()) setPhase('sending');
+      else onClose();
+    } catch (e) {
+      console.error('Usuwanie notatników nieudane', e);
+      setPhase('ask');
+      setError('Nie udało się usunąć notatników. Spróbuj ponownie.');
+    }
+  };
+
+  if (phase === 'sending') {
+    return (
+      <Modal title="Usuwanie notatników" onClose={onClose}>
+        <SendProgress label={`Notatki są już w ${trashNotes ? 'koszu' : 'Skrzynce'}. Zapisuję zmiany na serwerze…`} onClose={onClose} />
+      </Modal>
+    );
+  }
+  const everything = picked.length === all.length;
+  return (
+    <Modal title="Usuń kilka notatników" onClose={onClose}>
+      <div className="modal-body">
+        <div className="pick-head">
+          <span className="muted" role="status">Zaznaczono {picked.length} z {all.length}</span>
+          <button type="button" className="text-button" disabled={phase !== 'ask'}
+            onClick={() => setChosen(new Set(everything ? [] : all.map((n) => n.notebook.id)))}>
+            {everything ? 'Odznacz wszystkie' : 'Zaznacz wszystkie'}
+          </button>
+        </div>
+        <ul className="pick-list">
+          {all.map((n) => (
+            <li key={n.notebook.id}>
+              <label className="check-row">
+                <input type="checkbox" checked={chosen.has(n.notebook.id)} disabled={phase !== 'ask'}
+                  onChange={() => toggle(n.notebook.id)} />
+                <span className="menu-label">{n.name}</span>
+                <span className="muted">
+                  {n.shared && 'udostępniony · '}{counts && plural(counts.get(n.notebook.id) ?? 0, 'notatka', 'notatki', 'notatek')}
+                </span>
+              </label>
+            </li>
+          ))}
+        </ul>
+        <label className="check-row">
+          <input type="checkbox" checked={trashNotes} disabled={phase !== 'ask'} onChange={(e) => setTrashNotes(e.target.checked)} />
+          Usuń też notatki
+        </label>
+        {picked.length > 0 && (
+          <p>
+            {notes > 0 ? notesFate('zaznaczonych notatników', notes, trashNotes) : 'W zaznaczonych notatnikach nie ma notatek. '}
+            {picked.some((n) => n.shared) && 'Udostępnione notatniki znikną u wszystkich osób, które mają do nich dostęp.'}
+          </p>
+        )}
+        {error && <p className="error">{error}</p>}
+        <div className="modal-actions">
+          <button type="button" onClick={onClose}>Anuluj</button>
+          <button type="button" className="primary danger" onClick={confirm} disabled={phase !== 'ask' || picked.length === 0}>
+            {phase === 'working' ? 'Usuwam…' : picked.length === 0 ? 'Usuń' : `Usuń ${plural(picked.length, 'notatnik', 'notatniki', 'notatników')}`}
           </button>
         </div>
       </div>

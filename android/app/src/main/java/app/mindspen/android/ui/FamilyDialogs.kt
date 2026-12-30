@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -57,6 +58,7 @@ import app.mindspen.android.AppContainer
 import app.mindspen.android.api.ApiException
 import app.mindspen.android.api.InviteDto
 import app.mindspen.android.api.MemberDto
+import app.mindspen.android.core.plural
 import app.mindspen.android.data.NotebookItem
 import app.mindspen.android.data.NotesRepository
 import app.mindspen.android.data.Role
@@ -100,6 +102,105 @@ fun NameDialog(title: String, initial: String = "", onSave: (String) -> Unit, on
     )
 }
 
+/** Co stanie się z notatkami z usuwanych notatników. */
+private fun notesFate(from: String, count: Int, trashNotes: Boolean): String =
+    if (trashNotes) "Notatki z $from ($count) trafią do kosza. Przez ${NotesRepository.TRASH_DAYS} dni można je przywrócić. "
+    else "Notatki z $from ($count) zostaną przeniesione do Skrzynki. "
+
+/** Pole wyboru, w którym działa dotknięcie całego wiersza. */
+@Composable
+private fun CheckRow(checked: Boolean, enabled: Boolean, onChange: (Boolean) -> Unit, content: @Composable RowScope.() -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().toggleable(value = checked, enabled = enabled, role = SemanticsRole.Checkbox, onValueChange = onChange)
+            .padding(vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Checkbox(checked = checked, onCheckedChange = null, enabled = enabled)
+        content()
+    }
+}
+
+/** Usunięcie kilku własnych notatników naraz: wybór z listy i jedno potwierdzenie. */
+@Composable
+fun DeleteNotebooksDialog(
+    container: AppContainer, items: List<NotebookItem>, onDone: (List<String>) -> Unit, onSending: (Sending) -> Unit, onDismiss: () -> Unit,
+) {
+    val scope = rememberCoroutineScope()
+    val all = remember { items } // lista z chwili otwarcia: usuwane notatniki nie znikają spod palca
+    var counts by remember { mutableStateOf<Map<String, Int>?>(null) }
+    var chosen by remember { mutableStateOf(emptySet<String>()) }
+    var trashNotes by remember { mutableStateOf(false) }
+    var working by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { counts = container.notes.notebookNoteCounts() }
+    val picked = all.filter { it.notebook.id in chosen }
+    val notes = picked.sumOf { counts?.get(it.notebook.id) ?: 0 }
+    val everything = picked.size == all.size
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Usuń kilka notatników") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Zaznaczono ${picked.size} z ${all.size}", Modifier.weight(1f))
+                    TextButton(enabled = !working, onClick = { chosen = if (everything) emptySet() else all.map { it.notebook.id }.toSet() }) {
+                        Text(if (everything) "Odznacz" else "Zaznacz wszystkie")
+                    }
+                }
+                HorizontalDivider()
+                LazyColumn(Modifier.weight(1f, fill = false)) {
+                    items(all, key = { it.notebook.id }) { nb ->
+                        val id = nb.notebook.id
+                        CheckRow(id in chosen, enabled = !working, onChange = { on -> chosen = if (on) chosen + id else chosen - id }) {
+                            Column {
+                                Text(nb.name, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyLarge)
+                                Text(
+                                    (if (nb.shared) "udostępniony · " else "") +
+                                        (counts?.let { plural(it[id] ?: 0, "notatka", "notatki", "notatek") } ?: ""),
+                                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    }
+                }
+                HorizontalDivider()
+                CheckRow(trashNotes, enabled = !working, onChange = { trashNotes = it }) { Text("Usuń też notatki") }
+                if (picked.isNotEmpty()) {
+                    Text(
+                        (if (notes > 0) notesFate("zaznaczonych notatników", notes, trashNotes) else "W zaznaczonych notatnikach nie ma notatek. ") +
+                            (if (picked.any { it.shared }) "Udostępnione notatniki znikną u wszystkich osób, które mają do nich dostęp." else ""),
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                enabled = !working && picked.isNotEmpty(),
+                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                onClick = {
+                    working = true
+                    val ids = picked.map { it.notebook.id }
+                    scope.launch {
+                        runToEnd(container) { container.notes.deleteNotebooks(ids, trashNotes) }
+                        if (worthShowingProgress(container)) {
+                            onSending(Sending("Usuwanie notatników",
+                                "Notatki są już w ${if (trashNotes) "koszu" else "Skrzynce"}. Zapisuję zmiany na serwerze…"))
+                        }
+                        onDone(ids)
+                        onDismiss()
+                    }
+                },
+            ) {
+                Text(when {
+                    working -> "Usuwam…"
+                    picked.isEmpty() -> "Usuń"
+                    else -> "Usuń ${plural(picked.size, "notatnik", "notatniki", "notatników")}"
+                })
+            }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Anuluj") } },
+    )
+}
+
 /** Usunięcie notatnika (właściciel) albo opuszczenie cudzego. */
 @Composable
 fun DeleteNotebookDialog(
@@ -111,7 +212,7 @@ fun DeleteNotebookDialog(
     var error by remember { mutableStateOf<String?>(null) }
     var trashNotes by remember { mutableStateOf(false) }
     var working by remember { mutableStateOf(false) }
-    LaunchedEffect(item) { count = container.notes.notebookNoteCount(item.notebook.id) }
+    LaunchedEffect(item) { count = container.notes.notebookNoteCounts()[item.notebook.id] ?: 0 }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(if (owner) "Usunąć notatnik „${item.name}”?" else "Opuścić notatnik „${item.name}”?") },
@@ -122,9 +223,7 @@ fun DeleteNotebookDialog(
                         when {
                             count == null -> ""
                             count == 0 -> "Notatnik jest pusty. "
-                            trashNotes -> "Notatki z tego notatnika ($count) trafią do kosza. " +
-                                "Przez ${NotesRepository.TRASH_DAYS} dni można je przywrócić. "
-                            else -> "Notatki z tego notatnika ($count) zostaną przeniesione do Skrzynki. "
+                            else -> notesFate("tego notatnika", count!!, trashNotes)
                         } +
                             (if (item.shared) "Notatnik zniknie u wszystkich osób, którym go udostępniono." else "")
                     } else {
@@ -132,14 +231,7 @@ fun DeleteNotebookDialog(
                     },
                 )
                 if (owner && (count ?: 0) > 0) {
-                    Row(
-                        Modifier.fillMaxWidth().toggleable(value = trashNotes, enabled = !working, role = SemanticsRole.Checkbox) { trashNotes = it }
-                            .padding(vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        Checkbox(checked = trashNotes, onCheckedChange = null, enabled = !working)
-                        Text("Usuń też notatki")
-                    }
+                    CheckRow(trashNotes, enabled = !working, onChange = { trashNotes = it }) { Text("Usuń też notatki") }
                 }
                 error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             }

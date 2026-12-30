@@ -41,6 +41,9 @@ class Converters {
 @Entity(tableName = "search")
 data class SearchEntry(val blockId: String, val noteId: String, val text: String)
 
+/** Liczba notatek w notatniku. */
+data class NotebookCount(val notebookId: String, val notes: Int)
+
 /** Notatka na liście: tytuł (własny albo pierwszy niepusty blok), podgląd; liczba zdjęć i plików, gdy brak tekstu. */
 data class NoteListItem(
     @Embedded val note: NoteRecord,
@@ -186,6 +189,9 @@ interface NoteDao {
 
     @Query("SELECT * FROM notes WHERE notebookId = :notebookId AND deleted = 0")
     suspend fun inNotebook(notebookId: String): List<NoteRecord>
+
+    @Query("SELECT notebookId, COUNT(*) AS notes FROM notes WHERE deleted = 0 GROUP BY notebookId")
+    suspend fun countsByNotebook(): List<NotebookCount>
 
     @Query("SELECT * FROM notes WHERE id = :id")
     fun observe(id: String): Flow<NoteRecord?>
