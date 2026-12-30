@@ -320,6 +320,9 @@ albo zakończenie sesji → serwer zamyka połączenie kodem **4401**; klient od
   (Android Keystore / Windows Credential Manager).
 - **Web:** refresh token tylko w ciasteczku `HttpOnly; Secure; SameSite=Strict; Path=/api/v1/auth`,
   nigdy w JSON ani `localStorage`.
+- **Dane na urządzeniu należą do jednej osoby.** Klient usuwa je po wylogowaniu i po zakończeniu sesji (`401` z odświeżania,
+  `session_revoked`); mogą zostać tylko zmiany, których serwer jeszcze nie ma, i zobaczyć (oraz wysłać) może je wyłącznie ta
+  sama osoba. Odpowiedzi i zmiany z jednej sesji nie mogą trafić do danych ani na konto innej.
 - Hasła: minimum 10 znaków, przechowywane jako Argon2id.
 - Pierwsze konto administratora tworzy serwer przy starcie ze zmiennych środowiskowych.
 - Logowanie ma limit prób (`429`).

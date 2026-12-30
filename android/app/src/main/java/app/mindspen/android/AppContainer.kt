@@ -4,13 +4,15 @@ import android.content.Context
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import app.mindspen.android.api.ApiClient
+import app.mindspen.android.api.TokenResponse
 import app.mindspen.android.auth.KeystoreCipher
 import app.mindspen.android.auth.SessionStore
 import app.mindspen.android.data.AppDatabase
@@ -18,6 +20,7 @@ import app.mindspen.android.data.AttachmentImporter
 import app.mindspen.android.data.BlobStore
 import app.mindspen.android.data.LocalStore
 import app.mindspen.android.data.NotesRepository
+import app.mindspen.android.data.UserData
 import app.mindspen.android.sync.SyncEngine
 import app.mindspen.android.sync.SyncScheduler
 import app.mindspen.android.sync.SyncSocket
@@ -42,10 +45,12 @@ class AppContainer(context: Context) {
     val api = ApiClient(http, session)
     val blobs = BlobStore(java.io.File(context.filesDir, "blobs"))
     val importer = AttachmentImporter(context.contentResolver, blobs, db)
-    val sync = SyncEngine(store, api, { session.current()?.userId }, { session.current()?.inboxNotebookId }, blobs::file)
+    val sync = SyncEngine(store, api, { session.current()?.userId }, { session.current()?.inboxNotebookId },
+        currentSession = { session.current()?.sessionId }, dropFiles = { userData.dropFiles() }, localFile = blobs::file)
     val scheduler = SyncScheduler(context, scope)
     val notes = NotesRepository(store, { session.current()?.inboxNotebookId }, { session.current()?.userId }) { scheduler.requestSoon() }
     private val transferDir = java.io.File(context.cacheDir, "transfer")
+    private val userData = UserData(store, blobs, transferDir) { session.current() != null }
     /** Eksport i import notatek (.mindspen, .enex). */
     val transfer = TransferManager(
         context, scope,
@@ -80,22 +85,52 @@ class AppContainer(context: Context) {
         return job.await()
     }
 
-    /** Po zalogowaniu: pierwsza synchronizacja i kanał powiadomień. */
-    fun onSignedIn() {
+    init {
+        // Koniec sesji z dowolnego powodu (wylogowanie, wygaśnięcie, przerwane wylogowanie przed zamknięciem aplikacji)
+        // czyści dane w telefonie; bez zalogowanej osoby nie ma w nim czyichś notatek
+        scope.launch {
+            var last: String? = null
+            session.session.collect { s ->
+                if (s == null) {
+                    stopWork()
+                    if (last != null) delay(CLOSE_MS) // zamykany edytor dopisuje jeszcze ostatni tekst
+                    userData.expire(last)
+                }
+                last = s?.userId
+            }
+        }
+    }
+
+    suspend fun login(serverUrl: String, email: String, password: String, deviceName: String) =
+        enter(serverUrl) { api.login(serverUrl, email, password, deviceName) }
+
+    suspend fun register(
+        serverUrl: String, inviteToken: String, email: String, password: String, displayName: String, deviceName: String,
+    ) = enter(serverUrl) { api.register(serverUrl, inviteToken, email, password, displayName, deviceName) }
+
+    /** Zalogowanie: dane poprzedniej osoby znikają, zanim zapisze się sesja nowej. Działa do końca także po zamknięciu ekranu. */
+    private suspend fun enter(serverUrl: String, logIn: suspend () -> TokenResponse) = scope.async {
+        val tokens = logIn()
+        userData.enter(tokens.user.id) { session.signIn(serverUrl, tokens) }
         scheduler.schedulePeriodic()
         scheduler.syncNow()
         socket.connect()
-    }
+    }.await()
 
     /** Wylogowanie usuwa z telefonu wszystkie dane konta. */
-    suspend fun signOut() {
+    suspend fun signOut() = scope.launch {
+        stopWork()
+        api.logout()
+        userData.leave()
+    }.join()
+
+    private suspend fun stopWork() {
         transfer.stop()
         socket.disconnect()
         scheduler.cancelAll()
-        api.logout()
-        withContext(Dispatchers.IO) {
-            db.clearAllTables()
-            blobs.clear()
-        }
+    }
+
+    private companion object {
+        const val CLOSE_MS = 1_500L
     }
 }

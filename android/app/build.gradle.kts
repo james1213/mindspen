@@ -15,8 +15,8 @@ android {
         applicationId = "app.mindspen.android"
         minSdk = 26
         targetSdk = 36
-        versionCode = 18
-        versionName = "0.9.9"
+        versionCode = 19
+        versionName = "0.9.10"
     }
 
     // Podpis wersji release (opcjonalny): ścieżka i hasła w ~/.gradle/gradle.properties, nigdy w repozytorium:

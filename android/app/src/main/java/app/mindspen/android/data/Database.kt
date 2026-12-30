@@ -306,6 +306,13 @@ interface UploadDao {
     @Query("DELETE FROM uploads WHERE sha256 = :sha256")
     suspend fun delete(sha256: String)
 
+    /** Pliki, do których nie odwołuje się żaden załącznik w telefonie. */
+    @Query(
+        "DELETE FROM uploads WHERE sha256 NOT IN (SELECT sha256 FROM attachments) " +
+            "AND sha256 NOT IN (SELECT thumbnailSha256 FROM attachments WHERE thumbnailSha256 IS NOT NULL)",
+    )
+    suspend fun deleteUnused()
+
     @Query("SELECT EXISTS(SELECT 1 FROM uploads WHERE sha256 = :sha256)")
     fun observePending(sha256: String): Flow<Boolean>
 }

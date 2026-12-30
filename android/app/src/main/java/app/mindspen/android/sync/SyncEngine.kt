@@ -15,12 +15,14 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.long
 import app.mindspen.android.api.ApiException
+import app.mindspen.android.api.SessionExpiredException
 import app.mindspen.android.core.AppJson
 import app.mindspen.android.core.FractionalIndex
 import app.mindspen.android.core.Ids
 import app.mindspen.android.data.LocalStore
 import app.mindspen.android.data.OutboxEntry
 import app.mindspen.android.data.SyncMeta
+import app.mindspen.android.data.UserData
 import app.mindspen.android.data.applyPatch
 
 /** Dostęp do serwera potrzebny synchronizacji (w testach — atrapa). */
@@ -49,6 +51,10 @@ class SyncEngine(
     private val api: SyncApi,
     private val myUserId: () -> String?,
     private val myInbox: () -> String? = { null },
+    /** Bieżąca sesja: jej zmiana (wylogowanie, inna osoba) przerywa synchronizację — patrz [checkSession]. */
+    private val currentSession: () -> String? = myUserId,
+    /** Usunięcie plików po oczyszczeniu bazy sprzed 0.9.10 (patrz [pull]). */
+    private val dropFiles: suspend () -> Unit = {},
     /** Plik z pamięci telefonu do wysyłki (null = brak). */
     private val localFile: (String) -> java.io.File? = { null },
 ) {
@@ -62,7 +68,26 @@ class SyncEngine(
     /** Postęp trwającej synchronizacji; null — nic nie trwa albo jeszcze nie wiadomo, ile tego jest. */
     val progress: StateFlow<SyncProgress?> = _progress
 
+    /** Sesja, w której zaczęła się trwająca synchronizacja. */
+    private var syncing: String? = null
+
+    /**
+     * Synchronizacja należy do sesji, w której się zaczęła. Spóźniona odpowiedź serwera nie może dopisać notatek
+     * poprzedniej osoby po wyczyszczeniu bazy, a jej zmiany nie mogą pójść na konto następnej. Sprawdzamy w transakcji:
+     * czyszczenie danych następuje po zakończeniu sesji, więc usunie wszystko, co zapisaliśmy wcześniej.
+     */
+    private fun checkSession() {
+        if (syncing == null || currentSession() != syncing) throw SessionExpiredException()
+    }
+
+    private suspend fun <T> tx(block: suspend () -> T): T = db.withTransaction {
+        checkSession()
+        block()
+    }
+
     suspend fun sync() = mutex.withLock {
+        syncing = currentSession()
+        checkSession()
         _status.value = SyncStatus.SYNCING
         try {
             push()
@@ -89,15 +114,16 @@ class SyncEngine(
             // nie może dokleić się do wpisu, który już jest wysyłany (zginęłaby po odpowiedzi serwera).
             // Po błędzie sieci albo zamknięciu aplikacji oznaczenie zostaje: nie wiadomo, czy serwer zapisał zmianę,
             // więc wpis idzie jeszcze raz bez zmian (ten sam opId — serwer nie powtórzy zmiany), a dalsze pisanie tworzy nowy
-            val batch = db.withTransaction {
+            val batch = tx {
                 firstPerRecord(db.outbox().nextBatch(500)).also { b -> db.outbox().markInFlight(b.map { it.opId }) }
             }
             if (batch.isEmpty()) return
             // Suma liczona od nowa przy każdej paczce — w trakcie wysyłki mogą dojść kolejne zmiany
             _progress.value = SyncProgress(SyncPhase.PUSH, sent, sent + db.outbox().count())
+            checkSession()
             val results = api.push(batch.map(::toChange))
             val rescued = mutableListOf<String>()
-            db.withTransaction {
+            tx {
                 applyAccepted(batch.zip(results)).forEach { (entry, result) -> applyResult(entry, result, rescued) }
                 if (rescued.isNotEmpty()) createRescueNote(rescued)
             }
@@ -122,7 +148,7 @@ class SyncEngine(
             val file = localFile(u.sha256)?.takeIf { it.isFile }
             if (file == null) {
                 Log.w("Sync", "Brak lokalnej kopii pliku ${u.sha256} — nie da się go wysłać")
-            } else if (!api.hasBlob(u.sha256)) {
+            } else if (!hasBlob(u.sha256)) {
                 try {
                     api.putBlob(u.sha256, file)
                 } catch (e: ApiException) {
@@ -131,8 +157,13 @@ class SyncEngine(
                     Log.w("Sync", "Serwer nie przyjął pliku ${u.sha256}: ${e.code}")
                 }
             }
-            db.uploads().delete(u.sha256)
+            tx { db.uploads().delete(u.sha256) }
         }
+    }
+
+    private suspend fun hasBlob(sha256: String): Boolean {
+        checkSession()
+        return api.hasBlob(sha256)
     }
 
     private fun toChange(e: OutboxEntry) = JsonObject(
@@ -256,20 +287,29 @@ class SyncEngine(
     // ------------------------------------------------------------------ pull
 
     private suspend fun pull() {
-        var cursor = db.meta().get(CURSOR)?.toLong() ?: 0L
+        // Baza sprzed 0.9.10: mogły się w niej wymieszać dane kilku osób, więc przy pierwszym połączeniu pobieramy
+        // wszystko od nowa, a z telefonu zostają tylko niewysłane zmiany
+        var unknownOwner = db.meta().get(UserData.OWNER) == null
+        var cursor = if (unknownOwner) 0L else db.meta().get(CURSOR)?.toLong() ?: 0L
         val initial = cursor == 0L
         val newMemberships = mutableSetOf<String>()
         val counter = PullCounter()
         while (true) {
+            checkSession()
             val page = try {
                 api.changes(cursor, null, counter.first)
             } catch (e: ApiException) {
                 if (e.status != 410) throw e
-                resetLocal() // kursor zbyt stary — synchronizacja od zera
+                tx { store.trimToUnsent() } // kursor zbyt stary — synchronizacja od zera
                 cursor = 0L
                 continue
             }
-            db.withTransaction {
+            val cleaned = unknownOwner
+            tx {
+                if (cleaned) {
+                    store.trimToUnsent()
+                    myUserId()?.let { db.meta().put(SyncMeta(UserData.OWNER, it)) }
+                }
                 val content = mutableListOf<JsonObject>()
                 for (r in page["records"]!!.jsonArray) {
                     val rec = r.jsonObject
@@ -296,6 +336,8 @@ class SyncEngine(
                 cursor = page["cursor"]!!.jsonPrimitive.long
                 db.meta().put(SyncMeta(CURSOR, cursor.toString()))
             }
+            if (cleaned) dropFiles()
+            unknownOwner = false
             counter.page(page)
             if (!page["hasMore"]!!.jsonPrimitive.boolean) break
         }
@@ -324,8 +366,9 @@ class SyncEngine(
         var cursor = 0L
         val counter = PullCounter()
         while (true) {
+            checkSession()
             val page = api.changes(cursor, notebookId, counter.first)
-            db.withTransaction {
+            tx {
                 applyPulled(page["records"]!!.jsonArray.map { it.jsonObject })
             }
             counter.page(page)
@@ -387,26 +430,11 @@ class SyncEngine(
     private fun isMyLiveMembership(r: JsonObject) = r["entity"]!!.jsonPrimitive.content == "notebookMember" &&
         r["userId"]!!.jsonPrimitive.content == myUserId() && !r["deleted"]!!.jsonPrimitive.boolean
 
-    private suspend fun resetLocal() = db.withTransaction {
-        db.openHelper.writableDatabase.apply {
-            for ((table, entity) in TABLES) {
-                execSQL("DELETE FROM $table WHERE id NOT IN (SELECT recordId FROM outbox WHERE entity = ?)", arrayOf(entity))
-            }
-            execSQL("DELETE FROM search WHERE blockId NOT IN (SELECT id FROM blocks) " +
-                "AND blockId NOT IN (SELECT 'title:' || id FROM notes)")
-        }
-        db.meta().put(SyncMeta(CURSOR, "0"))
-    }
-
     private fun JsonObject.entity() = this["entity"]!!.jsonPrimitive.content
 
     private fun JsonObject.id() = this["id"]!!.jsonPrimitive.content
 
     companion object {
         const val CURSOR = "cursor"
-        private val TABLES = listOf(
-            "notebooks" to "notebook", "members" to "notebookMember", "notes" to "note", "blocks" to "block",
-            "tags" to "tag", "note_tags" to "noteTag", "attachments" to "attachment",
-        )
     }
 }

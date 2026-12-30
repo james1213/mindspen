@@ -81,6 +81,7 @@ class ApiClient(private val http: OkHttpClient, private val session: SessionStor
 
     // ------------------------------------------------------------------ logowanie
 
+    /** Sesję zapisuje wołający (AppContainer.enter) — dopiero po wyczyszczeniu danych poprzedniej osoby. */
     suspend fun login(serverUrl: String, email: String, password: String, deviceName: String): TokenResponse {
         val body = JsonObject(
             mapOf(
@@ -88,9 +89,7 @@ class ApiClient(private val http: OkHttpClient, private val session: SessionStor
                 "client" to JsonPrimitive("android"), "deviceName" to JsonPrimitive(deviceName),
             ),
         )
-        val tokens = tokenCall(serverUrl, "/auth/login", body)
-        session.signIn(serverUrl, tokens)
-        return tokens
+        return tokenCall(serverUrl, "/auth/login", body)
     }
 
     suspend fun register(
@@ -103,9 +102,7 @@ class ApiClient(private val http: OkHttpClient, private val session: SessionStor
                 "client" to JsonPrimitive("android"), "deviceName" to JsonPrimitive(deviceName),
             ),
         )
-        val tokens = tokenCall(serverUrl, "/auth/register", body)
-        session.signIn(serverUrl, tokens)
-        return tokens
+        return tokenCall(serverUrl, "/auth/register", body)
     }
 
     suspend fun logout() {

@@ -5,8 +5,11 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -29,10 +32,19 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun AppRoot(container: AppContainer) {
     val session by container.session.session.collectAsStateWithLifecycle()
-    if (session == null) {
+    val user = session?.userId
+    if (user == null) {
+        // Ekrany poprzedniej osoby (z treścią jej notatek) znikają z pamięci
+        val screens = LocalViewModelStoreOwner.current
+        LaunchedEffect(Unit) { screens?.viewModelStore?.clear() }
         LoginScreen(container)
         return
     }
+    key(user) { UserScreens(container) }
+}
+
+@Composable
+private fun UserScreens(container: AppContainer) {
     val nav = rememberNavController()
     NavHost(navController = nav, startDestination = "notes") {
         composable("notes") {

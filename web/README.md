@@ -64,9 +64,11 @@ Implementuje kontrakt z [`../api`](../api/README.md) tak samo jak aplikacja na A
 - **Zapis w trakcie pisania** (0.9.9): 0,4 s po ostatnim klawiszu, a przy pisaniu bez przerwy co najmniej co 2 s
   (`src/core/saveDelay.ts`). Przy schowaniu lub zamknięciu karty zapis rusza od razu, a niezapisany tekst trafia też do
   `localStorage` (`src/data/drafts.ts`) — jeśli karta nie zdąży zapisać go w bazie, wraca przy następnym otwarciu.
-- **Bezpieczeństwo**: access token tylko w pamięci karty, refresh token w ciasteczku `HttpOnly` (nigdy w `localStorage`);
-  wylogowanie usuwa wszystkie dane z przeglądarki; inna osoba logująca się w tej samej przeglądarce
-  nie zobaczy danych poprzedniej.
+- **Bezpieczeństwo**: access token tylko w pamięci karty, refresh token w ciasteczku `HttpOnly` (nigdy w `localStorage`).
+- **Dane jednej osoby** (0.9.10): każda osoba ma w przeglądarce osobną bazę (`mindspen-<id>`), a jedno wczytanie strony
+  należy do jednej osoby — zalogowanie, wylogowanie, wygaśnięcie sesji i zmiana osoby w innej karcie wczytują stronę od nowa
+  (`src/auth/session.ts`, `src/data/userData.ts`). Wylogowanie usuwa wszystko. Po wygaśnięciu sesji zostają tylko zmiany,
+  których serwer jeszcze nie ma: czekają na tę samą osobę, a gdy zaloguje się ktoś inny, są usuwane.
 
 ## Uruchomienie (development)
 
@@ -101,6 +103,7 @@ npm run typecheck
 | Test | Co sprawdza |
 |---|---|
 | `core/core.test.ts` | `keyBetween` na wektorach z `api/fixtures` (te same co serwer i Android), UUIDv7, wyszukiwanie bez polskich znaków, skróty Markdown, przesuwanie/scalanie/przełączanie formatowania |
+| `auth/switchUser.test.ts` | nikt nie widzi cudzych notatek: zmiana osoby w trakcie synchronizacji i z drugą kartą, wylogowanie bez sieci, wygaśnięcie sesji (niewysłane zmiany), ciasteczko innej osoby, przejście ze starej wspólnej bazy, aplikacja Windows |
 | `data/drafts.test.ts` | zapis co 2 s przy pisaniu bez przerwy, kopia tekstu przy zamknięciu karty i jej odtworzenie, pomijanie nieaktualnej i uszkodzonej |
 | `data/attachments.test.ts` | nazwy plików (rozszerzenie po przekodowaniu, limit 255 znaków) |
 | `ui/editor/editorModel.test.ts` | Cofnij/Ponów (pisanie, podział i łączenie bloków, odtworzenie usuniętego bloku, czyszczenie Ponów), przenoszenie bloków (kolejność w bazie), linki |

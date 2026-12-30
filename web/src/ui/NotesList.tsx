@@ -2,6 +2,7 @@ import { useLiveQuery } from 'dexie-react-hooks';
 import { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { API_BASE } from '../api/client';
 import { db, repo, scheduler, session } from '../container';
+import { saveDrafts } from '../data/drafts';
 import { APP_VERSION } from '../version';
 import { plural } from '../core/plural';
 import { TRASH_DAYS, type NoteFilter, type NoteListItem, type NotebookItem } from '../data/notesRepo';
@@ -23,7 +24,6 @@ import { SendProgress, worthShowingProgress } from './SendProgress';
 import { ScrollTopButton } from './ScrollTopButton';
 import { ShortcutsDialog } from './ShortcutsDialog';
 import { ThemeDialog } from './ThemeDialog';
-import { navigate } from './router';
 
 interface Props {
   filter: NoteFilter;
@@ -425,12 +425,15 @@ function Footer({ onInvites, onTheme, onImport, onDataFolder, onShortcuts, onExp
   }, []);
 
   const logout = async () => {
-    await scheduler.now().catch(() => {});
+    await saveDrafts().catch(() => {});
+    // Czekamy tylko na wysłanie własnych zmian (pobieranie cudzych nie ma już znaczenia), i to nie bez końca
+    if ((await db.outbox.count()) > 0) {
+      await Promise.race([scheduler.now().catch(() => {}), new Promise((r) => setTimeout(r, 10_000))]);
+    }
     const left = await db.outbox.count();
     const ok = left === 0 ||
       confirm(`${left} zmian nie zostało jeszcze wysłanych na serwer i po wylogowaniu przepadną. Wylogować mimo to?`);
     if (!ok) return;
-    navigate('/', true);
     await session.logout();
   };
 

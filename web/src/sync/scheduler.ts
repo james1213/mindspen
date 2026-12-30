@@ -10,7 +10,7 @@ export type SyncStatus = 'idle' | 'syncing' | 'offline';
  */
 export class SyncScheduler {
   private timer: ReturnType<typeof setTimeout> | undefined;
-  private running = false;
+  private running: Promise<void> | undefined;
   private again = false;
   private retryDelay = 5_000;
   private statusValue: SyncStatus = 'idle';
@@ -74,6 +74,7 @@ export class SyncScheduler {
   /** Synchronizuje od razu i czeka na koniec (np. przed wylogowaniem). */
   async now(): Promise<void> {
     clearTimeout(this.timer);
+    await this.running; // trwająca mogła zacząć się przed ostatnią zmianą
     await this.run();
   }
 
@@ -83,7 +84,17 @@ export class SyncScheduler {
       this.again = true;
       return;
     }
-    this.running = true;
+    this.running = this.syncOnce().finally(() => {
+      this.running = undefined;
+      if (this.again) {
+        this.again = false;
+        this.request(0);
+      }
+    });
+    await this.running;
+  }
+
+  private async syncOnce(): Promise<void> {
     this.setStatus('syncing');
     try {
       await withLock('mindspen-sync', () => this.engine.sync());
@@ -99,12 +110,6 @@ export class SyncScheduler {
       } else {
         console.error('Synchronizacja nieudana', e);
         this.setStatus('idle');
-      }
-    } finally {
-      this.running = false;
-      if (this.again) {
-        this.again = false;
-        this.request(0);
       }
     }
   }

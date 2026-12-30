@@ -28,6 +28,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.launch
 import app.mindspen.android.AppContainer
 import app.mindspen.android.BuildConfig
@@ -46,6 +47,8 @@ fun LoginScreen(container: AppContainer) {
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
+    // Zostają tylko po wygaśnięciu sesji (UserData)
+    val unsent by remember { container.db.outbox().observeCount() }.collectAsStateWithLifecycle(0)
 
     LaunchedEffect(Unit) { container.session.lastServerUrl()?.let { server = it } }
 
@@ -56,11 +59,10 @@ fun LoginScreen(container: AppContainer) {
             try {
                 val device = Build.MODEL ?: "Android"
                 if (register) {
-                    container.api.register(server, inviteToken(invite), email, password, name, device)
+                    container.register(server, inviteToken(invite), email, password, name, device)
                 } else {
-                    container.api.login(server, email, password, device)
+                    container.login(server, email, password, device)
                 }
-                container.onSignedIn()
             } catch (e: ApiException) {
                 error = when (e.code) {
                     "invalid_credentials" -> "Nieprawidłowy e-mail lub hasło"
@@ -91,6 +93,13 @@ fun LoginScreen(container: AppContainer) {
             style = MaterialTheme.typography.titleMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+        if (unsent > 0) {
+            Text(
+                "W telefonie czekają zmiany, których nie udało się wysłać ($unsent). Wyślą się po zalogowaniu na to samo " +
+                    "konto; jeśli zaloguje się ktoś inny, zostaną usunięte.",
+                style = MaterialTheme.typography.bodyMedium,
+            )
+        }
         OutlinedTextField(server, { server = it }, label = { Text("Adres serwera") }, singleLine = true,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri), modifier = Modifier.fillMaxWidth())
         if (register) {

@@ -45,9 +45,9 @@ class BlobStore(private val dir: File) {
 
     fun write(bytes: ByteArray): Pair<String, Long> = write(bytes.inputStream())
 
-    /** Wylogowanie: usuwa wszystkie pliki. */
-    fun clear() {
-        dir.listFiles()?.forEach { it.delete() }
+    /** Usuwa pliki (wylogowanie — wszystkie; po wygaśnięciu sesji zostają czekające na wysłanie). */
+    fun clear(except: Set<String> = emptySet()) {
+        dir.listFiles()?.forEach { if (it.name !in except) it.delete() }
     }
 }
 

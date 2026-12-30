@@ -6,6 +6,7 @@ import type { Mark } from './records';
  * Zapis przy nagłym wyjściu (zamknięcie karty, wyłączenie przeglądarki). Zapis do IndexedDB jest asynchroniczny
  * i zamykana karta może go nie dokończyć, dlatego niezapisany tekst trafia równocześnie do localStorage (zapis
  * natychmiastowy). Po udanym zapisie do bazy kopia znika; jeśli karta nie zdążyła — tekst wraca przy następnym starcie.
+ * Kopia należy do jednej osoby (jej id w kluczu) i nigdy nie trafia do notatek innej.
  */
 
 export type Draft =
@@ -23,8 +24,8 @@ export interface DraftSource {
 const PREFIX = 'mindspen.unsaved.';
 /** Zapisy z chwili wyjścia też przesuwają `editedAt` notatki — tyle różnicy nie oznacza nowszej zmiany. */
 const TOLERANCE_MS = 5_000;
-/** Osobny wpis dla każdej karty. */
-const key = PREFIX + uuidv7();
+/** Osobny wpis dla każdej karty; bez zalogowanej osoby kopie nie powstają. */
+let key: string | undefined;
 const sources = new Set<DraftSource>();
 
 export function addDraftSource(source: DraftSource): () => void {
@@ -34,16 +35,17 @@ export function addDraftSource(source: DraftSource): () => void {
 
 /** Zapisuje wszystko, co jeszcze czeka na przerwę w pisaniu. */
 export async function saveDrafts(): Promise<void> {
+  const mine = key;
   const drafts = [...sources].flatMap((s) => s.drafts());
-  if (drafts.length === 0) return;
+  if (!mine || drafts.length === 0) return;
   const copy = JSON.stringify({ at: Date.now(), drafts });
   try {
-    localStorage.setItem(key, copy);
+    localStorage.setItem(mine, copy);
   } catch {
     // brak miejsca w localStorage — zostaje zwykły zapis do bazy
   }
   await Promise.all([...sources].map((s) => s.save()));
-  if (localStorage.getItem(key) === copy) localStorage.removeItem(key);
+  if (localStorage.getItem(mine) === copy) localStorage.removeItem(mine);
 }
 
 /** Zapis przy schowaniu i zamknięciu karty (`pagehide` — gdy przeglądarka nie zgłosi `visibilitychange`). */
@@ -53,15 +55,23 @@ export function saveDraftsOnLeave() {
   window.addEventListener('pagehide', save);
 }
 
-const draftKeys = () => Object.keys(localStorage).filter((k) => k.startsWith(PREFIX));
+const draftKeys = (userId = '') => Object.keys(localStorage).filter((k) => k.startsWith(PREFIX + (userId && `${userId}.`)));
 
-export function clearDrafts() {
-  draftKeys().forEach((k) => localStorage.removeItem(k));
+/** Wylogowanie: od tej chwili żadnych kopii. */
+export function stopDrafts() {
+  key = undefined;
 }
 
-/** Start aplikacji: dopisuje do bazy tekst, którego zamykana karta nie zdążyła zapisać. */
-export async function recoverDrafts(repo: NotesRepo): Promise<void> {
-  for (const k of draftKeys()) {
+/** Usuwa kopie wszystkich poza wymienionymi osobami. */
+export function clearDrafts(exceptUsers: string[] = []) {
+  const keep = new Set(exceptUsers.flatMap(draftKeys));
+  draftKeys().filter((k) => !keep.has(k)).forEach((k) => localStorage.removeItem(k));
+}
+
+/** Start aplikacji: dopisuje do bazy tekst tej osoby, którego zamykana karta nie zdążyła zapisać. */
+export async function recoverDrafts(repo: NotesRepo, userId: string): Promise<void> {
+  key = `${PREFIX}${userId}.${uuidv7()}`;
+  for (const k of draftKeys(userId)) {
     try {
       const { at, drafts } = JSON.parse(localStorage.getItem(k)!) as { at: number; drafts: Draft[] };
       const newer = new Set<string>();

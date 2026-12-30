@@ -30,6 +30,7 @@ import app.mindspen.android.data.NoteFilter
 import app.mindspen.android.data.Role
 import app.mindspen.android.data.SyncMeta
 import app.mindspen.android.data.PendingUpload
+import app.mindspen.android.data.UserData
 import app.mindspen.android.data.NotesRepository
 import app.mindspen.android.data.NotesRepository.Companion.obj
 
@@ -65,6 +66,7 @@ class ClientSyncTest {
         server = FakeServer(me)
         blobDir = kotlin.io.path.createTempDirectory("blobs").toFile()
         engine = SyncEngine(store, server, { me }, { inbox }) { java.io.File(blobDir, it) }
+        kotlinx.coroutines.runBlocking { db.meta().put(SyncMeta(UserData.OWNER, me)) } // jak po zalogowaniu
     }
 
     @After

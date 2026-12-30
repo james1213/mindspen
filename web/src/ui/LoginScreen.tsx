@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from 'react';
 import { session } from '../container';
+import { waitingUnsent } from '../data/userData';
 import { changeServer, isDesktop, normalizeServerUrl, serverUrl } from '../platform';
 import { ApiError } from '../sync/syncEngine';
 import { APP_VERSION } from '../version';
@@ -24,6 +25,7 @@ export function LoginScreen({ expired }: { expired: boolean }) {
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [unsent] = useState(waitingUnsent);
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
@@ -43,7 +45,13 @@ export function LoginScreen({ expired }: { expired: boolean }) {
       <form className="auth-card" onSubmit={submit}>
         <img src="/icon.svg" alt="" width={56} height={56} />
         <h1>Mind's Pen</h1>
-        {expired && <p className="info">Sesja wygasła — zaloguj się ponownie. Notatki {isDesktop ? 'na tym komputerze' : 'z tej przeglądarki'} są bezpieczne.</p>}
+        {expired && <p className="info">Sesja wygasła — zaloguj się ponownie. Notatki są na serwerze i wrócą po zalogowaniu.</p>}
+        {unsent !== null && unsent.count > 0 && (
+          <p className="info">
+            Na tym urządzeniu czekają zmiany, których nie udało się wysłać ({unsent.count}). Wyślą się po zalogowaniu
+            na to samo konto; jeśli zaloguje się ktoś inny, zostaną usunięte.
+          </p>
+        )}
         <label>
           E-mail
           <input type="email" autoComplete="username" required value={email} onChange={(e) => setEmail(e.target.value)} />

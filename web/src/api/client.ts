@@ -19,17 +19,16 @@ export class Tokens {
   private accessToken: string | undefined;
   private expiresAt = 0;
   private refreshing: Promise<TokenResponse | null> | undefined;
-  /** Wywoływane po każdym nowym zestawie tokenów (logowanie, odświeżenie). */
-  onTokens: (t: TokenResponse) => void = () => {};
+  /** Wywoływane po każdym odświeżeniu; false — tokeny należą do kogoś innego i nie wolno ich tu użyć. */
+  onTokens: (t: TokenResponse) => boolean = () => true;
+  /** Czy ta strona ma zalogowaną osobę; bez niej nie sięgamy po tokeny (ciasteczko mogło zostać po kimś innym). */
+  hasSession: () => boolean = () => true;
   /** Sesja zakończona (refresh zwrócił 401) — trzeba zalogować się ponownie. */
   onSessionLost: () => void = () => {};
 
-  async set(t: TokenResponse) {
-    // Najpierw zapis: poprzedni refresh token jest już nieważny, a jego ponowne użycie kończy sesję
+  /** Zapamiętuje refresh token (w przeglądarce robi to ciasteczko). */
+  async remember(t: TokenResponse) {
     if (isDesktop && t.refreshToken) await refreshTokenStore.save(t.refreshToken);
-    this.accessToken = t.accessToken;
-    this.expiresAt = Date.parse(t.accessTokenExpiresAt);
-    this.onTokens(t);
   }
 
   clear() {
@@ -45,6 +44,7 @@ export class Tokens {
 
   /** Ważny access token (odświeża go, gdy wygasa w ciągu 30 s); null = brak sesji. */
   async get(): Promise<string | null> {
+    if (!this.hasSession()) return null;
     if (this.accessToken && this.expiresAt - Date.now() > 30_000) return this.accessToken;
     const t = await this.refresh();
     return t?.accessToken ?? null;
@@ -72,10 +72,31 @@ export class Tokens {
       }
       if (!res.ok) throw await toError(res);
       const t = (await res.json()) as TokenResponse;
-      await this.set(t);
+      // Najpierw zapis: poprzedni refresh token jest już nieważny, a jego ponowne użycie kończy sesję
+      await this.remember(t);
+      if (!this.onTokens(t)) {
+        this.clear();
+        return null;
+      }
+      this.accessToken = t.accessToken;
+      this.expiresAt = Date.parse(t.accessTokenExpiresAt);
       return t;
     }).finally(() => (this.refreshing = undefined));
     return this.refreshing;
+  }
+
+  /** Kończy na serwerze sesję z ciasteczka, nie korzystając z niej w aplikacji (po wylogowaniu bez sieci). */
+  revoke(): Promise<void> {
+    return withLock('mindspen-refresh', async () => {
+      const post = (path: string, headers: Record<string, string>) =>
+        fetch(`${API_BASE}/auth/${path}`, { method: 'POST', credentials: 'same-origin', headers, body: '{}' });
+      const res = await post('refresh', { 'Content-Type': 'application/json' });
+      if (res.status === 401 || res.status === 400) return; // sesja już nie istnieje
+      if (!res.ok) throw await toError(res);
+      const t = (await res.json()) as TokenResponse;
+      const out = await post('logout', { 'Content-Type': 'application/json', Authorization: `Bearer ${t.accessToken}` });
+      if (!out.ok && out.status !== 401) throw await toError(out);
+    });
   }
 
   /** fetch z nagłówkiem Authorization; po 401 odświeża token i ponawia raz. */
@@ -122,7 +143,8 @@ export function withLock<T>(name: string, fn: () => Promise<T>): Promise<T> {
 
 /** Pobiera plik z serwera (GET /blobs/{sha256} wymaga nagłówka Authorization, więc nie przez <img src>). */
 export async function downloadBlob(sha256: string): Promise<Blob> {
-  const res = await tokens.fetch(new Request(`${API_BASE}/blobs/${sha256}`));
+  // Bez pamięci podręcznej przeglądarki: plik i tak zostaje w bazie tej osoby, a z niej znika po wylogowaniu
+  const res = await tokens.fetch(new Request(`${API_BASE}/blobs/${sha256}`, { cache: 'no-store' }));
   if (!res.ok) throw await toError(res);
   return res.blob();
 }

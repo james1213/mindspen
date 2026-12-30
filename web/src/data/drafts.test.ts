@@ -2,13 +2,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { saveDelay } from '../core/saveDelay';
 import { EditorModel } from '../ui/editor/editorModel';
 import { AppDb } from './db';
-import { addDraftSource, clearDrafts, recoverDrafts, saveDrafts } from './drafts';
+import { addDraftSource, clearDrafts, recoverDrafts, saveDrafts, stopDrafts } from './drafts';
 import { LocalStore } from './localStore';
 import { NotesRepo } from './notesRepo';
 
 const ME = '01900000-0000-7000-8000-00000000000a';
 const INBOX = '01900000-0000-7000-8000-0000000000b1';
-const KEY = 'mindspen.unsaved.karta';
+const KEY = `mindspen.unsaved.${ME}.karta`;
 let n = 0;
 let repo: NotesRepo;
 let noteId: string;
@@ -30,6 +30,7 @@ beforeEach(async () => {
   const db = new AppDb(`drafts-${++n}`);
   repo = new NotesRepo(new LocalStore(db, () => ME), () => INBOX, () => {}, () => ME);
   noteId = await repo.createNote('Pierwsza\nDruga');
+  await recoverDrafts(repo, ME); // start aplikacji tej osoby
 });
 afterEach(() => {
   vi.useRealTimers();
@@ -90,7 +91,7 @@ describe('nagłe wyjście', () => {
   it('następny start odtwarza tekst i tytuł', async () => {
     const [, second] = await repo.blocks(noteId);
     leave([{ noteId, title: 'Zakupy' }, { noteId, blockId: second.id, text: 'Druga i pół', marks: [] }]);
-    await recoverDrafts(repo);
+    await recoverDrafts(repo, ME);
     expect(await dbTexts()).toEqual(['Pierwsza', 'Druga i pół']);
     expect((await repo.note(noteId))?.title).toBe('Zakupy');
     expect(Object.keys(storage)).toEqual([]);
@@ -99,17 +100,35 @@ describe('nagłe wyjście', () => {
   it('nie nadpisuje notatki zmienionej później i pomija usunięte linie oraz uszkodzoną kopię', async () => {
     const [first] = await repo.blocks(noteId);
     leave([{ noteId, blockId: first.id, text: 'stare', marks: [] }], Date.now() - 60_000);
-    storage['mindspen.unsaved.b'] = '{zepsute';
-    storage['mindspen.unsaved.c'] = JSON.stringify({ at: Date.now(), drafts: [{ noteId, blockId: 'nie-ma', text: 'x', marks: [] }] });
+    storage[`mindspen.unsaved.${ME}.b`] = '{zepsute';
+    storage[`mindspen.unsaved.${ME}.c`] = JSON.stringify({ at: Date.now(), drafts: [{ noteId, blockId: 'nie-ma', text: 'x', marks: [] }] });
     storage['mindspen.shortcuts'] = '{}';
-    await recoverDrafts(repo);
+    await recoverDrafts(repo, ME);
     expect(await dbTexts()).toEqual(['Pierwsza', 'Druga']);
     expect(Object.keys(storage)).toEqual(['mindspen.shortcuts']);
   });
 
-  it('wylogowanie usuwa kopie', () => {
+  it('kopia innej osoby nie trafia do bazy', async () => {
+    const [first] = await repo.blocks(noteId);
+    storage[`mindspen.unsaved.${INBOX}.x`] = JSON.stringify({ at: Date.now(), drafts: [{ noteId, blockId: first.id, text: 'cudze', marks: [] }] });
+    await recoverDrafts(repo, ME);
+    expect(await dbTexts()).toEqual(['Pierwsza', 'Druga']);
+  });
+
+  it('wylogowanie usuwa kopie i nie robi nowych', async () => {
     leave([]);
+    storage['mindspen.unsaved.inna.x'] = '{}';
+    clearDrafts(['inna']);
+    expect(Object.keys(storage)).toEqual(['mindspen.unsaved.inna.x']);
     clearDrafts();
+    expect(Object.keys(storage)).toEqual([]);
+    const model = new EditorModel(repo, noteId, false);
+    await model.load();
+    const forget = addDraftSource(model);
+    model.input(model.blocks[0].id, 'po wylogowaniu', 14);
+    stopDrafts();
+    await saveDrafts();
+    forget();
     expect(Object.keys(storage)).toEqual([]);
   });
 });

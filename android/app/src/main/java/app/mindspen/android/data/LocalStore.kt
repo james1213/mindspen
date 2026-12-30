@@ -10,6 +10,7 @@ import kotlinx.serialization.json.longOrNull
 import app.mindspen.android.core.AppJson
 import app.mindspen.android.core.Ids
 import app.mindspen.android.core.TextFold
+import app.mindspen.android.sync.SyncEngine
 import java.time.Clock
 import java.time.Instant
 import java.time.temporal.ChronoUnit
@@ -29,6 +30,11 @@ class LocalStore(
     companion object {
         /** Ile identyfikatorów naraz w jednym zapytaniu (starsze SQLite przyjmuje najwyżej 999 parametrów). */
         const val CHUNK = 300
+
+        private val TABLES = listOf(
+            "notebooks" to "notebook", "members" to "notebookMember", "notes" to "note", "blocks" to "block",
+            "tags" to "tag", "note_tags" to "noteTag", "attachments" to "attachment",
+        )
 
         /** Pola dozwolone w łatkach (schematy *Patch w openapi.yaml). */
         val PATCH_FIELDS: Map<String, Set<String>> = mapOf(
@@ -141,6 +147,21 @@ class LocalStore(
     suspend fun deleteNotebookLocally(notebookId: String) {
         deleteNotesLocally(db.notes().idsInNotebook(notebookId))
         delete("notebook", notebookId)
+    }
+
+    /**
+     * Zostawia tylko rekordy z niewysłanymi zmianami; reszta — już na serwerze — przyjdzie przy następnej synchronizacji
+     * od nowa (kursor wraca na początek).
+     */
+    suspend fun trimToUnsent() = db.withTransaction {
+        db.openHelper.writableDatabase.apply {
+            for ((table, entity) in TABLES) {
+                execSQL("DELETE FROM $table WHERE id NOT IN (SELECT recordId FROM outbox WHERE entity = ?)", arrayOf(entity))
+            }
+            execSQL("DELETE FROM search WHERE blockId NOT IN (SELECT id FROM blocks) " +
+                "AND blockId NOT IN (SELECT 'title:' || id FROM notes)")
+        }
+        db.meta().put(SyncMeta(SyncEngine.CURSOR, "0"))
     }
 
     // ------------------------------------------------------------------ zmiany użytkownika

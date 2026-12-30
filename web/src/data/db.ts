@@ -29,7 +29,7 @@ export interface MetaEntry {
   value: string;
 }
 
-/** Lokalna baza w przeglądarce (IndexedDB) — odpowiednik bazy Room na Androidzie. */
+/** Lokalna baza w przeglądarce (IndexedDB) — odpowiednik bazy Room na Androidzie. Każda osoba ma swoją (userData.ts). */
 export class AppDb extends Dexie {
   notebooks!: EntityTable<NotebookRecord, 'id'>;
   members!: EntityTable<NotebookMemberRecord, 'id'>;
@@ -44,7 +44,7 @@ export class AppDb extends Dexie {
   files!: EntityTable<FileEntry, 'sha256'>;
   uploads!: EntityTable<UploadEntry, 'sha256'>;
 
-  constructor(name = 'mindspen') {
+  constructor(name: string) {
     super(name);
     this.version(1).stores({
       notebooks: 'id',

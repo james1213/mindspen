@@ -52,7 +52,10 @@ AGP 9.5, `minSdk` 26 (Android 8), `compileSdk` 37.1, Compose BOM 2026.12. Implem
   (`core/SaveDelay.kt`); od razu przy wyjściu z aplikacji. Szybki zapis trafia do Skrzynki przy każdym wyjściu z okna;
   po obrocie i wygaszeniu ekranu okno zostaje z wpisanym tekstem.
 - **Bezpieczeństwo**: tokeny zaszyfrowane kluczem z Android Keystore; wersja produkcyjna łączy się tylko
-  przez HTTPS; wylogowanie usuwa wszystkie dane z telefonu.
+  przez HTTPS.
+- **Dane jednej osoby** (0.9.10): wylogowanie usuwa z telefonu wszystko, a nowa osoba zawsze zaczyna z pustą bazą
+  (`data/UserData.kt`). Po wygaśnięciu sesji zostają tylko niewysłane zmiany: czekają na tę samą osobę, a gdy zaloguje się
+  ktoś inny, są usuwane. Synchronizacja należy do sesji, w której się zaczęła — spóźniona odpowiedź serwera przepada.
 
 ## Uruchomienie
 
@@ -78,6 +81,7 @@ Wersja debug ma identyfikator `app.mindspen.android.debug` i pozwala na HTTP; we
 | `FractionalIndexTest`, `IdsTest` | zgodność z wektorami z `api/fixtures` (te same co serwer) |
 | `RecordsSerializationTest` | każdy rekord ze scenariuszy serwera odczytuje się i zapisuje bez utraty pól |
 | `ClientSyncTest` (Robolectric) | scalanie zmian w outboxie, `text` i `marks` zawsze razem, nowa wersja bazowa po wysyłce, niewysłane zmiany na wierzchu po pobraniu, utrata dostępu, usunięcie członkostwa, ratowanie odrzuconych notatek i bloków (bez zapętlenia, gdy serwer odrzuca wszystko), wyszukiwanie bez polskich znaków; notatniki (rola, filtr, przeniesienie, usunięcie jako ostatni wpis kolejki, niewysłany znika lokalnie), kosz i opróżnianie po 30 dniach, rola „viewer”; pliki wysyłane przed rekordem załącznika, bez ponownej wysyłki, plik za duży nie blokuje synchronizacji, usuwanie zdjęcia z załącznikiem |
+| `UserDataTest` (Robolectric) | nikt nie widzi cudzych notatek: zmiana osoby (także w trakcie synchronizacji), wygaśnięcie sesji i niewysłane zmiany, baza z wymieszanymi danymi ze starszej wersji |
 | `SaveDelayTest` | kiedy zapisać pisany tekst (po przerwie, najpóźniej po 2 s) |
 | `MarkOpsTest` | formatowanie zaznaczenia (włączanie, zdejmowanie, scalanie), linki |
 | `TransferTest` (Robolectric) | eksport i import: wspólne przypadki z `api/fixtures/transfer` (telefon i web czytają nawzajem swoje pliki, taki sam odczyt i zapis treści Evernote), pomijanie notatek, które już są, brakujące i uszkodzone pliki, przerwanie. Nowe przykłady dla testu web: `-Pfixtures.update=true` |

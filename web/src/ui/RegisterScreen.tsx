@@ -30,7 +30,6 @@ export function RegisterScreen({ token }: { token: string }) {
     setError(null);
     try {
       await session.register(token, email.trim(), password, name.trim());
-      navigate('/', true);
     } catch (err) {
       setError(errorMessage(err));
     } finally {
